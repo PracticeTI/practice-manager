@@ -62,7 +62,7 @@ practice-manager/
 │
 ├── deploy/
 │   ├── desktop/               # Electron builder config, signing, update feed
-│   ├── docker/                # Dockerfile.core, Dockerfile.runtime, compose.yml, env/
+│   ├── docker/                # Dockerfiles, Solo and one-shot compose files, env/
 │   ├── lan/                   # TLS termination, backup and restore, upgrade assets
 │   └── cloud/                 # Vercel config, Cloud Run job specs, infrastructure defaults
 │
@@ -227,6 +227,41 @@ manual retry:
 npm run jobs:once                          # every enabled worker, one cycle each
 node packages/jobs/src/cli.js --only report
 ```
+
+## One-shot workers
+
+A deployment can drain the queues on a timer instead of polling in a long-lived process: a
+scheduler repeats `npm run jobs:once`, and each cycle exits once the queues are empty, so a
+failure retries on the next tick. Both compose files below are standalone — do not combine
+them with `compose.yml`, which runs the same workers inline in the core container.
+
+```bash
+# development — a cycle against `npm run dev` and PostgreSQL on this machine
+cp deploy/docker/env/oneshot.env.example deploy/docker/env/oneshot.env
+docker compose -f deploy/docker/compose.oneshot.dev.yml --profile oneshot run --rm workers
+docker compose -f deploy/docker/compose.oneshot.dev.yml up -d scheduler   # every 60s
+
+# production — worker image, a one-off run plus a scheduler (every 200s)
+cp apps/runtime/.env.example apps/runtime/.env            # DATABASE_URL, CORE_BACKEND_SECRET
+cp deploy/docker/env/oneshot.env.example deploy/docker/env/oneshot.env
+docker compose -f deploy/docker/compose.oneshot.yml build
+docker compose -f deploy/docker/compose.oneshot.yml --profile oneshot run --rm workers
+docker compose -f deploy/docker/compose.oneshot.yml up -d
+```
+
+The worker flags are listed once, in `deploy/docker/env/oneshot.env`. Both files read it
+last, so it wins over the flags in `apps/runtime/.env`. `DATABASE_URL` has to resolve
+inside a container — `localhost` is the container itself — so the development file defaults
+the override to `host.docker.internal`, and `DOCKER_DATABASE_URL=... docker compose ...`
+points either stack at another database without editing an env file. The production
+scheduler keeps a health file and reports unhealthy when the last cycle is older than the
+interval plus ten minutes; `SCHEDULER_ENABLED=false` leaves it running without cycles, and
+`SCHEDULER_INTERVAL_SECONDS` sets the interval.
+
+`INLINE_WORKERS` and this stack are alternatives, not a pair to switch on together. A core
+that writes queue rows straight to PostgreSQL still needs `INLINE_WORKERS=true`, but it
+must not set any `*_WORKER_ENABLED` flag while `oneshot.env` is the consumer — otherwise it
+polls as well as the scheduler.
 
 ## AI Providers
 

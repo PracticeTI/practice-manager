@@ -1,0 +1,23 @@
+# Worker-only image for the one-shot stack (deploy/docker/compose.oneshot.yml). Build it
+# through compose, which supplies the repository root as the context:
+#   docker compose -f deploy/docker/compose.oneshot.yml build
+#
+# Unlike Dockerfile.core there is no application server here. Only the jobs workspace is
+# installed, so a scheduler container stays small and every `npm run jobs:once` exits as
+# soon as the queues are drained.
+
+FROM node:24-alpine
+WORKDIR /app
+
+# The workspace root owns the lockfile. Selecting the jobs workspace keeps the image to
+# that workspace's dependencies (pg) instead of installing apps/core as well.
+COPY package.json package-lock.json .npmrc ./
+COPY packages/jobs/package.json packages/jobs/package.json
+# `npm ci` runs the root `prepare` script, which exits immediately outside a git work tree.
+COPY scripts/install-git-hooks.mjs scripts/install-git-hooks.mjs
+RUN npm ci --omit=dev --workspace @practice-manager/jobs
+
+COPY packages/jobs ./packages/jobs
+COPY deploy/docker/oneshot-run.sh deploy/docker/oneshot-run.sh
+
+CMD ["sh", "deploy/docker/oneshot-run.sh"]

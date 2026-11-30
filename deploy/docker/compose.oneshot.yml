@@ -1,0 +1,98 @@
+# One-shot worker stack for production. Standalone: never combine it with compose.yml,
+# which runs the same workers inline inside the core container.
+#
+#   cp apps/runtime/.env.example apps/runtime/.env     # DATABASE_URL, CORE_BACKEND_SECRET
+#   cp deploy/docker/env/oneshot.env.example deploy/docker/env/oneshot.env
+#   docker compose -f deploy/docker/compose.oneshot.yml build
+#   docker compose -f deploy/docker/compose.oneshot.yml --profile oneshot run --rm workers
+#   docker compose -f deploy/docker/compose.oneshot.yml up -d
+#
+# `scheduler` repeats one drain cycle per interval; `workers` is that same cycle as a
+# one-off, for a manual retry or a platform job. A cycle exits once the queues are empty,
+# so a failure retries on the next tick instead of wedging a long-lived poller.
+#
+# The core app is deployed separately and stays the only HTTP server. Give it
+# INLINE_WORKERS=true so queue writes and reads stay in PostgreSQL, but no
+# *_WORKER_ENABLED flag, or it will poll as well as this stack.
+
+name: practice-manager-oneshot
+
+x-worker-env: &worker-env
+  NODE_ENV: production
+  # `DATABASE_URL=... docker compose ...` points the cycles at another database;
+  # empty means "use the connection string in apps/runtime/.env".
+  DOCKER_DATABASE_URL_OVERRIDE: ${DOCKER_DATABASE_URL:-}
+
+x-worker: &worker
+  build:
+    context: ../..
+    dockerfile: deploy/docker/Dockerfile.runtime
+  image: practice-manager-oneshot:${PM_TAG:-latest}
+  working_dir: /app
+  env_file:
+    # Later files win: oneshot.env carries the worker flags for this stack.
+    - ../../apps/runtime/.env
+    - env/oneshot.env
+  environment: *worker-env
+  restart: "no"
+
+services:
+  workers:
+    <<: *worker
+    # Kept out of `up`: a drain is asked for, not started by accident.
+    profiles: ["oneshot"]
+    command: ["sh", "deploy/docker/oneshot-run.sh"]
+
+  scheduler:
+    <<: *worker
+    restart: unless-stopped
+    environment:
+      <<: *worker-env
+      SCHEDULER_ENABLED: ${SCHEDULER_ENABLED:-true}
+      SCHEDULER_INTERVAL_SECONDS: ${SCHEDULER_INTERVAL_SECONDS:-200}
+    command:
+      - sh
+      - -c
+      - |
+        HEALTH_FILE=/tmp/oneshot-scheduler-health
+        write_health() {
+          printf '%s %s\n' "$$1" "$$(date +%s)" > "$${HEALTH_FILE}.tmp" &&
+            mv "$${HEALTH_FILE}.tmp" "$$HEALTH_FILE"
+        }
+        if [ "$${SCHEDULER_ENABLED}" != "true" ]; then
+          write_health disabled
+          echo "[oneshot-scheduler] disabled"
+          exec tail -f /dev/null
+        fi
+        write_health starting
+        echo "[oneshot-scheduler] started (interval=$${SCHEDULER_INTERVAL_SECONDS}s)"
+        while true; do
+          TS=$$(date -u +%Y-%m-%dT%H:%M:%SZ)
+          if sh deploy/docker/oneshot-run.sh; then
+            echo "[$$TS] one-shot worker run completed"
+            write_health healthy
+          else
+            echo "[$$TS] one-shot worker run failed"
+            write_health unhealthy
+          fi
+          sleep "$${SCHEDULER_INTERVAL_SECONDS}"
+        done
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - |
+          const fs = require('node:fs')
+          const file = '/tmp/oneshot-scheduler-health'
+          if (!fs.existsSync(file)) process.exit(1)
+          const [status, stamp] = fs.readFileSync(file, 'utf8').trim().split(/\s+/)
+          const age = Date.now() / 1000 - Number(stamp)
+          const maxAge = Number(process.env.SCHEDULER_INTERVAL_SECONDS || 200) + 600
+          const ok = status === 'disabled'
+            || (['starting', 'healthy'].includes(status) && age >= 0 && age <= maxAge)
+          process.exit(ok ? 0 : 1)
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
