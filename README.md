@@ -248,11 +248,16 @@ docker compose -f deploy/docker/compose.oneshot.yml --profile oneshot run --rm w
 docker compose -f deploy/docker/compose.oneshot.yml up -d
 ```
 
-`deploy/docker/env/oneshot.env` is the stack's whole environment — the worker flags and
-the deployment settings — and it is the only copy either file reads. Set `DATABASE_URL`
-there for production; the optional worker settings documented in
-[apps/runtime/.env.example](apps/runtime/.env.example) (queue tuning, email provider, model
-keys) can be added to the same file, and the defaults apply without them.
+`deploy/docker/env/oneshot.env` is the stack's whole environment — the worker flags, the
+deployment settings, and the credentials the enabled workers need (a sender and key for
+email, a model-vendor key for reports and analysis). It is the only copy either file reads.
+Set `DATABASE_URL` there for production; optional tuning (queue table names, batch sizes,
+poll intervals) is documented in [apps/runtime/.env.example](apps/runtime/.env.example) and
+can be added to the same file.
+
+A missing credential fails the queued item, not the cycle: an email without a key stays
+queued with the reason in `outbound_messages.error_message`, and the scheduler still
+reports healthy. Turn a worker off in that file when the deployment does not use it.
 
 `DATABASE_URL` has to resolve inside a container — `localhost` is the container itself — so
 the development file defaults the override to `host.docker.internal`, and
