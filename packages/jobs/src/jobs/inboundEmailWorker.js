@@ -13,6 +13,61 @@ const DEFAULT_STALE_PROCESSING_MINUTES = 15
 // owns the shared inbox.
 const FALLBACK_INBOUND_DOMAIN = String(process.env.INBOUND_DEFAULT_DOMAIN || 'default').trim() || 'default'
 
+/**
+ * Domains an inbound recipient can be matched to. `domain_settings` is the app's own
+ * registry; the env list covers a role whose row-level security makes that table look
+ * empty, which is indistinguishable from "no practice has any settings".
+ */
+async function loadKnownInboundDomains(connection, dbType) {
+    const known = new Set(
+        String(process.env.INBOUND_DOMAIN_MODES || '')
+            .split(',')
+            .map((value) => value.trim().toLowerCase())
+            .filter(Boolean)
+    )
+
+    try {
+        const result = await connection.query(
+            'SELECT DISTINCT domain FROM domain_settings WHERE domain IS NOT NULL'
+        )
+        for (const row of result.rows || []) {
+            const value = String(row?.domain || '').trim().toLowerCase()
+            if (value) known.add(value)
+        }
+    } catch {
+        // Missing table, or a session scoped by row-level security: keep the env list.
+    }
+
+    return known
+}
+
+/**
+ * Classify an inbound email by its recipient, so `westsideot.sourcing@mail.example.com`
+ * is filed under `westsideot` rather than the shared fallback domain. Only a prefix that
+ * names a known domain is accepted, mirroring the app's webhook classifier; an unknown
+ * prefix (`billing@...`) is not a tenant.
+ */
+export function inferInboundDomain(toEmail, payloadDomain, knownDomains) {
+    const explicit = String(payloadDomain || '').trim().toLowerCase()
+    if (explicit) return explicit
+
+    const normalized = String(toEmail || '').trim().toLowerCase()
+    const at = normalized.lastIndexOf('@')
+    if (at <= 0) return FALLBACK_INBOUND_DOMAIN
+
+    const localPart = normalized.slice(0, at)
+    for (const candidate of [localPart.split('.')[0], localPart.split('-')[0]]) {
+        if (candidate && knownDomains.has(candidate)) return candidate
+    }
+
+    const recipientHost = normalized.slice(at + 1)
+    for (const known of knownDomains) {
+        if (known && known !== FALLBACK_INBOUND_DOMAIN && recipientHost.includes(known)) return known
+    }
+
+    return FALLBACK_INBOUND_DOMAIN
+}
+
 function isTrue(value) {
     return String(value).toLowerCase() === 'true'
 }
@@ -374,33 +429,26 @@ export async function syncResendInbox(connection, dbType, config) {
     if (!apiKey) return { synced: 0 }
 
     let rawEmails = []
-    const endpoints = [
-        'https://api.resend.com/emails/receiving',
-        'https://api.resend.com/emails'
-    ]
-
-    for (const endpoint of endpoints) {
-        try {
-            const res = await fetch(endpoint, {
-                headers: {
-                    Authorization: `Bearer ${apiKey}`,
-                    'Content-Type': 'application/json'
-                }
-            })
-            if (res.ok) {
-                const data = await res.json()
-                const list = Array.isArray(data?.data) ? data.data : (Array.isArray(data) ? data : [])
-                if (list.length > 0) {
-                    rawEmails = list
-                    break
-                }
+    // Received mail only. `https://api.resend.com/emails` lists what this account sent,
+    // so reading it here filed our own outbound messages as inbound.
+    try {
+        const res = await fetch('https://api.resend.com/emails/receiving', {
+            headers: {
+                Authorization: `Bearer ${apiKey}`,
+                'Content-Type': 'application/json'
             }
-        } catch (err) {
-            console.warn(`[inbound-email] Failed to list emails from ${endpoint}: ${err.message}`)
+        })
+        if (res.ok) {
+            const data = await res.json()
+            rawEmails = Array.isArray(data?.data) ? data.data : (Array.isArray(data) ? data : [])
         }
+    } catch (err) {
+        console.warn(`[inbound-email] Failed to list received emails from Resend: ${err.message}`)
     }
 
     if (!rawEmails.length) return { synced: 0 }
+
+    const knownDomains = await loadKnownInboundDomains(connection, dbType)
 
     let synced = 0
     for (const item of rawEmails) {
@@ -423,7 +471,7 @@ export async function syncResendInbox(connection, dbType, config) {
         const textBody = String(fullItem.text || fullItem.text_body || fullItem.body || '').trim()
         const htmlBody = String(fullItem.html || fullItem.html_body || '').trim()
 
-        const domain = FALLBACK_INBOUND_DOMAIN
+        const domain = inferInboundDomain(toEmail, fullItem.domain, knownDomains)
 
         let category = 'inbound_email'
         const subLower = subject.toLowerCase()
@@ -465,9 +513,13 @@ export async function runInboundEmailWorkerCycle() {
         await ensureInboundEmailTable(connection, dbType, config.table)
 
         // Sync fresh/existing emails from Resend inbox if API key is present
-        await syncResendInbox(connection, dbType, config).catch((err) => {
+        const syncResult = await syncResendInbox(connection, dbType, config).catch((err) => {
             console.warn('[inbound-email] Resend inbox sync warning:', err.message)
+            return { synced: 0 }
         })
+        if (syncResult.synced > 0) {
+            console.log(`[inbound-email] Synced ${syncResult.synced} received email(s) from Resend`)
+        }
 
         const reclaimed = await recoverStaleJobs(connection, dbType, config)
         const batch = await claimPendingBatch(connection, dbType, config, workerId)
@@ -476,6 +528,7 @@ export async function runInboundEmailWorkerCycle() {
             return {
                 skipped: reclaimed === 0,
                 reason: reclaimed > 0 ? 'reclaimed-only' : 'empty-queue',
+                synced: syncResult.synced,
                 reclaimed,
                 claimed: 0,
                 processed: 0,
@@ -499,6 +552,7 @@ export async function runInboundEmailWorkerCycle() {
 
         return {
             skipped: false,
+            synced: syncResult.synced,
             reclaimed,
             claimed: batch.length,
             processed,
