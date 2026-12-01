@@ -236,26 +236,36 @@ failure retries on the next tick. Both compose files below are standalone — do
 them with `compose.yml`, which runs the same workers inline in the core container.
 
 ```bash
-# development — a cycle against `npm run dev` and PostgreSQL on this machine
 cp deploy/docker/env/oneshot.env.example deploy/docker/env/oneshot.env
+
+# development — a cycle against `npm run dev` and PostgreSQL on this machine
 docker compose -f deploy/docker/compose.oneshot.dev.yml --profile oneshot run --rm workers
 docker compose -f deploy/docker/compose.oneshot.dev.yml up -d scheduler   # every 60s
 
 # production — worker image, a one-off run plus a scheduler (every 200s)
-cp apps/runtime/.env.example apps/runtime/.env            # DATABASE_URL, CORE_BACKEND_SECRET
-cp deploy/docker/env/oneshot.env.example deploy/docker/env/oneshot.env
 docker compose -f deploy/docker/compose.oneshot.yml build
 docker compose -f deploy/docker/compose.oneshot.yml --profile oneshot run --rm workers
 docker compose -f deploy/docker/compose.oneshot.yml up -d
 ```
 
-The worker flags are listed once, in `deploy/docker/env/oneshot.env`. Both files read it
-last, so it wins over the flags in `apps/runtime/.env`. `DATABASE_URL` has to resolve
-inside a container — `localhost` is the container itself — so the development file defaults
-the override to `host.docker.internal`, and `DOCKER_DATABASE_URL=... docker compose ...`
-points either stack at another database without editing an env file. The production
-scheduler keeps a health file and reports unhealthy when the last cycle is older than the
-interval plus ten minutes; `SCHEDULER_ENABLED=false` leaves it running without cycles, and
+`deploy/docker/env/oneshot.env` is the stack's whole environment — the worker flags, the
+deployment settings, and the credentials the enabled workers need (a sender and key for
+email, a model-vendor key for reports and analysis). It is the only copy either file reads.
+Set `DATABASE_URL` there for production; optional tuning (queue table names, batch sizes,
+poll intervals) is documented in [apps/runtime/.env.example](apps/runtime/.env.example) and
+can be added to the same file.
+
+A missing credential fails the queued item, not the cycle: an email without a key stays
+queued with the reason in `outbound_messages.error_message`, and the scheduler still
+reports healthy. Turn a worker off in that file when the deployment does not use it.
+
+`DATABASE_URL` has to resolve inside a container — `localhost` is the container itself — so
+the development stack sets it in `oneshot.env` to the host's PostgreSQL role at
+`host.docker.internal`. `DOCKER_DATABASE_URL=... docker compose ...` points either stack at
+another database without editing the env file. A cycle with no database fails rather than
+reporting an empty queue. The production scheduler keeps a health file and reports
+unhealthy when the last cycle is older than the interval plus ten minutes;
+`SCHEDULER_ENABLED=false` leaves it running without cycles, and
 `SCHEDULER_INTERVAL_SECONDS` sets the interval.
 
 `INLINE_WORKERS` and this stack are alternatives, not a pair to switch on together. A core

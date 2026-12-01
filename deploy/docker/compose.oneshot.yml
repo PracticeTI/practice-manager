@@ -1,8 +1,8 @@
 # One-shot worker stack for production. Standalone: never combine it with compose.yml,
 # which runs the same workers inline inside the core container.
 #
-#   cp apps/runtime/.env.example apps/runtime/.env     # DATABASE_URL, CORE_BACKEND_SECRET
 #   cp deploy/docker/env/oneshot.env.example deploy/docker/env/oneshot.env
+#   $EDITOR deploy/docker/env/oneshot.env              # DATABASE_URL, CORE_BACKEND_SECRET
 #   docker compose -f deploy/docker/compose.oneshot.yml build
 #   docker compose -f deploy/docker/compose.oneshot.yml --profile oneshot run --rm workers
 #   docker compose -f deploy/docker/compose.oneshot.yml up -d
@@ -19,8 +19,8 @@ name: practice-manager-oneshot
 
 x-worker-env: &worker-env
   NODE_ENV: production
-  # `DATABASE_URL=... docker compose ...` points the cycles at another database;
-  # empty means "use the connection string in apps/runtime/.env".
+  # `DOCKER_DATABASE_URL=... docker compose ...` points the cycles at another database;
+  # empty means "use DATABASE_URL from env/oneshot.env".
   DOCKER_DATABASE_URL_OVERRIDE: ${DOCKER_DATABASE_URL:-}
 
 x-worker: &worker
@@ -30,8 +30,7 @@ x-worker: &worker
   image: practice-manager-oneshot:${PM_TAG:-latest}
   working_dir: /app
   env_file:
-    # Later files win: oneshot.env carries the worker flags for this stack.
-    - ../../apps/runtime/.env
+    # The stack's whole environment: deployment secrets and the worker flags, one file.
     - env/oneshot.env
   environment: *worker-env
   restart: "no"
