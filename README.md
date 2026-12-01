@@ -260,12 +260,13 @@ queued with the reason in `outbound_messages.error_message`, and the scheduler s
 reports healthy. Turn a worker off in that file when the deployment does not use it.
 
 `DATABASE_URL` has to resolve inside a container — `localhost` is the container itself — so
-the development file defaults the override to `host.docker.internal`, and
-`DOCKER_DATABASE_URL=... docker compose ...` points either stack at another database
-without editing the env file. A cycle with no database fails rather than reporting an empty
-queue. The production scheduler keeps a health file and reports unhealthy when the last
-cycle is older than the interval plus ten minutes; `SCHEDULER_ENABLED=false` leaves it
-running without cycles, and `SCHEDULER_INTERVAL_SECONDS` sets the interval.
+the development stack sets it in `oneshot.env` to the host's PostgreSQL role at
+`host.docker.internal`. `DOCKER_DATABASE_URL=... docker compose ...` points either stack at
+another database without editing the env file. A cycle with no database fails rather than
+reporting an empty queue. The production scheduler keeps a health file and reports
+unhealthy when the last cycle is older than the interval plus ten minutes;
+`SCHEDULER_ENABLED=false` leaves it running without cycles, and
+`SCHEDULER_INTERVAL_SECONDS` sets the interval.
 
 `INLINE_WORKERS` and this stack are alternatives, not a pair to switch on together. A core
 that writes queue rows straight to PostgreSQL still needs `INLINE_WORKERS=true`, but it

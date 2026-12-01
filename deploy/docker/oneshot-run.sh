@@ -8,6 +8,15 @@ if [ -n "$DOCKER_DATABASE_URL_OVERRIDE" ]; then
   export DATABASE_URL="$DOCKER_DATABASE_URL_OVERRIDE"
 fi
 
+# `localhost` in a container is the container itself, so a URL written for the host reaches
+# nothing. Fail with the fix instead of a bare connection refused.
+case "${DATABASE_URL:-}" in
+  *://localhost[:/]* | *@localhost[:/]*)
+    echo "oneshot-run: DATABASE_URL points at localhost, which is the container; use host.docker.internal: $DATABASE_URL" >&2
+    exit 1
+    ;;
+esac
+
 # A worker with no database skips its cycle and exits 0, which would make a misconfigured
 # scheduler look healthy forever. Fail the cycle instead, so the one-off exits non-zero and
 # the scheduler marks itself unhealthy.
