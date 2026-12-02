@@ -58,6 +58,7 @@ test('new domains and the unconfigured default domain use the default feature se
         toolsEnabled: true,
         tasksEnabled: true,
         filesEnabled: false,
+        feedbackEnabled: true,
         fileStorageBackend: 'database',
         websiteEnabled: true,
         patientsEnabled: true,

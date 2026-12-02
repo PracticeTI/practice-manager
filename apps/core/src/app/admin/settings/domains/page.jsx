@@ -110,6 +110,7 @@ const ADMIN_DASHBOARD_CARD_OPTIONS = [
     // The Tools card links to the Tools page, which holds the Content, Funders,
     // Recycling and Activities cards. Those no longer render on this dashboard.
     { key: 'tools', label: 'Tools', description: 'Open the Tools page with Content, Funders, Recycling and Activities.' },
+    { key: 'feedback', label: 'Feedback', description: 'Submit feedback and review what your practice has reported.' },
 ]
 
 // Card flags that can only be enabled once the Patients entity is on.
@@ -126,6 +127,7 @@ const GENERAL_FEATURE_FIELDS = [
     ['toolsEnabled', 'Tools dashboard'],
     ['tasksEnabled', 'Tasks dashboard'],
     ['filesEnabled', 'Files dashboard'],
+    ['feedbackEnabled', 'Feedback dashboard'],
     ['patientsEnabled', 'Patients entity'],
     ['practiceSearchEnabled', 'Practice search box (admin header)'],
     ['adminFloatingLinkEnabled', 'Admin floating link (bottom right)'],

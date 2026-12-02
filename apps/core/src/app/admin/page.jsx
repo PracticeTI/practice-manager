@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState, useRef } from 'react'
 import { useRouter } from 'next/navigation'
 import Image from 'next/image'
-import { Accessibility, BarChart3, BookOpen, Brain, Briefcase, CalendarClock, Check, ChevronLeft, ChevronRight, ClipboardList, Contact, CreditCard, Files, FileText, GripVertical, ListTodo, Mail, MessageSquare, NotebookPen, PackageSearch, Pencil, RotateCcw, Stethoscope, UsersRound, Wrench, X } from 'lucide-react'
+import { Accessibility, BarChart3, BookOpen, Brain, Briefcase, CalendarClock, Check, ChevronLeft, ChevronRight, ClipboardList, Contact, CreditCard, Files, FileText, GripVertical, ListTodo, Mail, MessageSquare, MessageSquarePlus, NotebookPen, PackageSearch, Pencil, RotateCcw, Stethoscope, UsersRound, Wrench, X } from 'lucide-react'
 import DatabaseSetupModal from '@/admin-ui/components/DatabaseSetupModal'
 import SetupRequiredModal from '@/admin-ui/components/SetupRequiredModal'
 import AdminHeader from '@/admin-ui/components/AdminHeader'
@@ -114,6 +114,9 @@ const DASHBOARD_FILES_PREVIEW_LIMIT = 4
 // render those two cards empty.
 // Bumped to v3 with the Providers card spotlight: a v2 payload has no
 // `providerSpotlight`, so a still-warm cache would render the card empty.
+// Bumped to v15 with the Feedback card: a v14 payload has no `feedbackEnabled`,
+// and the payload only ever sets a card flag to true, so a still-warm cache would
+// hide the card.
 // Bumped to v14 with the Files card: a v13 payload has no `recentFiles` or
 // `filesEnabled`, and the payload only ever sets a card flag to true, so a
 // still-warm cache would hide the card.
@@ -122,7 +125,7 @@ const DASHBOARD_FILES_PREVIEW_LIMIT = 4
 // Bumped to v12 with the per-admin dashboard layout: the card order is no longer
 // a domain-wide setting, so the cache key now includes the admin's username and
 // a v11 entry could otherwise show another admin's order.
-const ADMIN_DASHBOARD_CACHE_KEY = 'admin_dashboard_cache_v14'
+const ADMIN_DASHBOARD_CACHE_KEY = 'admin_dashboard_cache_v15'
 const ADMIN_DASHBOARD_SNAPSHOT_KEY = 'admin_dashboard_snapshot_v1'
 const ADMIN_TOOLS_VISIBLE_STORAGE_KEY = 'admin_tools_visible_v1'
 const ADMIN_DASHBOARD_CACHE_TTL_MS = 2 * 60 * 1000
@@ -464,6 +467,9 @@ export default function AdminDashboard() {
   // The Files dashboard is opt-in per domain and off by default; the Files card
   // links to /admin/files and previews the practice's newest uploads.
   const [filesPageEnabled, setFilesPageEnabled] = useState(() => getDefaultDomainFeatureFlags(getAdminDomainMode()).filesEnabled)
+  // The Feedback dashboard is on by default; the Feedback card links to
+  // /admin/feedback, where an admin submits and reviews feedback.
+  const [feedbackPageEnabled, setFeedbackPageEnabled] = useState(() => getDefaultDomainFeatureFlags(getAdminDomainMode()).feedbackEnabled)
   const [recentActivityLoading, setRecentActivityLoading] = useState(false)
   // Temporary UX toggle: keep first stats card row hidden on /admin.
   // Set to true to restore the Posts/Pages/Media cards.
@@ -626,6 +632,7 @@ export default function AdminDashboard() {
     setToolsPageEnabled(directoryFlags.toolsEnabled)
     setTasksPageEnabled(directoryFlags.tasksEnabled)
     setFilesPageEnabled(directoryFlags.filesEnabled)
+    setFeedbackPageEnabled(directoryFlags.feedbackEnabled)
     // The card order is per-admin and the server snapshot is shared per domain
     // scope, so a cached payload never decides it: `loadDomainSettings` resolves
     // the caller's order, and `hydrateDashboardFromCache` reapplies the local one.
@@ -1033,6 +1040,7 @@ export default function AdminDashboard() {
       setToolsPageEnabled(defaults.toolsEnabled)
       setTasksPageEnabled(defaults.tasksEnabled)
       setFilesPageEnabled(defaults.filesEnabled)
+      setFeedbackPageEnabled(defaults.feedbackEnabled)
       return defaults
     }
 
@@ -1178,6 +1186,7 @@ export default function AdminDashboard() {
       setToolsPageEnabled(directoryFlagsForDomain.toolsEnabled)
       setTasksPageEnabled(directoryFlagsForDomain.tasksEnabled)
       setFilesPageEnabled(directoryFlagsForDomain.filesEnabled)
+      setFeedbackPageEnabled(directoryFlagsForDomain.feedbackEnabled)
       return {
         patientsEnabled: patientsEnabledForDomain,
         reportsCardEnabled: reportsCardEnabledForDomain,
@@ -1998,6 +2007,7 @@ export default function AdminDashboard() {
       toolsEnabled: domainSettingsResult?.toolsEnabled === true,
       tasksEnabled: domainSettingsResult?.tasksEnabled === true,
       filesEnabled: domainSettingsResult?.filesEnabled === true,
+      feedbackEnabled: domainSettingsResult?.feedbackEnabled === true,
       recentUpdatesEnabled: domainSettingsResult?.recentUpdatesEnabled !== false,
       dashboardCardOrder: domainSettingsResult?.dashboardCardOrder || [...DEFAULT_ADMIN_DASHBOARD_CARD_ORDER],
       recentActivity: activityResult?.recentActivity || [],
@@ -3069,6 +3079,21 @@ export default function AdminDashboard() {
       shortcutLabel: 'SHORTCUTS',
       emptyLabel: 'Turn on the Tools dashboard for this domain in Settings to use it.',
       items: TOOLS_DASHBOARD_SHORTCUTS,
+    },
+    {
+      key: 'feedback',
+      // Feedback is submitted and reviewed on its own page, so the card has no
+      // records to preview: it is the front door to /admin/feedback, which the
+      // domain's `feedbackEnabled` flag controls.
+      enabled: feedbackPageEnabled,
+      title: 'Feedback',
+      icon: MessageSquarePlus,
+      description: 'Tell us what is working and what is not.',
+      actionLabel: 'Open',
+      actionHref: '/admin/feedback',
+      recentLabel: 'FEEDBACK',
+      emptyLabel: 'Open the Feedback page to send feedback about this practice.',
+      items: [],
     },
   ]
 

@@ -1752,6 +1752,13 @@ export default function BackendPage() {
                         System State
                       </button>
                       <button
+                        onClick={() => router.push('/settings/feedback')}
+                        className="text-xs px-2 py-1 admin-btn"
+                        title="Feedback submitted by every domain (superadmin)"
+                      >
+                        Feedback
+                      </button>
+                      <button
                         onClick={() => router.push('/admin/settings/rls')}
                         className="text-xs px-2 py-1 admin-btn"
                         title="Row-level security posture of the primary database"
