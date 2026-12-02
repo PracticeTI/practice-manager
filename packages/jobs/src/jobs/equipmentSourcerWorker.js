@@ -1,5 +1,6 @@
 import { detectDatabaseType, getDatabaseConnection } from '../database.js'
 import { ensureEquipmentSourcerQueueTable, resolveEquipmentSourcerQueueTableName } from './equipmentSourcerQueue.js'
+import { missingTables } from '../pgOptionalDdl.js'
 import { ensurePermissiveRowLevelSecurity } from './postgresRls.js'
 
 const DEFAULT_BATCH_SIZE = 10
@@ -201,7 +202,10 @@ function getResultsSchema(table, dbType) {
 }
 
 async function ensureResultsTable(connection, dbType, table) {
-    await connection.query(getResultsSchema(table, dbType))
+    const create = getResultsSchema(table, dbType)
+    if (dbType !== 'postgresql' || (await missingTables(connection, [table])).length > 0) {
+        await connection.query(create)
+    }
     if (dbType === 'postgresql') {
         await ensurePermissiveRowLevelSecurity(connection, table, `${table}_rls_policy`)
     }

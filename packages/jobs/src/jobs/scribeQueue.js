@@ -1,5 +1,6 @@
 import { detectDatabaseType } from '../database.js'
 import { ensurePermissiveRowLevelSecurity } from './postgresRls.js'
+import { ensureTableSchema } from '../pgOptionalDdl.js'
 
 const DEFAULT_TABLE = 'patient_transcript_scribe_jobs'
 
@@ -126,33 +127,7 @@ function getSchemaStatements(table, dbType) {
 
 export async function ensureScribeQueueTable(connection, dbType, table = resolveScribeQueueTableName()) {
     const schema = getSchemaStatements(table, dbType)
-    await connection.query(schema.create)
-
-    for (const statement of schema.additions) {
-        try {
-            if (dbType === 'postgresql') {
-                await connection.query(`ALTER TABLE ${table} ${statement}`)
-            } else {
-                await connection.query(`ALTER TABLE ${table} ${statement}`)
-            }
-        } catch (error) {
-            const message = String(error?.message || '')
-            if (!message.includes('already exists') && !message.includes('Duplicate column')) {
-                throw error
-            }
-        }
-    }
-
-    for (const indexStatement of schema.indexes) {
-        try {
-            await connection.query(indexStatement)
-        } catch (error) {
-            const message = String(error?.message || '')
-            if (!message.includes('already exists') && !message.includes('Duplicate key name')) {
-                throw error
-            }
-        }
-    }
+    await ensureTableSchema(connection, dbType, table, schema)
 
     if (dbType === 'postgresql') {
         await ensurePermissiveRowLevelSecurity(connection, table, `${table}_rls_policy`)

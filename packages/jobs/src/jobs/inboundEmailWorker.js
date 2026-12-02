@@ -1,5 +1,6 @@
 import { detectDatabaseType, getDatabaseConnection } from '../database.js'
 import { ensurePermissiveRowLevelSecurity } from './postgresRls.js'
+import { missingTables, runOptionalDdl } from '../pgOptionalDdl.js'
 
 const DEFAULT_TABLE = 'inbound_messages'
 const DEFAULT_BATCH_SIZE = 10
@@ -117,36 +118,39 @@ export function getConfig() {
 
 export async function ensureInboundEmailTable(connection, dbType, table = DEFAULT_TABLE) {
     if (dbType === 'postgresql') {
-        await connection.query(`
-          CREATE TABLE IF NOT EXISTS ${table} (
-            id BIGSERIAL PRIMARY KEY,
-            status VARCHAR(32) NOT NULL DEFAULT 'received',
-            from_email VARCHAR(320) NOT NULL,
-            to_email VARCHAR(320) NOT NULL,
-            domain VARCHAR(100),
-            subject TEXT,
-            text_body TEXT,
-            html_body TEXT,
-            payload_json JSONB DEFAULT '{}'::jsonb,
-            category VARCHAR(80) NOT NULL DEFAULT 'generic',
-            attempts INTEGER NOT NULL DEFAULT 0,
-            max_attempts INTEGER DEFAULT 5,
-            next_attempt_at TIMESTAMPTZ NULL,
-            claimed_at TIMESTAMPTZ NULL,
-            claimed_by VARCHAR(128) NULL,
-            processed_at TIMESTAMPTZ NULL,
-            provider VARCHAR(32) NOT NULL DEFAULT 'resend',
-            provider_message_id TEXT,
-            error_message TEXT,
-            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-            updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-          )
-        `)
+        // The migration set owns this table; a provisioned database issues no DDL here.
+        if ((await missingTables(connection, [table])).length > 0) {
+            await connection.query(`
+              CREATE TABLE IF NOT EXISTS ${table} (
+                id BIGSERIAL PRIMARY KEY,
+                status VARCHAR(32) NOT NULL DEFAULT 'received',
+                from_email VARCHAR(320) NOT NULL,
+                to_email VARCHAR(320) NOT NULL,
+                domain VARCHAR(100),
+                subject TEXT,
+                text_body TEXT,
+                html_body TEXT,
+                payload_json JSONB DEFAULT '{}'::jsonb,
+                category VARCHAR(80) NOT NULL DEFAULT 'generic',
+                attempts INTEGER NOT NULL DEFAULT 0,
+                max_attempts INTEGER DEFAULT 5,
+                next_attempt_at TIMESTAMPTZ NULL,
+                claimed_at TIMESTAMPTZ NULL,
+                claimed_by VARCHAR(128) NULL,
+                processed_at TIMESTAMPTZ NULL,
+                provider VARCHAR(32) NOT NULL DEFAULT 'resend',
+                provider_message_id TEXT,
+                error_message TEXT,
+                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+              )
+            `)
+        }
 
-        await connection.query(`CREATE INDEX IF NOT EXISTS ${table}_status_next_attempt_idx ON ${table} (status, next_attempt_at)`)
-        await connection.query(`CREATE INDEX IF NOT EXISTS ${table}_domain_created_idx ON ${table} (domain, created_at)`)
-        await connection.query(`CREATE INDEX IF NOT EXISTS ${table}_claimed_at_idx ON ${table} (claimed_at)`)
-        await connection.query(`CREATE UNIQUE INDEX IF NOT EXISTS ${table}_provider_msg_id_uidx ON ${table} (provider, provider_message_id) WHERE provider_message_id IS NOT NULL`)
+        await runOptionalDdl(connection, `CREATE INDEX IF NOT EXISTS ${table}_status_next_attempt_idx ON ${table} (status, next_attempt_at)`)
+        await runOptionalDdl(connection, `CREATE INDEX IF NOT EXISTS ${table}_domain_created_idx ON ${table} (domain, created_at)`)
+        await runOptionalDdl(connection, `CREATE INDEX IF NOT EXISTS ${table}_claimed_at_idx ON ${table} (claimed_at)`)
+        await runOptionalDdl(connection, `CREATE UNIQUE INDEX IF NOT EXISTS ${table}_provider_msg_id_uidx ON ${table} (provider, provider_message_id) WHERE provider_message_id IS NOT NULL`)
 
         await ensurePermissiveRowLevelSecurity(connection, table)
     } else if (dbType === 'mysql') {

@@ -7,6 +7,7 @@
  */
 
 import { detectDatabaseType, getDatabaseConnection } from './database.js'
+import { missingTables, runOptionalDdl } from './pgOptionalDdl.js'
 import { QueueError } from './errors.js'
 
 const DEFAULT_FORMAL_REPORTS_TABLE = 'patient_reports'
@@ -99,8 +100,10 @@ async function withConnection(work) {
 }
 
 async function ensureFormalReportsTable(connection, table) {
-  await connection.query(
-    `CREATE TABLE IF NOT EXISTS ${table} (
+  // The table belongs to the migration set; only a database without it creates it here.
+  if ((await missingTables(connection, [table])).length > 0) {
+    await connection.query(
+      `CREATE TABLE IF NOT EXISTS ${table} (
       id BIGSERIAL PRIMARY KEY,
       domain VARCHAR(100) NOT NULL,
       patient_id BIGINT NOT NULL,
@@ -113,12 +116,15 @@ async function ensureFormalReportsTable(connection, table) {
       status VARCHAR(32) NOT NULL DEFAULT 'ready',
       created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
       updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-      CONSTRAINT ${table}_domain_patient_unique UNIQUE (domain, patient_id)
-    )`
-  )
+        CONSTRAINT ${table}_domain_patient_unique UNIQUE (domain, patient_id)
+      )`
+    )
+  }
 
-  // Legacy tables may exist without the unique key the upsert needs.
-  await connection.query(
+  // Legacy tables may exist without the unique key the upsert needs. Both need
+  // ownership, so a constrained runtime role leaves them to db:init.
+  await runOptionalDdl(
+    connection,
     `WITH ranked AS (
        SELECT id,
          ROW_NUMBER() OVER (
@@ -133,9 +139,9 @@ async function ensureFormalReportsTable(connection, table) {
        AND ranked.rn > 1`
   )
 
-  await connection.query(`CREATE UNIQUE INDEX IF NOT EXISTS ${table}_domain_patient_unique ON ${table} (domain, patient_id)`)
-  await connection.query(`CREATE INDEX IF NOT EXISTS ${table}_domain_patient_idx ON ${table} (domain, patient_id)`)
-  await connection.query(`CREATE INDEX IF NOT EXISTS ${table}_updated_idx ON ${table} (updated_at)`)
+  await runOptionalDdl(connection, `CREATE UNIQUE INDEX IF NOT EXISTS ${table}_domain_patient_unique ON ${table} (domain, patient_id)`)
+  await runOptionalDdl(connection, `CREATE INDEX IF NOT EXISTS ${table}_domain_patient_idx ON ${table} (domain, patient_id)`)
+  await runOptionalDdl(connection, `CREATE INDEX IF NOT EXISTS ${table}_updated_idx ON ${table} (updated_at)`)
 }
 
 /** The current formal report for a patient, or `report: null` when none exists. */

@@ -1,5 +1,6 @@
 import { detectDatabaseType } from '../database.js'
 import { ensurePermissiveRowLevelSecurity } from './postgresRls.js'
+import { ensureTableSchema } from '../pgOptionalDdl.js'
 
 const DEFAULT_TABLE = 'patient_equipment_sourcer_jobs'
 
@@ -80,18 +81,7 @@ function getSchemaStatements(table, dbType) {
 
 export async function ensureEquipmentSourcerQueueTable(connection, dbType, table = resolveEquipmentSourcerQueueTableName()) {
     const schema = getSchemaStatements(table, dbType)
-    await connection.query(schema.create)
-
-    for (const indexStatement of schema.indexes) {
-        try {
-            await connection.query(indexStatement)
-        } catch (error) {
-            const message = String(error?.message || '')
-            if (!message.includes('already exists') && !message.includes('Duplicate')) {
-                throw error
-            }
-        }
-    }
+    await ensureTableSchema(connection, dbType, table, schema)
 
     if (dbType === 'postgresql') {
         await ensurePermissiveRowLevelSecurity(connection, table, `${table}_rls_policy`)

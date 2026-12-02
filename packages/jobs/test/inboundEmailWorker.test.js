@@ -25,11 +25,14 @@ test('getConfig returns valid defaults and honors environment overrides', () => 
     assert.equal(config.maxAttempts, 5)
 })
 
-test('ensureInboundEmailTable executes expected postgres DDL', async () => {
+test('ensureInboundEmailTable executes expected postgres DDL on a database without the table', async () => {
     const executedQueries = []
     const mockConnection = {
         query: async (sql) => {
             executedQueries.push(sql)
+            // The existence probe decides whether any DDL runs at all; a provisioned
+            // database issues none. See src/pgOptionalDdl.js.
+            if (String(sql).includes('to_regclass')) return { rows: [{ name: 'inbound_messages' }] }
             return { rows: [] }
         }
     }
@@ -133,4 +136,22 @@ test('syncResendInbox never reads the sent-mail endpoint', async () => {
         globalThis.fetch = originalFetch
         delete process.env.EMAIL_RESEND_API_KEY
     }
+})
+
+test('ensureInboundEmailTable issues no schema DDL when the table already exists', async () => {
+    const executedQueries = []
+    const mockConnection = {
+        query: async (sql) => {
+            executedQueries.push(sql)
+            if (String(sql).includes('to_regclass')) return { rows: [] }
+            const error = new Error('permission denied for schema public')
+            error.code = '42501'
+            throw error
+        }
+    }
+
+    await ensureInboundEmailTable(mockConnection, 'postgresql', 'inbound_messages')
+
+    const ddl = executedQueries.filter((sql) => !String(sql).includes('to_regclass'))
+    assert.deepEqual(ddl.filter((sql) => /CREATE\s+TABLE/i.test(sql)), [])
 })

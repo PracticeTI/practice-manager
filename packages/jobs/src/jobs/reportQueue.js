@@ -1,4 +1,5 @@
 import { detectDatabaseType } from '../database.js'
+import { ensureTableSchema } from '../pgOptionalDdl.js'
 
 const DEFAULT_TABLE = 'patient_report_jobs'
 
@@ -138,30 +139,7 @@ function getSchemaStatements(table, dbType) {
 
 export async function ensureReportQueueTable(connection, dbType, table = resolveReportQueueTableName()) {
     const schema = getSchemaStatements(table, dbType)
-    await connection.query(schema.create)
-
-    for (const addition of schema.additions) {
-        try {
-            await connection.query(`ALTER TABLE ${table} ${addition}`)
-        } catch (error) {
-            const message = String(error?.message || '')
-            if (!message.includes('Duplicate') && !message.includes('already exists')) {
-                throw error
-            }
-        }
-    }
-
-    for (const indexStatement of schema.indexes) {
-        try {
-            await connection.query(indexStatement)
-        } catch (error) {
-            const message = String(error?.message || '')
-            const duplicate = message.includes('Duplicate key name') || message.includes('already exists')
-            if (!duplicate) {
-                throw error
-            }
-        }
-    }
+    return ensureTableSchema(connection, dbType, table, schema)
 }
 
 export function reportQueueAvailable() {

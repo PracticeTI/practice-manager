@@ -9,7 +9,7 @@ Every table with RLS enabled now carries a policy. `src/lib/rlsPolicies.js` defi
 
 | Group | Tables | Rule |
 |-------|--------|------|
-| Tenant-scoped | `activities`, `appointments`, `forms`, `notes`, `patient_*`, `report_domain_settings`, `report_templates`, `services`, `waitlist_*`, … | `app.current_role = 'superadmin'` or `domain = app.current_domain` |
+| Tenant-scoped | `activities`, `appointments`, `forms`, `notes`, `patient_*`, `report_domain_settings`, `report_templates`, `services`, `user_feedback*`, `waitlist_*`, … | `app.current_role = 'superadmin'` or `domain = app.current_domain` |
 | Shared reference | `funders`, `funder_documents` | read for everyone, writes for superadmins |
 | Directory | `allied_health_providers`, `equipment_suppliers` | one catalogue shared by every domain: read for everyone; writes for superadmins, the row's own domain, or a legacy row with no domain |
 | Directory child | `*_favorites`, `*_admin_deletions` | read for everyone (the listing shows a cross-admin `favorite_count` beside the caller's own `is_favorite`); writes require an existing parent record. Ownership is `admin_key`, not the parent's domain |
@@ -98,6 +98,13 @@ every policy. Three shapes are worth checking before the switch:
   schema even when the table is already there, so those routes 500 rather than self-provision. They
   must probe first (see `missingTables` in `lib/pgOptionalDdl.js`) and the schema must come from an
   owner pass.
+- **Queue tables the workers ensured.** Every `ensure*QueueTable` in `packages/jobs` used to issue
+  its `CREATE TABLE` and `ALTER TABLE … ADD COLUMN` on each cycle, so a worker logging in as the
+  constrained role failed with `permission denied for schema public` before claiming a job. They now
+  go through `ensureTableSchema` in `packages/jobs/src/pgOptionalDdl.js`, which probes first and
+  tolerates an owner-only refusal on the additive upgrades. A worker therefore needs no schema
+  rights at all against a database `db:init` has already shaped, and a genuinely missing table still
+  fails loudly.
 
 
 RLS is enabled but **not forced** on these tables. Forcing it would immediately lock out the owner
@@ -210,7 +217,7 @@ migrated, and `npm run rls:coverage --fail-on-unwired` is the gate for when they
 
 ## Registry coverage and route wiring
 
-`RLS_POLICY_TABLES` covers 58 tables: the original tenant set plus
+`RLS_POLICY_TABLES` covers 62 tables: the original tenant set plus
 `PATIENT_RECORD_TABLES`, which holds `patients`, `billing`, `chats`, the message
 queues and the `patient_*` families. Those seventeen were previously absent, so the
 script never touched them — locally each one kept a permissive `dev_allow_all_*`

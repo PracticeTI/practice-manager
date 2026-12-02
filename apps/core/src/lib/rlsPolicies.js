@@ -33,6 +33,9 @@ export const TENANT_SCOPED_TABLES = [
     'service_agreement_items',
     'services',
     'task_entries',
+    'user_feedback',
+    'user_feedback_notes',
+    'user_feedback_selections',
     'waitlist_entries',
     'waitlist_offers',
 ]

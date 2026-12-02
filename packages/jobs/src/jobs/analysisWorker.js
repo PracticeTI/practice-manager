@@ -2,6 +2,7 @@ import { detectDatabaseType, getDatabaseConnection } from '../database.js'
 import { ensureAnalysisQueueTable, resolveAnalysisQueueTableName } from './analysisQueue.js'
 import { ensureScribeQueueTable, resolveScribeQueueTableName } from './scribeQueue.js'
 import { ensurePermissiveRowLevelSecurity } from './postgresRls.js'
+import { ensureTableSchema } from '../pgOptionalDdl.js'
 import { FCA_ANALYSIS_NOTES_CHARS, generateAnalysisEvidenceWithOpenAi, normalizeEvidenceDocuments } from './fcaAnalysisEvidence.js'
 import { buildIdentityBlockFromPatient, resolveSubjectNoun } from '../privacy/index.js'
 import { resolveChatProviderLabel } from './chatModelRequest.js'
@@ -433,18 +434,7 @@ function getAnalysisSchemaStatements(table, dbType) {
 
 async function ensurePatientAnalysisTable(connection, dbType, table) {
     const schema = getAnalysisSchemaStatements(table, dbType)
-    await connection.query(schema.create)
-
-    for (const indexStatement of schema.indexes) {
-        try {
-            await connection.query(indexStatement)
-        } catch (error) {
-            const message = String(error?.message || '')
-            if (!message.includes('already exists') && !message.includes('Duplicate')) {
-                throw error
-            }
-        }
-    }
+    await ensureTableSchema(connection, dbType, table, schema)
 
     if (dbType === 'postgresql') {
         await ensurePermissiveRowLevelSecurity(connection, table, `${table}_rls_policy`)
