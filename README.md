@@ -273,6 +273,12 @@ that writes queue rows straight to PostgreSQL still needs `INLINE_WORKERS=true`,
 must not set any `*_WORKER_ENABLED` flag while `oneshot.env` is the consumer — otherwise it
 polls as well as the scheduler.
 
+`oneshot-run.sh` is a POSIX shell script, and a CRLF checkout breaks it: the container
+exits with `syntax error: unexpected word (expecting "in")` because `then` and `in` arrive
+with a trailing carriage return. `.gitattributes` pins `*.sh` to LF, since Windows checks
+out with `core.autocrlf=true` by default — re-checkout the script if your copy predates
+that rule.
+
 ## AI Providers
 
 AI calls are provider-agnostic: routes and jobs go through `apps/core/src/lib/ai/chat.js`, which
