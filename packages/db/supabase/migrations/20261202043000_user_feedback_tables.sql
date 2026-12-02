@@ -20,6 +20,11 @@
 -- Retention is 90 days from arrival: `expires_at` defaults to `now() + interval '90 days'`, and
 -- `npm run purge:user-feedback` hard-deletes expired rows (selections and notes cascade). Rows
 -- soft-deleted through `deleted_at` stay until then, so triage history survives a mistaken delete.
+--
+-- Readers: `/api/admin/feedback` lists one domain and inserts one submission plus its selections
+-- in one transaction, and `/api/settings/feedback` reads every domain as a superadmin session.
+-- That cross-tenant read is why `domain` is a first-class column on all three tables rather than
+-- being derived from a parent record.
 
 create table if not exists public.user_feedback (
     id              uuid         primary key default gen_random_uuid(),
