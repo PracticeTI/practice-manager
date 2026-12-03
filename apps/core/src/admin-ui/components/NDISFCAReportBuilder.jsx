@@ -2726,10 +2726,10 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
                             <div className="rounded-lg border border-gray-200 bg-white p-6 shadow-sm">
                                 <h2 className="text-lg font-semibold text-gray-900 mb-4">Report Focus</h2>
                                 <p className="text-gray-700 mb-4">
-                                    The participant&apos;s notes and included transcripts are already read in full for this report, so there is no
-                                    need to repeat them here. Use this box only to steer emphasis — for example when new funding becomes
-                                    available, or to prioritise particular supports. It directs wording and priority; it is not evidence, and
-                                    nothing is added to the report that the record does not already support.
+                                    The participant&apos;s notes, consultation summaries and attached files already form this report&apos;s
+                                    evidence, so there is no need to repeat them here. Use this box only to steer emphasis — for example when
+                                    new funding becomes available, or to prioritise particular supports. It directs wording and priority; it is
+                                    not evidence, and nothing is added to the report that the record does not already support.
                                 </p>
                                 <div className="rounded-lg border border-gray-200 bg-white p-6 shadow-sm">
                                     <label className="block text-sm font-medium text-gray-700 mb-2">
