@@ -11,6 +11,7 @@ import {
     RLS_POLICY_TABLES,
     SERVICE_ONLY_TABLES,
     SHARED_REFERENCE_TABLES,
+    SUPERADMIN_WRITE_TABLES,
     TENANT_SCOPED_TABLES,
     USER_SCOPED_TABLES,
     buildGrantStatements,
@@ -103,6 +104,7 @@ test('assigns each table to exactly one access model', () => {
         ...DIRECTORY_TABLES,
         ...SERVICE_ONLY_TABLES,
         ...USER_SCOPED_TABLES,
+        ...SUPERADMIN_WRITE_TABLES,
         ...PUBLIC_READ_TABLES,
         ...GLOBAL_STATE_TABLES,
         ...ADMIN_IDENTITY_TABLES,
@@ -173,6 +175,30 @@ test('drops permissive policies that would override the domain policy', () => {
                 `missing drop for ${stale}`
             )
         }
+    }
+})
+
+test('lets a tenant read feedback notes but only a superadmin write them', () => {
+    const statements = buildPolicyStatements()
+
+    for (const table of SUPERADMIN_WRITE_TABLES) {
+        const read = statements.find((statement) => statement.startsWith(`CREATE POLICY "${table}_read_policy"`))
+        assert.ok(read, `missing read policy for ${table}`)
+        assert.match(read, /FOR SELECT/)
+        assert.match(read, /app\.current_domain/)
+        assert.doesNotMatch(read, /USING \(true\)/)
+
+        for (const verb of ['insert', 'update', 'delete']) {
+            const policy = statements.find((statement) => statement.startsWith(`CREATE POLICY "${table}_${verb}_policy"`))
+            assert.ok(policy, `missing ${verb} policy for ${table}`)
+            assert.match(policy, /current_setting\('app\.current_role', true\) = 'superadmin'/)
+            assert.doesNotMatch(policy, /app\.current_domain/)
+        }
+
+        assert.ok(
+            statements.includes(`DROP POLICY IF EXISTS "${table}_domain_policy" ON public."${table}"`),
+            'the tenant FOR ALL policy must be replaced, not left to OR in'
+        )
     }
 })
 

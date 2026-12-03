@@ -2,11 +2,12 @@
 
 import { useCallback, useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
-import { MessageSquarePlus, RefreshCw } from 'lucide-react'
+import { MessageSquarePlus, RefreshCw, Send } from 'lucide-react'
 import { getOrCreateAdminTokenForLocalhost } from '@/lib/clientAdminAuth'
 import { FEEDBACK_CATEGORY_LABELS, FEEDBACK_STATUS_LABELS } from '@/lib/userFeedback'
 
 const PAGE_SIZE = 100
+const MAX_NOTE_LENGTH = 5000
 
 function formatTimestamp(isoString) {
     if (!isoString) return 'Unknown time'
@@ -20,6 +21,133 @@ function statusBadgeClass(status) {
     if (status === 'closed') return 'bg-gray-50 text-gray-600 border-gray-200'
     if (status === 'in_progress' || status === 'planned') return 'bg-blue-50 text-blue-700 border-blue-200'
     return 'bg-amber-50 text-amber-700 border-amber-200'
+}
+
+function formatNoteTime(isoString) {
+    if (!isoString) return ''
+    const date = new Date(isoString)
+    if (Number.isNaN(date.getTime())) return ''
+    return date.toLocaleString()
+}
+
+/**
+ * One submission, with the notes the team has added.
+ *
+ * The composer is part of this component so each entry owns its own draft: with a
+ * single shared draft, typing on one submission and clicking "Add note" on another
+ * would post the wrong text.
+ */
+function FeedbackEntry({ entry, notesEndpoint, token, onNoteAdded }) {
+    const [draft, setDraft] = useState('')
+    const [saving, setSaving] = useState(false)
+    const [error, setError] = useState('')
+    const notes = Array.isArray(entry.notes) ? entry.notes : []
+
+    const submit = async (event) => {
+        event.preventDefault()
+        const body = draft.trim()
+        if (!body || saving) return
+
+        setSaving(true)
+        setError('')
+        try {
+            const response = await fetch(notesEndpoint, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    ...(token ? { Authorization: 'Bearer ' + token } : {}),
+                },
+                body: JSON.stringify({ body }),
+            })
+            const data = await response.json().catch(() => ({}))
+
+            if (!response.ok || data?.success !== true) {
+                setError(String(data?.error || 'Failed to add the note'))
+                return
+            }
+
+            onNoteAdded(entry.id, data.note)
+            setDraft('')
+        } catch {
+            setError('Failed to add the note')
+        } finally {
+            setSaving(false)
+        }
+    }
+
+    return (
+        <li className="py-3">
+            <div className="flex flex-wrap items-center gap-2 text-xs text-gray-500">
+                <span className="rounded-full bg-slate-100 px-2 py-0.5 font-medium text-slate-700">
+                    {entry.domain}
+                </span>
+                <span className="rounded-full bg-slate-50 px-2 py-0.5 font-medium text-slate-600">
+                    {FEEDBACK_CATEGORY_LABELS[entry.category] || entry.category}
+                </span>
+                <span className={`rounded-full border px-2 py-0.5 font-medium ${statusBadgeClass(entry.status)}`}>
+                    {FEEDBACK_STATUS_LABELS[entry.status] || entry.status}
+                </span>
+                <span>{formatTimestamp(entry.createdAt)}</span>
+                <span aria-hidden="true">•</span>
+                <span>{entry.username}</span>
+                {entry.selectionCount > 0 && (
+                    <>
+                        <span aria-hidden="true">•</span>
+                        <span>
+                            {entry.selectionCount} quoted {entry.selectionCount === 1 ? 'passage' : 'passages'}
+                        </span>
+                    </>
+                )}
+                {entry.externalRef && (
+                    <>
+                        <span aria-hidden="true">•</span>
+                        <span className="text-sky-700">{entry.externalRef}</span>
+                    </>
+                )}
+            </div>
+            <p className="mt-1.5 whitespace-pre-wrap text-sm text-gray-800">{entry.body}</p>
+
+            {notes.length > 0 && (
+                <div className="mt-2 border-l-2 border-sky-200 pl-3">
+                    <p className="text-[11px] font-semibold uppercase tracking-wide text-sky-700">
+                        Notes ({notes.length})
+                    </p>
+                    <ul className="mt-1 space-y-1.5">
+                        {notes.map((note) => (
+                            <li key={note.id}>
+                                <p className="whitespace-pre-wrap text-sm text-gray-800">{note.body}</p>
+                                <p className="text-[11px] text-gray-500">
+                                    {note.authorUsername} · {formatNoteTime(note.createdAt)}
+                                </p>
+                            </li>
+                        ))}
+                    </ul>
+                </div>
+            )}
+
+            <form onSubmit={submit} className="mt-2 flex flex-col gap-1.5">
+                <textarea
+                    value={draft}
+                    onChange={(event) => setDraft(event.target.value)}
+                    rows={2}
+                    maxLength={MAX_NOTE_LENGTH}
+                    placeholder="Add a note for the practice to read…"
+                    className="rounded-md border border-gray-300 bg-white px-2 py-1.5 text-sm text-gray-800"
+                />
+                {error && <p className="text-xs text-red-700">{error}</p>}
+                <div>
+                    <button
+                        type="submit"
+                        disabled={saving || !draft.trim()}
+                        className="inline-flex items-center gap-1.5 rounded-md bg-slate-900 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
+                    >
+                        <Send className="h-3 w-3" aria-hidden="true" />
+                        {saving ? 'Adding…' : 'Add note'}
+                    </button>
+                </div>
+            </form>
+        </li>
+    )
 }
 
 /**
@@ -116,6 +244,15 @@ export default function FeedbackLog({
         load(token, { domain: nextDomain, nextOffset: 0 })
     }
 
+    const handleNoteAdded = useCallback((feedbackId, note) => {
+        if (!note) return
+        setFeedback((previous) => previous.map((entry) => (
+            entry.id === feedbackId
+                ? { ...entry, notes: [...(Array.isArray(entry.notes) ? entry.notes : []), note] }
+                : entry
+        )))
+    }, [])
+
     const handleLoadMore = () => {
         load(token, { domain: domainFilter, nextOffset: offset + PAGE_SIZE, append: true })
     }
@@ -179,37 +316,13 @@ export default function FeedbackLog({
             {feedback.length > 0 && (
                 <ul className="mt-4 divide-y divide-gray-100">
                     {feedback.map((entry) => (
-                        <li key={entry.id} className="py-3">
-                            <div className="flex flex-wrap items-center gap-2 text-xs text-gray-500">
-                                <span className="rounded-full bg-slate-100 px-2 py-0.5 font-medium text-slate-700">
-                                    {entry.domain}
-                                </span>
-                                <span className="rounded-full bg-slate-50 px-2 py-0.5 font-medium text-slate-600">
-                                    {FEEDBACK_CATEGORY_LABELS[entry.category] || entry.category}
-                                </span>
-                                <span className={`rounded-full border px-2 py-0.5 font-medium ${statusBadgeClass(entry.status)}`}>
-                                    {FEEDBACK_STATUS_LABELS[entry.status] || entry.status}
-                                </span>
-                                <span>{formatTimestamp(entry.createdAt)}</span>
-                                <span aria-hidden="true">•</span>
-                                <span>{entry.username}</span>
-                                {entry.selectionCount > 0 && (
-                                    <>
-                                        <span aria-hidden="true">•</span>
-                                        <span>
-                                            {entry.selectionCount} quoted {entry.selectionCount === 1 ? 'passage' : 'passages'}
-                                        </span>
-                                    </>
-                                )}
-                                {entry.externalRef && (
-                                    <>
-                                        <span aria-hidden="true">•</span>
-                                        <span className="text-sky-700">{entry.externalRef}</span>
-                                    </>
-                                )}
-                            </div>
-                            <p className="mt-1.5 whitespace-pre-wrap text-sm text-gray-800">{entry.body}</p>
-                        </li>
+                        <FeedbackEntry
+                            key={entry.id}
+                            entry={entry}
+                            token={token}
+                            notesEndpoint={`${endpoint.replace(/\/$/, '')}/${entry.id}/notes`}
+                            onNoteAdded={handleNoteAdded}
+                        />
                     ))}
                 </ul>
             )}

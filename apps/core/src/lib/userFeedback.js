@@ -39,6 +39,7 @@ export const FEEDBACK_TARGET_TYPES = [
 ]
 
 const MAX_BODY_LENGTH = 10000
+const MAX_NOTE_LENGTH = 5000
 const MAX_SELECTION_LENGTH = 20000
 const MAX_SELECTIONS = 20
 
@@ -106,4 +107,27 @@ export function normalizeFeedbackSubmission(payload) {
         attachmentsJson: JSON.stringify(Array.isArray(source.attachments) ? source.attachments : []),
         selections,
     }
+}
+
+/**
+ * Validate a note added to a submission by the team.
+ *
+ * Notes are short replies, so they cap lower than the submission itself. The route
+ * calls this before it opens a connection, so a bad note never reaches the database.
+ *
+ * @param {unknown} payload the parsed request body
+ * @returns {{ error: string, status: number } | { body: string }}
+ */
+export function normalizeFeedbackNote(payload) {
+    const source = asPlainObject(payload) ?? {}
+    const body = String(source.body || '').trim()
+
+    if (!body || body.length > MAX_NOTE_LENGTH) {
+        return {
+            error: `A note must be between 1 and ${MAX_NOTE_LENGTH} characters`,
+            status: 400,
+        }
+    }
+
+    return { body }
 }

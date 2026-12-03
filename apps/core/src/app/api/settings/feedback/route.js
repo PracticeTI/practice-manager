@@ -72,7 +72,17 @@ export async function GET(request) {
         const listResult = await connection.query(
             `SELECT f.id, f.domain, f.category, f.status, f.body, f.username, f.external_ref,
                     f.created_at, f.resolved_at,
-                    (SELECT count(*)::int FROM user_feedback_selections s WHERE s.feedback_id = f.id) AS selection_count
+                    (SELECT count(*)::int FROM user_feedback_selections s WHERE s.feedback_id = f.id) AS selection_count,
+                    COALESCE((
+                            SELECT json_agg(json_build_object(
+                                'id', n.id,
+                                'authorUsername', n.author_username,
+                                'body', n.body,
+                                'createdAt', n.created_at
+                            ) ORDER BY n.created_at, n.id)
+                            FROM user_feedback_notes n
+                            WHERE n.feedback_id = f.id
+                        ), '[]'::json) AS notes
              FROM user_feedback f
              ${clause}
              ORDER BY f.created_at DESC, f.id DESC
@@ -97,6 +107,7 @@ export async function GET(request) {
                 selectionCount: Number(row.selection_count) || 0,
                 createdAt: row.created_at,
                 resolvedAt: row.resolved_at,
+                notes: Array.isArray(row.notes) ? row.notes : [],
             })),
             total: countResult.rows?.[0]?.total ?? 0,
             domains: (domainsResult.rows || []).map((row) => row.domain).filter(Boolean),
