@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
+    DEFAULT_ASSESSMENT_AGENT_CONFIG,
     DEFAULT_FCA_SUMMARISER_AGENT_CONFIG,
     DEFAULT_FCA_SUMMARISER_WORKER_PROMPT,
     isAgentActiveForPatient,
@@ -54,11 +55,17 @@ test('assessment builders persist camelCase and legacy snake_case enablement', (
         cansBuilder: true,
         fim_builder: true,
         whodas_builder: true,
+        cansBuilderConfig: { transcriptId: 10, templateId: 'cans-template' },
     })
 
     assert.equal(agents.cansBuilder, true)
     assert.equal(agents.fimBuilder, true)
     assert.equal(agents.whodasBuilder, true)
+    assert.deepEqual(agents.cansBuilderConfig, {
+        ...DEFAULT_ASSESSMENT_AGENT_CONFIG,
+        transcriptId: '10',
+        templateId: 'cans-template',
+    })
 })
 
 test('assessment builders are available to every domain unless hidden explicitly', () => {
@@ -66,7 +73,7 @@ test('assessment builders are available to every domain unless hidden explicitly
 
     assert.deepEqual(
         WORKER_DEFINITIONS.filter((worker) => builderKeys.includes(worker.key)).map((worker) => worker.label),
-        ['CANS Builder', 'FIM Builder', 'WHODAS Builder']
+        ['CANS Drafter', 'FIM Drafter', 'WHODAS Drafter']
     )
     for (const key of builderKeys) {
         assert.equal(DEFAULT_WORKER_VISIBILITY[key], true)
