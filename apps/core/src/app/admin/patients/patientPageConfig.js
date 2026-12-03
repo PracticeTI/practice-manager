@@ -182,6 +182,29 @@ export const  AGENT_CARD_STYLES = {
 
 export const  USE_COLORED_AGENT_CARD_BACKGROUNDS = false
 
+export function resolveAgentCardFunderType(agent) {
+    return String(AGENT_CARD_STYLES[agent?.style || 'general']?.badge || 'General').trim() || 'General'
+}
+
+export function compareInactiveAgentCardsByFunder(left, right, patientFunder) {
+    const preferredType = String(patientFunder || '').trim().toLowerCase()
+    const leftType = resolveAgentCardFunderType(left)
+    const rightType = resolveAgentCardFunderType(right)
+    const leftMatches = leftType.toLowerCase() === preferredType
+    const rightMatches = rightType.toLowerCase() === preferredType
+
+    if (leftMatches !== rightMatches) return leftMatches ? -1 : 1
+
+    const leftIsGeneral = leftType.toLowerCase() === 'general'
+    const rightIsGeneral = rightType.toLowerCase() === 'general'
+    if (leftIsGeneral !== rightIsGeneral) return leftIsGeneral ? -1 : 1
+
+    const typeComparison = leftType.localeCompare(rightType, undefined, { sensitivity: 'base' })
+    if (typeComparison !== 0) return typeComparison
+
+    return String(left?.label || '').localeCompare(String(right?.label || ''), undefined, { sensitivity: 'base' })
+}
+
 export const  REPORT_TYPE_LABELS = {
     'functional-capacity-assessment': 'Functional Capacity Assessment (FCA)',
     'assistive-technology-assessment': 'Assistive Technology Assessment (AT)',

@@ -4,6 +4,7 @@ import {
     DEFAULT_ASSESSMENT_AGENT_CONFIG,
     DEFAULT_FCA_SUMMARISER_AGENT_CONFIG,
     DEFAULT_FCA_SUMMARISER_WORKER_PROMPT,
+    compareInactiveAgentCardsByFunder,
     isAgentActiveForPatient,
     normalizePatientAgents,
 } from '../src/app/admin/patients/patientPageConfig.js'
@@ -81,4 +82,36 @@ test('assessment builders are available to every domain unless hidden explicitly
 
     const visibility = normalizeWorkerVisibility({ cansBuilder: false, fimBuilder: false, whodasBuilder: false })
     for (const key of builderKeys) assert.equal(visibility[key], false)
+})
+
+test('inactive agent cards lead with helpers associated with the patient funder', () => {
+    const cards = [
+        { key: 'general', label: 'Transcript Summariser' },
+        { key: 'tac', label: 'HSR Summariser', style: 'tacHelper' },
+        { key: 'ndis-z', label: 'WHODAS Drafter', style: 'ndisHelper' },
+        { key: 'ndis-a', label: 'FCA Summariser', style: 'ndisHelper' },
+    ]
+
+    assert.deepEqual(
+        cards.toSorted((left, right) => compareInactiveAgentCardsByFunder(left, right, 'NDIS')).map((card) => card.key),
+        ['ndis-a', 'ndis-z', 'general', 'tac']
+    )
+    assert.deepEqual(
+        cards.toSorted((left, right) => compareInactiveAgentCardsByFunder(left, right, 'tac')).map((card) => card.key),
+        ['tac', 'general', 'ndis-a', 'ndis-z']
+    )
+})
+
+test('inactive agent cards retain grouped alphabetical order for other funders', () => {
+    const cards = [
+        { key: 'tac', label: 'HSR Summariser', style: 'tacHelper' },
+        { key: 'general-b', label: 'Transcript Summariser' },
+        { key: 'ndis', label: 'FCA Summariser', style: 'ndisHelper' },
+        { key: 'general-a', label: 'Billing' },
+    ]
+
+    assert.deepEqual(
+        cards.toSorted((left, right) => compareInactiveAgentCardsByFunder(left, right, 'WorkCover')).map((card) => card.key),
+        ['general-a', 'general-b', 'ndis', 'tac']
+    )
 })
