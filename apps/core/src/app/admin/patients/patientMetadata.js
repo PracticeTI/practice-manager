@@ -1,5 +1,6 @@
 import { normalizePatientAgents } from './patientPageConfig'
 import { normalizeLookupText, normalizeObjectKeys, safeMetadata } from './patientUtils'
+import { buildInitialClinicalProfile, normalizeClinicalProfile } from './clinicalProfile'
 
 export function  resolvePatientNameField(fields) {
     const list = Array.isArray(fields) ? fields : []
@@ -85,6 +86,7 @@ export function  buildPatientMetadata({ draft, schemaFormUuid, schemaFields }) {
         sploseFields: schemaFields,
         sploseAnswers: draft.answers,
         sploseLabelledAnswers: buildLabelledAnswers(schemaFields, draft.answers),
+        clinicalProfile: normalizeClinicalProfile(draft.clinicalProfile),
         patientAgents: normalizePatientAgents(draft.agents),
     }
 }
@@ -95,6 +97,7 @@ export function  createDraftSnapshot(draft) {
     const snapshot = {
         patient_name: String(draft.patient_name || '').trim(),
         answers: normalizeObjectKeys(draft.answers || {}),
+        clinicalProfile: normalizeClinicalProfile(draft.clinicalProfile),
         agents: normalizePatientAgents(draft.agents),
     }
 
@@ -244,6 +247,7 @@ export function  toPatientDraft(patient, fields) {
         patient_name: String(patient?.patient_name || '').trim(),
         domain: String(patient?.domain || '').trim(),
         answers: mergedAnswers,
+        clinicalProfile: buildInitialClinicalProfile(metadata),
         agents,
         // Kept so a save can round-trip metadata keys this form does not own.
         rawMetadata: metadata,

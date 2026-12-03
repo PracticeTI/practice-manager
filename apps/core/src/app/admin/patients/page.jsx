@@ -2,7 +2,7 @@
 
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
-import { ChevronLeft, ChevronRight, MoreVertical, Plus } from 'lucide-react'
+import { ChevronDown, ChevronLeft, ChevronRight, MoreVertical, Plus } from 'lucide-react'
 import AdminHeader from '@/admin-ui/components/AdminHeader'
 import ReportViewerPanel from '@/admin-ui/components/ReportViewerPanel'
 import PatientCasesPanel from '@/admin-ui/components/PatientCasesPanel'
@@ -39,6 +39,8 @@ import PatientFilesTab from './PatientFilesTab'
 import PatientOverviewTab from './PatientOverviewTab'
 import PatientReportTab from './PatientReportTab'
 import PatientTranscriptsTab from './PatientTranscriptsTab'
+import ClinicalProfileSection from './ClinicalProfileSection'
+import { resolveFundingReferenceLabel } from './clinicalProfile'
 
 // The Transcript Summariser stores one summary per transcript per style, so the patient Summary
 // tab is a style-based reader: each stored style gets its own view and its own label. Keep the
@@ -85,6 +87,7 @@ function PatientModal({
     onSaveAndClose,
     onChangeField,
     onChangeAddressField,
+    onChangeClinicalProfile,
     onChangeOverviewName,
     onChangeOverviewSuburb,
     onChangeOverviewDob,
@@ -1465,7 +1468,7 @@ function PatientModal({
                 <select
                     value={String(value || '')}
                     onChange={(event) => onChangeField(field.id, event.target.value)}
-                    className="mt-1 w-full rounded-md border border-gray-300 px-3 py-2 text-sm"
+                    className="mt-1 h-[38px] w-full rounded-md border border-gray-300 px-3 py-2 text-sm"
                 >
                     <option value="">Select an option</option>
                     {Array.isArray(field.options) && field.options.map((option) => (
@@ -2316,25 +2319,94 @@ function PatientModal({
 
                     {activeTab === 'intake' && (
                         <div className="space-y-6">
-                            {Object.entries(groupedFields).map(([sectionName, sectionFields]) => (
-                                <section key={sectionName}>
-                                    <h3 className="text-sm font-semibold text-gray-900">{sectionName}</h3>
-                                    <div className="mt-3 grid grid-cols-1 md:grid-cols-2 gap-4">
-                                        {sectionFields.map((field) => (
-                                            <label
-                                                key={field.id}
-                                                className={`block ${String(field.type || '').toLowerCase() === 'longtext' || String(field.type || '').toLowerCase() === 'address' ? 'md:col-span-2' : ''}`}
-                                            >
-                                                <span className="text-xs font-medium text-gray-700">
-                                                    {field.label}
-                                                    {field.required ? ' *' : ''}
-                                                </span>
-                                                {renderFieldInput(field)}
-                                            </label>
-                                        ))}
+                            {Object.entries(groupedFields).map(([sectionName, sectionFields]) => {
+                                const isPatientSection = sectionName.toLowerCase() === 'patient'
+                                const isReferralSection = sectionName.toLowerCase() === 'referral'
+                                const referenceField = sectionFields.find((field) => field.id === 'claim_or_reference_number')
+                                const visibleFields = isPatientSection
+                                    ? [...sectionFields.slice(0, 2), referenceField].filter(Boolean)
+                                    : sectionFields
+                                const collapsedFields = isPatientSection
+                                    ? sectionFields.filter((field) => (
+                                        !visibleFields.some((visibleField) => visibleField.id === field.id)
+                                    ))
+                                    : []
+                                const fundingSource = String(draft.answers.funding_source_or_referral_type || '').trim()
+                                const renderFields = (items, columnsClass = 'md:grid-cols-2') => (
+                                    <div className={`mt-3 grid grid-cols-1 gap-4 ${columnsClass}`}>
+                                        {items.map((field) => {
+                                            const fieldLabel = field.id === 'claim_or_reference_number'
+                                                ? resolveFundingReferenceLabel(fundingSource)
+                                                : field.label
+
+                                            return (
+                                                <label
+                                                    key={field.id}
+                                                    className={`block ${String(field.type || '').toLowerCase() === 'longtext' || String(field.type || '').toLowerCase() === 'address' ? 'md:col-span-2' : ''}`}
+                                                >
+                                                    <span className="text-xs font-medium text-gray-700">
+                                                        {fieldLabel}
+                                                        {field.required ? ' *' : ''}
+                                                    </span>
+                                                    {renderFieldInput({ ...field, label: fieldLabel })}
+                                                </label>
+                                            )
+                                        })}
                                     </div>
-                                </section>
-                            ))}
+                                )
+
+                                if (isReferralSection) {
+                                    return (
+                                        <details key={sectionName} className="group rounded-md border border-gray-200 p-4">
+                                            <summary className="cursor-pointer list-none text-sm font-semibold text-gray-900">
+                                                <span className="flex items-center gap-2">
+                                                    <ChevronDown
+                                                        className="h-4 w-4 text-gray-500 transition-transform group-open:rotate-180"
+                                                        aria-hidden="true"
+                                                    />
+                                                    <span>{sectionName}</span>
+                                                    <span className="text-xs font-normal text-gray-500">
+                                                        {sectionFields.length} fields
+                                                    </span>
+                                                </span>
+                                            </summary>
+                                            {renderFields(sectionFields)}
+                                        </details>
+                                    )
+                                }
+
+                                return (
+                                    <section key={sectionName}>
+                                        <h3 className="text-sm font-semibold text-gray-900">{sectionName}</h3>
+                                        {renderFields(
+                                            isPatientSection ? visibleFields : sectionFields,
+                                            isPatientSection ? 'md:grid-cols-3' : 'md:grid-cols-2'
+                                        )}
+                                        {collapsedFields.length > 0 && (
+                                            <details className="group mt-3 rounded-md border border-gray-200 bg-gray-50 px-4 py-3">
+                                                <summary className="cursor-pointer list-none text-xs font-medium text-gray-700">
+                                                    <span className="flex items-center gap-1.5">
+                                                        <ChevronDown
+                                                            className="h-3.5 w-3.5 text-gray-500 transition-transform group-open:rotate-180"
+                                                            aria-hidden="true"
+                                                        />
+                                                        Additional patient details
+                                                        <span className="font-normal text-gray-500">
+                                                            ({collapsedFields.length})
+                                                        </span>
+                                                    </span>
+                                                </summary>
+                                                {renderFields(collapsedFields)}
+                                            </details>
+                                        )}
+                                    </section>
+                                )
+                            })}
+
+                            <ClinicalProfileSection
+                                entries={draft.clinicalProfile}
+                                onChange={onChangeClinicalProfile}
+                            />
 
                             {/* Contacts linked to this patient, so the people around
                                 them are visible alongside their intake answers. */}
@@ -5117,6 +5189,13 @@ function PatientsPageContent() {
         })
     }
 
+    const updateDraftClinicalProfile = (clinicalProfile) => {
+        setDraft((prev) => {
+            if (!prev) return prev
+            return { ...prev, clinicalProfile }
+        })
+    }
+
     const updateDraftOverviewName = (value) => {
         const nextName = String(value || '')
         const nameField = resolvePatientNameField(schemaFields)
@@ -6091,6 +6170,7 @@ function PatientsPageContent() {
                 onSaveAndClose={handleSavePatientAndClose}
                 onChangeField={updateDraftField}
                 onChangeAddressField={updateDraftAddressField}
+                onChangeClinicalProfile={updateDraftClinicalProfile}
                 onChangeOverviewName={updateDraftOverviewName}
                 onChangeOverviewSuburb={updateDraftOverviewSuburb}
                 onChangeOverviewDob={updateDraftOverviewDob}
