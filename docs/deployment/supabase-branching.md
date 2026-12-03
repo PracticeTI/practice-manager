@@ -8,9 +8,9 @@ preview deployment uses the branch instead of the shared preview database. Produ
 Development are not synced on purpose: production keeps its own `DATABASE_URL` and its constrained
 `practice_manager_app` login, and local development keeps the Supabase CLI stack in `.env.local`.
 The repository has a `preview` ruleset that requires these checks — it blocks a merge on
-`Supabase Preview`, `Lint`, `Schema`, `Private overlay` and `Secrets`. Still open: the hosted
-baseline adoption in the checklist below, which is also what lets **Deploy to production** be
-turned on.
+`Supabase Preview`, `Lint`, `Schema`, `Private overlay` and `Secrets`. The hosted baseline was
+adopted and **Deploy to production** is on, so a merge to `main` applies migrations that already
+built on a branch; see the checklist below for the state of the remaining items.
 
 Database branches give each pull request its own PostgreSQL, so a change that alters a table
 shape cannot repair or break the shared preview database. The reasoning for wanting them, and
@@ -75,7 +75,8 @@ working directory, and the old placeholder would be a second home nothing replay
 - **Automatic branching:** on.
 - **Supabase changes only:** on. Without it, a pull request that touches only app code still
   clones a database per commit.
-- **Deploy to production:** off until the hosted baseline is adopted, then on. See the checklist.
+- **Deploy to production:** on (since 2026-12-03, after the hosted baseline was adopted). A merge
+  to `main` now applies the migrations the branch already built.
 
 The integration adds a **Supabase Preview** check to each pull request, and the `preview` ruleset
 requires it along with `Lint`, `Schema`, `Private overlay` and `Secrets`. A migration that fails
@@ -98,9 +99,16 @@ to the git branch:
 
 ## Adopting the baseline on the hosted project
 
+**Done (2026-12-03).** The procedure below is kept for a new base project; the hosted project has
+already recorded the baseline and every later migration, so re-running it there is unnecessary.
+
 The hosted project already has the schema, so it must record the baseline as applied before
 `db push` runs — otherwise the first push tries to recreate existing tables. Run this once, with
 the owner credential, before enabling **Deploy to production**.
+
+On an IPv4-only network `db.<ref>.supabase.co` does not resolve (the direct host is IPv6-only).
+Use the session pooler instead — `<region>.pooler.supabase.com:5432` with the user
+`postgres.<ref>` — which is what the commands below accept as `--remote`.
 
 Use the direct connection (`db.<ref>.supabase.co:5432`) — Supabase lists migrations and `pg_dump`
 as direct-connection work — or the shared pooler in **session** mode
@@ -201,7 +209,7 @@ its own `pg` config, as `rls-verify` does.
 
 ## Enablement checklist
 
-Items 1 and 2 are done; 3–5 are still open.
+Items 1–3 are done; 4–5 are still open.
 
 1. **Baseline migration.** Done: `20261126033000_baseline.sql` is a dump of a database built by
   `db:init` + `db:prepare`, and applying it to an empty database reproduces that schema
@@ -217,13 +225,20 @@ Items 1 and 2 are done; 3–5 are still open.
   are described in [postgres-rls-rollout.md](../../apps/core/docs/postgres-rls-rollout.md).
   Verify with `npm run rls:verify` against the branch: a branch is secure by default, so an app
   that boots is not proof that its tables and grants arrived.
-3. **Production branch and Deploy to production.** The integration maps one GitHub branch to the
-  base project. The base is the only Supabase project, so it is production; releases are cut from
-  `main` and pull requests target `preview`. Set the production branch to `main`, and turn
-  **Deploy to production** on only after the hosted baseline is adopted — then a merge to `main`
-  applies migrations that already built on a branch, which is the point of the exercise. Before
-  the repair it does the opposite: the next promotion tries to replay the baseline over existing
-  tables and fails.
+3. **Production branch and Deploy to production.** Done (2026-12-03). The integration maps one
+  GitHub branch to the base project. The base is the only Supabase project, so it is production;
+  releases are cut from `main` and pull requests target `preview`. The production branch is
+  `main`, and **Deploy to production** is on now that the hosted baseline is adopted — so a merge
+  to `main` applies migrations that already built on a branch, which is the point of the
+  exercise. Before the repair it did the opposite: the next promotion tried to replay the
+  baseline over existing tables and failed.
+
+  Verified on the hosted project: `supabase_migrations.schema_migrations` lists every file in
+  `packages/db/supabase/migrations` through `20261203120000`, RLS is enabled on the tables those
+  files create, and the runtime role holds the matching grants. Note that it records them in
+  `supabase_migrations`, not `public.schema_migrations` — the app's runner reads both histories,
+  so `npm run db:init` against production finds nothing pending. It does still create the (empty)
+  `public.schema_migrations` bookkeeping table, and must be run as the owner for that reason.
 4. **Postgres version.** `config.jsonc` does not pin `db.major_version`, so the CLI default
   applies. Set it to the hosted project's `SHOW server_version` if they differ, or `db pull` and
   `db reset` will disagree with the server.
