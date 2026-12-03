@@ -26,6 +26,8 @@ import { SETTINGS_TABLE_STATEMENTS } from '../src/lib/settingsTables.js'
 import { IDENTITY_INDEX_STATEMENTS, IDENTITY_RLS_STATEMENTS, IDENTITY_TABLE_STATEMENTS } from '../src/lib/identitySchema.js'
 import {
     DIRECTORY_CHILD_TABLES,
+    IDENTITY_TABLES,
+    OWNER_ONLY_TABLES,
     RLS_POLICY_TABLES,
     TENANT_SCOPED_TABLES,
     buildGrantStatements,
@@ -215,8 +217,11 @@ async function main() {
         }
 
         const present = await existingTables(client, RLS_POLICY_TABLES)
-        const installed = RLS_POLICY_TABLES.filter((table) => present.has(table))
-        const missing = RLS_POLICY_TABLES.filter((table) => !present.has(table))
+        const provisionedBySetup = new Set(IDENTITY_TABLES)
+        const installed = RLS_POLICY_TABLES.filter(
+            (table) => present.has(table) || provisionedBySetup.has(table)
+        )
+        const missing = RLS_POLICY_TABLES.filter((table) => !installed.includes(table))
 
         if (installed.length === 0) {
             throw new Error('None of the target tables exist. Start the application once so it creates its schema.')
@@ -245,7 +250,7 @@ async function main() {
 
         const policyStatements = buildPolicyStatements({ role: runtimeRole }).filter((statement) => {
             const match = statement.match(/public\."([^"]+)"/)
-            return !match || present.has(match[1])
+            return !match || present.has(match[1]) || provisionedBySetup.has(match[1])
         })
 
         console.log(`Installing policies for ${installed.length} of ${RLS_POLICY_TABLES.length} tables.`)
@@ -256,11 +261,8 @@ async function main() {
         await client.query('BEGIN')
         let inTransaction = new Map()
         try {
-            // The identity model is additive and has no policies or grants yet, so it
-            // is not part of the RLS set. Create it in the owner pass anyway, inside
-            // the transaction so a dry run changes nothing: nothing in the runtime
-            // may need the owner credential to add it later. RLS is enabled without a
-            // policy so this path matches a table created lazily at runtime.
+            // The identity model may not exist on a database predating it. Create it
+            // inside the transaction before installing its runtime-role policies.
             for (const statement of [
                 ...IDENTITY_TABLE_STATEMENTS,
                 ...IDENTITY_INDEX_STATEMENTS,
@@ -275,7 +277,8 @@ async function main() {
 
             if (await roleExists(client, runtimeRole)) {
                 const sequences = await ownedSequences(client, installed)
-                for (const statement of buildGrantStatements(runtimeRole, { tables: installed, sequences })) {
+                const appTables = installed.filter((table) => !OWNER_ONLY_TABLES.includes(table))
+                for (const statement of buildGrantStatements(runtimeRole, { tables: appTables, sequences })) {
                     await client.query(statement)
                 }
                 console.log(`Granted table and sequence access to ${quoteIdentifier(runtimeRole)}.`)

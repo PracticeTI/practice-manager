@@ -1,5 +1,5 @@
 import { normalizeQuoteWriterConfig } from '@/lib/patientQuoteDrafting'
-import { normalizeOptionalStringId, normalizeStringArray } from './patientUtils'
+import { normalizeOptionalStringId, normalizeStringArray } from './patientUtils.js'
 
 export const  CSV_PREVIEW_ROW_LIMIT = 500
 
@@ -33,6 +33,7 @@ export const  DEFAULT_PATIENT_AGENTS = {
     hsrCreator: false,
     billing: false,
     analyst: false,
+    fcaSummariser: false,
     scribe: false,
 }
 
@@ -272,6 +273,15 @@ export const  DEFAULT_HSR_SUMMARISER_AGENT_CONFIG = {
     workerPrompt: DEFAULT_HSR_SUMMARISER_WORKER_PROMPT,
 }
 
+export const  DEFAULT_FCA_SUMMARISER_WORKER_PROMPT = 'Summarize the completed transcript for an NDIS Functional Capacity Assessment. Prioritize evidence about personal care and daily living, domestic function and community participation, assistive technology and environmental supports, and risk and safeguarding. For every finding keep the concrete task, aid, trigger, and the support it implies. Use only evidence from the transcript and do not invent findings, diagnoses, scores, or support needs.'
+
+export const  DEFAULT_FCA_SUMMARISER_AGENT_CONFIG = {
+    summaryStyle: 'fca-functional-capacity',
+    includeActionItems: true,
+    additionalInstructions: '',
+    workerPrompt: DEFAULT_FCA_SUMMARISER_WORKER_PROMPT,
+}
+
 export const  DEFAULT_HSR_CREATOR_WORKER_PROMPT = 'You are an occupational therapist completing a TAC OTF10 Home Services Review draft. Use only the supplied Patient Notes and transcript Summary. Do not invent facts, dates, services, equipment, hours, contacts, or clinical findings.'
 
 export const  DEFAULT_HSR_CREATOR_AGENT_CONFIG = {
@@ -328,8 +338,15 @@ export const  PATIENT_MODAL_TABS = new Set(['overview', 'intake', 'notes', 'repo
 // flag, which reads Inactive for NDIS-funded patients.
 export const  NDIS_ONLY_AGENT_KEYS = new Set(['reporting'])
 
-export function  isAgentActiveForPatient(agent, { isNdisFundedPatient, agents }) {
+export function  isAgentActiveForPatient(agent, { isNdisFundedPatient, agents, fcaSummaryExists = false }) {
     const key = String(agent?.key || '').trim()
+    // An FCA summary can only be written by the FCA Summariser, so its presence switches the card
+    // on even when the patient record predates the flag. An explicit saved `false` still wins.
+    if (key === 'fcaSummariser') {
+        if (agents?.fcaSummariser === true) return true
+        if (agents?.fcaSummariser === false) return false
+        return fcaSummaryExists === true
+    }
     const autoActiveForNdis = agent?.autoActiveForNdis === true || NDIS_ONLY_AGENT_KEYS.has(key)
     return autoActiveForNdis ? isNdisFundedPatient : agents?.[key] === true
 }
@@ -386,10 +403,18 @@ export function  normalizePatientAgents(value) {
     const hsrSummariserConfigSource = source.hsrSummariserConfig && typeof source.hsrSummariserConfig === 'object' && !Array.isArray(source.hsrSummariserConfig)
         ? source.hsrSummariserConfig
         : {}
+    const fcaSummariserConfigSource = source.fcaSummariserConfig && typeof source.fcaSummariserConfig === 'object' && !Array.isArray(source.fcaSummariserConfig)
+        ? source.fcaSummariserConfig
+        : {}
     const hsrCreatorConfigSource = source.hsrCreatorConfig && typeof source.hsrCreatorConfig === 'object' && !Array.isArray(source.hsrCreatorConfig)
         ? source.hsrCreatorConfig
         : {}
     const analysisRecommendationBounds = normalizeAnalystRecommendationBounds(analysisConfigSource)
+    // The FCA Summariser is auto-on when the patient already has an FCA summary (for example one
+    // created while a report was being built). Only an explicit boolean in the saved record
+    // overrides that derivation, so an untouched patient keeps the key absent.
+    const fcaSummariserSource = source.fcaSummariser ?? source.fca_summariser
+    const fcaSummariserSet = typeof fcaSummariserSource === 'boolean'
 
     const normalizedLookbackDays = Number.parseInt(billingConfigSource.lookbackDays, 10)
 
@@ -401,6 +426,7 @@ export function  normalizePatientAgents(value) {
         quoteWriter: source.quoteWriter === true || source.quote_writer === true,
         billing: source.billing === true || source.invoicing === true,
         analyst: source.analyst === true || source.analysis === true,
+        ...(fcaSummariserSet ? { fcaSummariser: fcaSummariserSource === true } : {}),
         scribe: source.scribe === true,
         reportingConfig: {
             ...DEFAULT_REPORTING_AGENT_CONFIG,
@@ -447,6 +473,12 @@ export function  normalizePatientAgents(value) {
             includeActionItems: hsrSummariserConfigSource.includeActionItems !== false,
             additionalInstructions: String(hsrSummariserConfigSource.additionalInstructions || '').trim(),
             workerPrompt: String(hsrSummariserConfigSource.workerPrompt || '').trim() || DEFAULT_HSR_SUMMARISER_WORKER_PROMPT,
+        },
+        fcaSummariserConfig: {
+            ...DEFAULT_FCA_SUMMARISER_AGENT_CONFIG,
+            includeActionItems: fcaSummariserConfigSource.includeActionItems !== false,
+            additionalInstructions: String(fcaSummariserConfigSource.additionalInstructions || '').trim(),
+            workerPrompt: String(fcaSummariserConfigSource.workerPrompt || '').trim() || DEFAULT_FCA_SUMMARISER_WORKER_PROMPT,
         },
         hsrCreatorConfig: {
             ...DEFAULT_HSR_CREATOR_AGENT_CONFIG,

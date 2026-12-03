@@ -6,6 +6,8 @@ import {
     DIRECTORY_TABLES,
     DIRECTORY_CHILD_TABLES,
     GLOBAL_STATE_TABLES,
+    IDENTITY_TABLES,
+    OWNER_ONLY_TABLES,
     PATIENT_RECORD_TABLES,
     PUBLIC_READ_TABLES,
     RLS_POLICY_TABLES,
@@ -89,7 +91,7 @@ const PATIENT_AUDIT_TABLES = [
 ]
 
 test('covers every RLS-enabled table reported without policies', () => {
-    const expected = [...AUDIT_TABLES, ...PATIENT_AUDIT_TABLES]
+    const expected = [...AUDIT_TABLES, ...PATIENT_AUDIT_TABLES, ...IDENTITY_TABLES, ...OWNER_ONLY_TABLES]
 
     assert.equal(RLS_POLICY_TABLES.length, expected.length)
     assert.deepEqual([...RLS_POLICY_TABLES].sort(), expected.sort())
@@ -108,6 +110,7 @@ test('assigns each table to exactly one access model', () => {
         ...PUBLIC_READ_TABLES,
         ...GLOBAL_STATE_TABLES,
         ...ADMIN_IDENTITY_TABLES,
+        ...OWNER_ONLY_TABLES,
     ]
 
     assert.equal(grouped.length, new Set(grouped).size)
@@ -274,7 +277,7 @@ test('grants the runtime role access to every covered table and sequence', () =>
     const statements = buildGrantStatements('practice_manager_app', { sequences: ['appointments_id_seq'] })
 
     assert.ok(statements.includes('GRANT USAGE ON SCHEMA public TO "practice_manager_app"'))
-    for (const table of RLS_POLICY_TABLES) {
+    for (const table of RLS_POLICY_TABLES.filter((table) => !OWNER_ONLY_TABLES.includes(table))) {
         assert.ok(
             statements.includes(
                 `GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public."${table}" TO "practice_manager_app"`
@@ -282,7 +285,35 @@ test('grants the runtime role access to every covered table and sequence', () =>
             `missing grant for ${table}`
         )
     }
+    assert.ok(
+        !statements.some((sql) => sql.includes('public."schema_migrations"')),
+        'migration history is not granted to the runtime role'
+    )
     assert.ok(statements.includes('GRANT USAGE, SELECT ON SEQUENCE public."appointments_id_seq" TO "practice_manager_app"'))
+})
+
+test('keeps migration history owner-only', () => {
+    const statements = buildPolicyStatements()
+    const policy = statements.find(
+        (statement) => statement.startsWith('CREATE POLICY "schema_migrations_owner_only_policy"')
+    )
+
+    assert.ok(policy)
+    assert.match(policy, /USING \(false\) WITH CHECK \(false\)/)
+    assert.match(policy, /TO "practice_manager_app"/)
+})
+
+test('limits identity tables to the backend runtime role', () => {
+    const statements = buildPolicyStatements()
+
+    for (const table of IDENTITY_TABLES) {
+        const policy = statements.find(
+            (statement) => statement.startsWith(`CREATE POLICY "${table}_service_policy"`)
+        )
+        assert.ok(policy, `missing service policy for ${table}`)
+        assert.match(policy, /TO "practice_manager_app"/)
+        assert.match(policy, /USING \(true\) WITH CHECK \(true\)/)
+    }
 })
 
 test('rejects role names that could escape the identifier', () => {

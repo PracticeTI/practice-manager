@@ -7,6 +7,7 @@ import { enqueueEquipmentSourcerJob, isEquipmentSourcerEnabled } from '@/lib/pat
 import { enqueueQuoteWriterJob, isQuoteWriterEnabled } from '@/lib/patientQuoteJobs'
 import { buildReportAiUsagePayload } from '@/lib/reportAiUsagePayload'
 import { enqueuePatientAnalysisJob } from '@/lib/patientAnalysisJobs'
+import { enqueueFcaSummaryJobs, isFcaSummariserEnabled } from '@/lib/patientTranscriptSummaries'
 import { enqueuePatientBillingJobLocalFallback, enqueuePatientReportJobLocalFallback } from '@/lib/patientQueueFallbacks'
 import { recordActivity, resolveActivityActor } from '@/lib/activities'
 import { readDomainPracticeName } from '@/lib/domainPracticeName'
@@ -309,6 +310,7 @@ export async function POST(request) {
         let billingQueue = null
         let analysisQueue = null
         let equipmentSourcerQueue = null
+        let fcaSummariserQueue = null
         let quoteWriterQueue = null
         if (isReportingAgentEnabled(patient?.metadata)) {
             reportQueue = await enqueuePatientReportJob({
@@ -358,8 +360,20 @@ export async function POST(request) {
                 metadata: patient.metadata,
             })
         }
+        if (isFcaSummariserEnabled(patient?.metadata)) {
+            fcaSummariserQueue = await enqueueFcaSummaryJobs({
+                connection,
+                dbType,
+                domain,
+                patientId: patient.id,
+                patientName: patient.patient_name,
+                metadata: patient.metadata,
+                eventType: 'fca_summariser_enabled',
+                source: 'one:patient-created',
+            })
+        }
 
-        return NextResponse.json({ success: true, patient, reportQueue, billingQueue, analysisQueue, equipmentSourcerQueue, quoteWriterQueue })
+        return NextResponse.json({ success: true, patient, reportQueue, billingQueue, analysisQueue, equipmentSourcerQueue, fcaSummariserQueue, quoteWriterQueue })
     } catch (error) {
         return NextResponse.json({ success: false, error: error?.message || 'Failed to create patient' }, { status: 500 })
     } finally {

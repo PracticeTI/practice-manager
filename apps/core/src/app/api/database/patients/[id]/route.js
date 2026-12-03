@@ -4,6 +4,7 @@ import { getDomainBoundConnection } from '@/lib/domainScopedConnection'
 import { detectDatabaseType, getDatabaseConnection } from '@/lib/database'
 import { enqueueBillingTask, enqueueReportTask } from '@/lib/serviceClient'
 import { enqueuePatientScribeJob, isScribeAgentEnabled } from '@/lib/patientScribeQueue'
+import { enqueueFcaSummaryJobs, isFcaSummariserEnabled } from '@/lib/patientTranscriptSummaries'
 import { enqueueEquipmentSourcerJob, isEquipmentSourcerEnabled } from '@/lib/patientEquipmentQueue'
 import { enqueueQuoteWriterJob, isQuoteWriterEnabled } from '@/lib/patientQuoteJobs'
 import { recordActivity, resolveActivityActor } from '@/lib/activities'
@@ -530,6 +531,7 @@ export async function PATCH(request, { params }) {
         let analysisQueue = null
         let equipmentSourcerQueue = null
         let scribeQueue = null
+        let fcaSummariserQueue = null
         let quoteWriterQueue = null
 
         const before = await connection.query(
@@ -674,6 +676,23 @@ export async function PATCH(request, { params }) {
             })
         }
 
+        // Enabling the FCA Summariser prepares the summaries a practitioner reviews before an
+        // FCA report is built. Report builds still queue the same prerequisite jobs themselves.
+        const fcaSummariserWasEnabled = isFcaSummariserEnabled(existing.metadata)
+        const fcaSummariserNowEnabled = isFcaSummariserEnabled(patient.metadata)
+        if (!fcaSummariserWasEnabled && fcaSummariserNowEnabled) {
+            fcaSummariserQueue = await enqueueFcaSummaryJobs({
+                connection,
+                dbType,
+                domain,
+                patientId: patient.id,
+                patientName: patient.patient_name,
+                metadata: patient.metadata,
+                eventType: 'fca_summariser_enabled',
+                source: 'one:fca-summariser-toggle',
+            })
+        }
+
         const quoteWriterWasEnabled = isQuoteWriterEnabled(existing.metadata)
         const quoteWriterNowEnabled = isQuoteWriterEnabled(patient.metadata)
         const quoteWriterConfigChanged = quoteWriterWasEnabled && quoteWriterNowEnabled
@@ -700,6 +719,7 @@ export async function PATCH(request, { params }) {
             analysisQueue,
             equipmentSourcerQueue,
             scribeQueue,
+            fcaSummariserQueue,
             quoteWriterQueue,
             reportImpact: {
                 queued: Boolean(reportQueue?.queued === true || reportQueue?.success === true),
