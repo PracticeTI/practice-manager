@@ -393,37 +393,6 @@ function superadminWritePolicy(table, { role = DEFAULT_POLICY_ROLE } = {}) {
 }
 
 /**
- * Tenant-readable, superadmin-writable. Reads use the tenant predicate so the
- * domain that owns the row sees it; every write requires the superadmin role, so a
- * domain-bound session (which is always `admin`, see `applySessionRlsContext`) can
- * read a note but never create, edit or delete one.
- */
-function superadminWritePolicy(table, { role = DEFAULT_POLICY_ROLE } = {}) {
-    const target = `public.${quoteIdentifier(table)}`
-    const readPolicy = quoteIdentifier(`${table}_read_policy`)
-    return [
-        `ALTER TABLE ${target} ENABLE ROW LEVEL SECURITY`,
-        ...stalePolicyNames(table).map(
-            (name) => `DROP POLICY IF EXISTS ${quoteIdentifier(name)} ON ${target}`
-        ),
-        `DROP POLICY IF EXISTS ${quoteIdentifier(`${table}_domain_policy`)} ON ${target}`,
-        `DROP POLICY IF EXISTS ${readPolicy} ON ${target}`,
-        `DROP POLICY IF EXISTS ${quoteIdentifier(`${table}_insert_policy`)} ON ${target}`,
-        `DROP POLICY IF EXISTS ${quoteIdentifier(`${table}_update_policy`)} ON ${target}`,
-        `DROP POLICY IF EXISTS ${quoteIdentifier(`${table}_delete_policy`)} ON ${target}`,
-        `CREATE POLICY ${readPolicy} ON ${target} FOR SELECT ${roleClause(role)}
-            USING (${tenantPredicate()})`,
-        `CREATE POLICY ${quoteIdentifier(`${table}_insert_policy`)} ON ${target} FOR INSERT ${roleClause(role)}
-            WITH CHECK (${SUPERADMIN_PREDICATE})`,
-        `CREATE POLICY ${quoteIdentifier(`${table}_update_policy`)} ON ${target} FOR UPDATE ${roleClause(role)}
-            USING (${SUPERADMIN_PREDICATE})
-            WITH CHECK (${SUPERADMIN_PREDICATE})`,
-        `CREATE POLICY ${quoteIdentifier(`${table}_delete_policy`)} ON ${target} FOR DELETE ${roleClause(role)}
-            USING (${SUPERADMIN_PREDICATE})`,
-    ]
-}
-
-/**
  * Per-user rows inside a tenant: both the username and the domain have to match
  * the bound session. The tenant half is what `GET /api/settings/domains` already
  * relies on; the username half is what stops an admin reading a colleague's row.
