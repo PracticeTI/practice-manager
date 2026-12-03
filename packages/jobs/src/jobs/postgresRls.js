@@ -1,3 +1,5 @@
+import { runOptionalDdl } from '../pgOptionalDdl.js'
+
 function quoteIdentifier(identifier) {
     return `"${String(identifier).replace(/"/g, '""')}"`
 }
@@ -22,9 +24,15 @@ export async function ensurePermissiveRowLevelSecurity(connection, tableName, po
     const resolvedPolicyName = String(policyName || `${tableName}_access_policy`).trim()
     const quotedPolicyName = quoteIdentifier(resolvedPolicyName)
 
-    await connection.query(`ALTER TABLE ${qualifiedTable} ENABLE ROW LEVEL SECURITY`)
-    await connection.query(`DROP POLICY IF EXISTS ${quotedPolicyName} ON ${qualifiedTable}`)
-    await connection.query(`CREATE POLICY ${quotedPolicyName} ON ${qualifiedTable} FOR ALL TO CURRENT_USER USING (true) WITH CHECK (true)`)
+    // A runtime role that does not own the table cannot install a policy. The worker
+    // then runs under the policies `db:prepare` installed, which is the intended
+    // posture for a provisioned database; see ../pgOptionalDdl.js.
+    const enabled = await runOptionalDdl(connection, `ALTER TABLE ${qualifiedTable} ENABLE ROW LEVEL SECURITY`)
+    if (!enabled) return false
 
-    return true
+    await runOptionalDdl(connection, `DROP POLICY IF EXISTS ${quotedPolicyName} ON ${qualifiedTable}`)
+    return runOptionalDdl(
+        connection,
+        `CREATE POLICY ${quotedPolicyName} ON ${qualifiedTable} FOR ALL TO CURRENT_USER USING (true) WITH CHECK (true)`
+    )
 }

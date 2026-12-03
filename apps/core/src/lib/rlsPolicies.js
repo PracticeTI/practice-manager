@@ -1,3 +1,7 @@
+import { IDENTITY_TABLES } from './identitySchema.js'
+
+export { IDENTITY_TABLES }
+
 // Row-level security policies for every table that had RLS enabled without a
 // policy. Tables are grouped by access model; see docs/postgres-rls-rollout.md.
 //
@@ -33,6 +37,8 @@ export const TENANT_SCOPED_TABLES = [
     'service_agreement_items',
     'services',
     'task_entries',
+    'user_feedback',
+    'user_feedback_selections',
     'waitlist_entries',
     'waitlist_offers',
 ]
@@ -94,12 +100,21 @@ export const SHARED_REFERENCE_TABLES = ['funders', 'funder_documents']
 // row's own domain, or a legacy row that never carried one.
 export const DIRECTORY_TABLES = ['allied_health_providers', 'equipment_suppliers']
 
-// No tenant data is stored here, and their callers are unauthenticated public
-// routes that have no domain context to offer.
+// No tenant data is stored here, and their callers are backend routes that have
+// no user or domain context to offer.
 // `scheduling_rate_limits` used to sit here. Nothing ever created or read it —
 // lib/rateLimits.js backs both booking and intake with `api_rate_limits` — so the
 // entry only taught `npm run db:prepare` to skip a table that would never exist.
-export const SERVICE_ONLY_TABLES = ['api_rate_limits']
+//
+// Identity tables are global too: login and password-reset flows must resolve an
+// identity before a domain is known. The policies are deliberately restricted to
+// the backend runtime role, not PUBLIC, anon, or authenticated.
+export const SERVICE_ONLY_TABLES = ['api_rate_limits', ...IDENTITY_TABLES]
+
+// Migration bookkeeping is written only by the schema owner. RLS is enabled so
+// accidental exposure through Supabase's Data API still cannot reveal or modify
+// it, even if a public role receives table privileges later.
+export const OWNER_ONLY_TABLES = ['schema_migrations']
 
 // One row per admin *in a domain*: the Admin dashboard layout and the
 // notification preferences. Both predicates are required — the username keeps
@@ -110,6 +125,14 @@ export const SERVICE_ONLY_TABLES = ['api_rate_limits']
 // This replaced the `admin_notification_settings` per-admin table; that table is
 // retired and every reader now goes through `user_settings`.
 export const USER_SCOPED_TABLES = ['user_settings']
+
+// Rows a tenant may read but only a superadmin may write. `user_feedback_notes` is
+// the team's reply on a submission: the domain that sent the feedback has to see it,
+// and nobody in that domain may write one — otherwise an admin could forge an
+// official-looking answer on their own feedback. The API enforces the same rule
+// (`POST /api/settings/feedback/[id]/notes` is superadmin-only); the policy is what
+// stops a compromised or miswired route from doing it through the runtime role.
+export const SUPERADMIN_WRITE_TABLES = ['user_feedback_notes']
 
 /**
  * Role every policy is issued to.
@@ -150,9 +173,11 @@ export const RLS_POLICY_TABLES = [
     ...DIRECTORY_TABLES,
     ...SERVICE_ONLY_TABLES,
     ...USER_SCOPED_TABLES,
+    ...SUPERADMIN_WRITE_TABLES,
     ...PUBLIC_READ_TABLES,
     ...GLOBAL_STATE_TABLES,
     ...ADMIN_IDENTITY_TABLES,
+    ...OWNER_ONLY_TABLES,
 ]
 
 const SUPERADMIN_PREDICATE = `current_setting('app.current_role', true) = 'superadmin'`
@@ -310,7 +335,7 @@ function directoryPolicy(table, { role = DEFAULT_POLICY_ROLE } = {}) {
     ]
 }
 
-function serviceOnlyPolicy(table, { role = DEFAULT_POLICY_ROLE } = {}) {
+export function serviceOnlyPolicyStatements(table, { role = DEFAULT_POLICY_ROLE } = {}) {
     const target = `public.${quoteIdentifier(table)}`
     const policyName = quoteIdentifier(`${table}_service_policy`)
     return [
@@ -318,6 +343,52 @@ function serviceOnlyPolicy(table, { role = DEFAULT_POLICY_ROLE } = {}) {
         `DROP POLICY IF EXISTS ${quoteIdentifier(`dev_allow_all_${table}`)} ON ${target}`,
         `DROP POLICY IF EXISTS ${policyName} ON ${target}`,
         `CREATE POLICY ${policyName} ON ${target} FOR ALL ${roleClause(role)} USING (true) WITH CHECK (true)`,
+    ]
+}
+
+function serviceOnlyPolicy(table, options) {
+    return serviceOnlyPolicyStatements(table, options)
+}
+
+function ownerOnlyPolicy(table, { role = DEFAULT_POLICY_ROLE } = {}) {
+    const target = `public.${quoteIdentifier(table)}`
+    const policyName = quoteIdentifier(`${table}_owner_only_policy`)
+    return [
+        `ALTER TABLE ${target} ENABLE ROW LEVEL SECURITY`,
+        `DROP POLICY IF EXISTS ${policyName} ON ${target}`,
+        `CREATE POLICY ${policyName} ON ${target} FOR ALL ${roleClause(role)}
+            USING (false) WITH CHECK (false)`,
+    ]
+}
+
+/**
+ * Tenant-readable, superadmin-writable. Reads use the tenant predicate so the
+ * domain that owns the row sees it; every write requires the superadmin role, so a
+ * domain-bound session (which is always `admin`, see `applySessionRlsContext`) can
+ * read a note but never create, edit or delete one.
+ */
+function superadminWritePolicy(table, { role = DEFAULT_POLICY_ROLE } = {}) {
+    const target = `public.${quoteIdentifier(table)}`
+    const readPolicy = quoteIdentifier(`${table}_read_policy`)
+    return [
+        `ALTER TABLE ${target} ENABLE ROW LEVEL SECURITY`,
+        ...stalePolicyNames(table).map(
+            (name) => `DROP POLICY IF EXISTS ${quoteIdentifier(name)} ON ${target}`
+        ),
+        `DROP POLICY IF EXISTS ${quoteIdentifier(`${table}_domain_policy`)} ON ${target}`,
+        `DROP POLICY IF EXISTS ${readPolicy} ON ${target}`,
+        `DROP POLICY IF EXISTS ${quoteIdentifier(`${table}_insert_policy`)} ON ${target}`,
+        `DROP POLICY IF EXISTS ${quoteIdentifier(`${table}_update_policy`)} ON ${target}`,
+        `DROP POLICY IF EXISTS ${quoteIdentifier(`${table}_delete_policy`)} ON ${target}`,
+        `CREATE POLICY ${readPolicy} ON ${target} FOR SELECT ${roleClause(role)}
+            USING (${tenantPredicate()})`,
+        `CREATE POLICY ${quoteIdentifier(`${table}_insert_policy`)} ON ${target} FOR INSERT ${roleClause(role)}
+            WITH CHECK (${SUPERADMIN_PREDICATE})`,
+        `CREATE POLICY ${quoteIdentifier(`${table}_update_policy`)} ON ${target} FOR UPDATE ${roleClause(role)}
+            USING (${SUPERADMIN_PREDICATE})
+            WITH CHECK (${SUPERADMIN_PREDICATE})`,
+        `CREATE POLICY ${quoteIdentifier(`${table}_delete_policy`)} ON ${target} FOR DELETE ${roleClause(role)}
+            USING (${SUPERADMIN_PREDICATE})`,
     ]
 }
 
@@ -420,9 +491,11 @@ export function buildPolicyStatements({ role = DEFAULT_POLICY_ROLE } = {}) {
         ...DIRECTORY_TABLES.flatMap((table) => directoryPolicy(table, { role })),
         ...SERVICE_ONLY_TABLES.flatMap((table) => serviceOnlyPolicy(table, { role })),
         ...USER_SCOPED_TABLES.flatMap((table) => userScopedPolicy(table, { role })),
+        ...SUPERADMIN_WRITE_TABLES.flatMap((table) => superadminWritePolicy(table, { role })),
         ...PUBLIC_READ_TABLES.flatMap((table) => publicReadPolicy(table, { role })),
         ...GLOBAL_STATE_TABLES.flatMap((table) => globalStatePolicy(table, { role })),
         ...ADMIN_IDENTITY_TABLES.flatMap((table) => adminIdentityPolicy(table, { role })),
+        ...OWNER_ONLY_TABLES.flatMap((table) => ownerOnlyPolicy(table, { role })),
     ]
 }
 
@@ -430,7 +503,10 @@ export function buildPolicyStatements({ role = DEFAULT_POLICY_ROLE } = {}) {
  * Policies do not grant privileges. The runtime role needs table and sequence
  * access before RLS is ever evaluated.
  */
-export function buildGrantStatements(role, { tables = RLS_POLICY_TABLES, sequences = [] } = {}) {
+export function buildGrantStatements(
+    role,
+    { tables = RLS_POLICY_TABLES.filter((table) => !OWNER_ONLY_TABLES.includes(table)), sequences = [] } = {}
+) {
     assertRoleName(role)
     const quotedRole = quoteIdentifier(role)
     const statements = [`GRANT USAGE ON SCHEMA public TO ${quotedRole}`]

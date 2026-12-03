@@ -5,6 +5,7 @@ import {
     IDENTITY_TABLE_STATEMENTS,
     IDENTITY_TABLES,
 } from './identitySchema.js'
+import { buildPolicyStatements } from './rlsPolicies.js'
 
 /**
  * Create the identity model when a database predates it.
@@ -37,7 +38,11 @@ export async function ensureIdentityTables(connection) {
 
     if (missing.length === 0) return missing
 
-    for (const statement of [...IDENTITY_INDEX_STATEMENTS, ...IDENTITY_RLS_STATEMENTS]) {
+    const identityPolicies = buildPolicyStatements().filter((statement) =>
+        IDENTITY_TABLES.some((table) => statement.includes(`public."${table}"`))
+    )
+
+    for (const statement of [...IDENTITY_INDEX_STATEMENTS, ...IDENTITY_RLS_STATEMENTS, ...identityPolicies]) {
         await runOptionalDdl(connection, statement)
     }
 

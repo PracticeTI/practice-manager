@@ -1,0 +1,5 @@
+# A POSIX shell parses these files directly, so a CRLF checkout breaks them: `then\r`
+# and `in\r` are not the reserved words, and the script dies on a syntax error before
+# anything runs. Windows defaults `core.autocrlf=true`, so pin them to LF instead.
+*.sh text eol=lf
+.githooks/* text eol=lf

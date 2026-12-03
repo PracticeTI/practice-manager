@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import { detectDatabaseType, getDatabaseConnection } from '../database.js'
 import { ensureScribeQueueTable, resolveScribeQueueTableName } from './scribeQueue.js'
 import { ensurePermissiveRowLevelSecurity } from './postgresRls.js'
+import { ensureTableSchema, runOptionalDdl } from '../pgOptionalDdl.js'
 import { requestChatCompletion, resolveChatApiKey, resolveChatProviderLabel, isUnsupportedChatProvider } from './chatModelRequest.js'
 import {
     EGRESS_CHANNEL_TRANSCRIPT_SUMMARY,
@@ -921,7 +922,9 @@ function resolveScribeWorkerPrompt({ payload, scribeConfig }) {
 
 function isScribeAgentEnabled(metadata, summaryStyle = DEFAULT_SCRIBE_SUMMARY_STYLE) {
     if (!metadata || typeof metadata !== 'object' || Array.isArray(metadata)) return false
-    const isOtf10 = String(summaryStyle || '').trim().toLowerCase() === OTF10_SCRIBE_SUMMARY_STYLE
+    const style = String(summaryStyle || '').trim().toLowerCase()
+    const isOtf10 = style === OTF10_SCRIBE_SUMMARY_STYLE
+    const isFca = style === FCA_SCRIBE_SUMMARY_STYLE
     const patientAgents = metadata.patientAgents
     if (patientAgents && typeof patientAgents === 'object' && !Array.isArray(patientAgents)) {
         if (isOtf10) {
@@ -929,6 +932,13 @@ function isScribeAgentEnabled(metadata, summaryStyle = DEFAULT_SCRIBE_SUMMARY_ST
                 || patientAgents.hsr_summariser === true
                 || patientAgents.hsrCreator === true
                 || patientAgents.hsr_creator === true
+        }
+        // FCA summaries stay part of the report-build prerequisite flow, so the Transcript
+        // Summariser keeps producing them for patients who enabled it before the FCA card existed.
+        if (isFca) {
+            return patientAgents.fcaSummariser === true
+                || patientAgents.fca_summariser === true
+                || patientAgents.scribe === true
         }
         return patientAgents.scribe === true
     }
@@ -940,6 +950,11 @@ function isScribeAgentEnabled(metadata, summaryStyle = DEFAULT_SCRIBE_SUMMARY_ST
                 || legacyAgents.hsr_summariser === true
                 || legacyAgents.hsrCreator === true
                 || legacyAgents.hsr_creator === true
+        }
+        if (isFca) {
+            return legacyAgents.fcaSummariser === true
+                || legacyAgents.fca_summariser === true
+                || legacyAgents.scribe === true
         }
         return legacyAgents.scribe === true
     }
@@ -1004,29 +1019,22 @@ function getSummarySchemaStatements(table, dbType) {
 
 async function ensureScribeSummariesTable(connection, dbType, table) {
     const schema = getSummarySchemaStatements(table, dbType)
-    await connection.query(schema.create)
+    await ensureTableSchema(connection, dbType, table, schema)
 
     if (dbType === 'postgresql') {
-        await connection.query(`ALTER TABLE ${table} ADD COLUMN IF NOT EXISTS summary_style VARCHAR(80) NOT NULL DEFAULT 'topic-bullets-third-person'`)
-        await connection.query(`UPDATE ${table} SET summary_style = COALESCE(NULLIF(summary_payload_json::jsonb->>'summaryStyle', ''), 'topic-bullets-third-person') WHERE summary_style = 'topic-bullets-third-person'`)
-        await connection.query(`ALTER TABLE ${table} DROP CONSTRAINT IF EXISTS ${table}_domain_transcription_unique`)
-        await connection.query(`CREATE UNIQUE INDEX IF NOT EXISTS ${table}_domain_transcription_style_unique ON ${table} (domain, transcription_id, summary_style)`)
+        // Column and constraint upgrades an older table may still need. Skipped for a
+        // role that does not own the table; db:init owns its shape.
+        const added = await runOptionalDdl(connection, `ALTER TABLE ${table} ADD COLUMN IF NOT EXISTS summary_style VARCHAR(80) NOT NULL DEFAULT 'topic-bullets-third-person'`)
+        if (added) {
+            await connection.query(`UPDATE ${table} SET summary_style = COALESCE(NULLIF(summary_payload_json::jsonb->>'summaryStyle', ''), 'topic-bullets-third-person') WHERE summary_style = 'topic-bullets-third-person'`)
+            await runOptionalDdl(connection, `ALTER TABLE ${table} DROP CONSTRAINT IF EXISTS ${table}_domain_transcription_unique`)
+        }
+        await runOptionalDdl(connection, `CREATE UNIQUE INDEX IF NOT EXISTS ${table}_domain_transcription_style_unique ON ${table} (domain, transcription_id, summary_style)`)
     } else {
         await connection.query(`ALTER TABLE ${table} ADD COLUMN IF NOT EXISTS summary_style VARCHAR(80) NOT NULL DEFAULT 'topic-bullets-third-person'`)
         await connection.query(`UPDATE ${table} SET summary_style = COALESCE(NULLIF(JSON_UNQUOTE(JSON_EXTRACT(summary_payload_json, '$.summaryStyle')), ''), 'topic-bullets-third-person') WHERE summary_style = 'topic-bullets-third-person'`)
         try { await connection.query(`ALTER TABLE ${table} DROP INDEX ${table}_domain_transcription_unique`) } catch { }
         try { await connection.query(`ALTER TABLE ${table} ADD UNIQUE KEY ${table}_domain_transcription_style_unique (domain, transcription_id, summary_style)`) } catch { }
-    }
-
-    for (const indexStatement of schema.indexes) {
-        try {
-            await connection.query(indexStatement)
-        } catch (error) {
-            const message = String(error?.message || '')
-            if (!message.includes('already exists') && !message.includes('Duplicate')) {
-                throw error
-            }
-        }
     }
 
     if (dbType === 'postgresql') {
@@ -1567,7 +1575,7 @@ async function processScribeJobLocally(connection, dbType, summariesTable, row, 
     const scribeConfig = getScribeConfig(payload, patientMetadata)
     const enabled = isScribeAgentEnabled(patientMetadata, scribeConfig.summaryStyle)
     if (!enabled) {
-        return { skipped: true, reason: scribeConfig.summaryStyle === OTF10_SCRIBE_SUMMARY_STYLE ? 'hsr-summariser-disabled' : 'scribe-disabled' }
+        return { skipped: true, reason: scribeConfig.summaryStyle === OTF10_SCRIBE_SUMMARY_STYLE ? 'hsr-summariser-disabled' : isFcaSummaryStyle(scribeConfig.summaryStyle) ? 'fca-summariser-disabled' : 'scribe-disabled' }
     }
 
     const generationFingerprint = buildSummaryGenerationFingerprint({

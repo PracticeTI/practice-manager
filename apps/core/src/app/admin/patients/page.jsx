@@ -28,7 +28,7 @@ import { DEFAULT_EXTERNAL_SOURCE, parsePatientCsv } from '@/lib/patients'
 import { groupEvidenceFactsByDomain, isStructuredSummaryStyle, normalizeStructuredEvidenceFacts, splitScribeSummaryText } from '@/lib/scribeSummaryDisplay'
 import { encodeWavFromFloat32, getAudioExtensionFromMimeType, maybeConvertAudioBlobToWav, mergeFloat32Chunks, splitTranscriptIntoUtterances } from './patientMedia'
 import { buildPatientMetadata, createDraftSnapshot, derivePatientName, getOverviewDobValue, getOverviewNameValue, getOverviewSuburbValue, normalizeAddressValue, resolveDobField, resolvePatientNameField, resolveSuburbField, toPatientDraft } from './patientMetadata'
-import { AGENT_CARD_STYLES, buildDerivedScribeWorkerPrompt, DEFAULT_ANALYST_AGENT_CONFIG, DEFAULT_BILLING_AGENT_CONFIG, DEFAULT_HSR_CREATOR_AGENT_CONFIG, DEFAULT_HSR_SUMMARISER_AGENT_CONFIG, DEFAULT_PATIENT_BILLING_FORM, DEFAULT_REPORTING_AGENT_CONFIG, DEFAULT_SCRIBE_AGENT_CONFIG, DEFAULT_SPLPOSE_FIELDS, DEFAULT_SUMMARY_STYLE, describeSummaryStyleLabel, FCA_SUMMARY_STYLE, findBySummaryStyle, isAgentActiveForPatient, normalizePatientAgents, normalizeSummaryStyleKey, PATIENT_MODAL_TABS, PRIMARY_SUMMARY_STYLE_ORDER, REPORTING_COMPARATIVE_OPTIONS, resolveSummaryStyleRank, shortenScribeActionItemWording, shortenScribeSummaryWording, SUMMARY_STYLE_ORDER } from './patientPageConfig'
+import { AGENT_CARD_STYLES, buildDerivedScribeWorkerPrompt, DEFAULT_ANALYST_AGENT_CONFIG, DEFAULT_BILLING_AGENT_CONFIG, DEFAULT_FCA_SUMMARISER_AGENT_CONFIG, DEFAULT_HSR_CREATOR_AGENT_CONFIG, DEFAULT_HSR_SUMMARISER_AGENT_CONFIG, DEFAULT_PATIENT_BILLING_FORM, DEFAULT_REPORTING_AGENT_CONFIG, DEFAULT_SCRIBE_AGENT_CONFIG, DEFAULT_SPLPOSE_FIELDS, DEFAULT_SUMMARY_STYLE, describeSummaryStyleLabel, FCA_SUMMARY_STYLE, findBySummaryStyle, isAgentActiveForPatient, normalizePatientAgents, normalizeSummaryStyleKey, PATIENT_MODAL_TABS, PRIMARY_SUMMARY_STYLE_ORDER, REPORTING_COMPARATIVE_OPTIONS, resolveSummaryStyleRank, shortenScribeActionItemWording, shortenScribeSummaryWording, SUMMARY_STYLE_ORDER } from './patientPageConfig'
 import { PatientTabButton } from './PatientPageParts'
 import { fetchWithTimeout, getReportTypeKey, getReportTypeLabelForReport, isGeneratedReportDraft, isInProgressReport, isWorkingReportDraft, resolveReportEnqueueMethodInfo, resolveReportingSaveImpact } from './patientReporting'
 import { formatDraftTimestamp, safeMetadata, sanitizeModalErrorMessage, toIsoOrNull, toLocalDatetimeInput } from './patientUtils'
@@ -106,6 +106,7 @@ function PatientModal({
     scribeJobLoading,
     scribeSummary,
     scribeSummaries,
+    fcaSummariserStatus,
     scribeSummaryLoading,
     scribeSummaryError,
     scribeSummaryDeleting,
@@ -1292,6 +1293,13 @@ function PatientModal({
     }
 
     const overviewAgents = normalizePatientAgents(draft?.agents)
+    // Written by the FCA Summariser (including during a report build), an FCA summary switches the
+    // card on for patients whose record predates the agent flag.
+    const fcaSummaryExists = useMemo(
+        () => (Array.isArray(scribeSummaries) ? scribeSummaries : [])
+            .some((item) => String(item?.summaryStyle || '').trim() === FCA_SUMMARY_STYLE),
+        [scribeSummaries]
+    )
     const reportingFunder = String(
         draft?.answers?.funding_source_or_referral_type
         || draft?.labelledAnswers?.['Funding Source or Referral Type']
@@ -1299,7 +1307,7 @@ function PatientModal({
         || ''
     ).trim().toLowerCase()
     const isNdisFundedPatient = reportingFunder === 'ndis'
-    const isAgentActive = (agent) => isAgentActiveForPatient(agent, { isNdisFundedPatient, agents: overviewAgents })
+    const isAgentActive = (agent) => isAgentActiveForPatient(agent, { isNdisFundedPatient, agents: overviewAgents, fcaSummaryExists })
     const handleBuildFca = () => {
         if (typeof window === 'undefined') return
 
@@ -1315,7 +1323,7 @@ function PatientModal({
     }
 
     const patientAgentCards = useMemo(() => {
-        const isActive = (agent) => isAgentActiveForPatient(agent, { isNdisFundedPatient, agents: overviewAgents })
+        const isActive = (agent) => isAgentActiveForPatient(agent, { isNdisFundedPatient, agents: overviewAgents, fcaSummaryExists })
         const visibleAgents = [
             {
                 key: 'reporting',
@@ -1349,6 +1357,13 @@ function PatientModal({
                 key: 'hsrSummariser',
                 label: 'HSR Summariser',
                 style: 'tacHelper',
+            },
+            {
+                key: 'fcaSummariser',
+                label: 'FCA Summariser',
+                description: 'Prepares FCA evidence summaries so clinicians can review them before building a Functional Capacity Assessment.',
+                // Same NDIS-helper artwork as the FCA Analyst card.
+                style: 'ndisHelper',
             },
             {
                 key: 'billing',
@@ -1391,7 +1406,7 @@ function PatientModal({
 
             return String(left.label || '').localeCompare(String(right.label || ''), undefined, { sensitivity: 'base' })
         })
-    }, [overviewAgents, workerVisibility, isNdisFundedPatient, activeDomain])
+    }, [overviewAgents, workerVisibility, isNdisFundedPatient, fcaSummaryExists, activeDomain])
     const firstInactiveAgentKey = patientAgentCards.find((agent) => !isAgentActive(agent))?.key
     // Render active agents first, then the full-width HSR Writer card (the former
     // "HSR Writer v2" hero — now the canonical HSR Writer after the original duplicate
@@ -1535,6 +1550,7 @@ function PatientModal({
     const analysisConfig = overviewAgents.analysisConfig || DEFAULT_ANALYST_AGENT_CONFIG
     const scribeConfig = overviewAgents.scribeConfig || DEFAULT_SCRIBE_AGENT_CONFIG
     const hsrSummariserConfig = overviewAgents.hsrSummariserConfig || DEFAULT_HSR_SUMMARISER_AGENT_CONFIG
+    const fcaSummariserConfig = overviewAgents.fcaSummariserConfig || DEFAULT_FCA_SUMMARISER_AGENT_CONFIG
     const hsrCreatorConfig = overviewAgents.hsrCreatorConfig || DEFAULT_HSR_CREATOR_AGENT_CONFIG
     const quoteWriterConfig = overviewAgents.quoteWriterConfig || DEFAULT_QUOTE_WRITER_AGENT_CONFIG
     const activeAgentSettingsKey = openAgentSettingsKey === 'billing'
@@ -1545,26 +1561,30 @@ function PatientModal({
                 ? 'hsrCreator'
                 : openAgentSettingsKey === 'hsrSummariser'
                     ? 'hsrSummariser'
-                    : openAgentSettingsKey === 'analyst'
-                        ? 'analyst'
-                        : openAgentSettingsKey === 'scribe'
-                            ? 'scribe'
-                            : openAgentSettingsKey === 'quoteWriter'
-                                ? 'quoteWriter'
-                                : ''
+                    : openAgentSettingsKey === 'fcaSummariser'
+                        ? 'fcaSummariser'
+                        : openAgentSettingsKey === 'analyst'
+                            ? 'analyst'
+                            : openAgentSettingsKey === 'scribe'
+                                ? 'scribe'
+                                : openAgentSettingsKey === 'quoteWriter'
+                                    ? 'quoteWriter'
+                                    : ''
     const activeAgentSettings = activeAgentSettingsKey === 'billing'
         ? billingConfig
         : activeAgentSettingsKey === 'hsrCreator'
             ? hsrCreatorConfig
             : activeAgentSettingsKey === 'hsrSummariser'
                 ? hsrSummariserConfig
-                : activeAgentSettingsKey === 'analyst'
-                    ? analysisConfig
-                    : activeAgentSettingsKey === 'scribe'
-                        ? scribeConfig
-                        : activeAgentSettingsKey === 'quoteWriter'
-                            ? quoteWriterConfig
-                            : reportingConfig
+                : activeAgentSettingsKey === 'fcaSummariser'
+                    ? fcaSummariserConfig
+                    : activeAgentSettingsKey === 'analyst'
+                        ? analysisConfig
+                        : activeAgentSettingsKey === 'scribe'
+                            ? scribeConfig
+                            : activeAgentSettingsKey === 'quoteWriter'
+                                ? quoteWriterConfig
+                                : reportingConfig
     const hasFormalReport = Boolean(
         formalReport
         && (
@@ -2213,6 +2233,8 @@ function PatientModal({
                             equipmentSourcingLoading={equipmentSourcingLoading}
                             fcaBuilderHeroCard={fcaBuilderHeroCard}
                             fcaBuilderHeroVisible={fcaBuilderHeroVisible}
+                            fcaSummariserConfig={fcaSummariserConfig}
+                            fcaSummariserStatus={fcaSummariserStatus}
                             firstInactiveAgentKey={firstInactiveAgentKey}
                             firstWorkerHeroKey={firstWorkerHeroKey}
                             handleBuildFca={handleBuildFca}
@@ -2743,6 +2765,7 @@ function PatientsPageContent() {
     const [scribeJobLoading, setScribeJobLoading] = useState(false)
     const [scribeSummary, setScribeSummary] = useState(null)
     const [scribeSummaries, setScribeSummaries] = useState([])
+    const [fcaSummaryReadiness, setFcaSummaryReadiness] = useState(null)
     const [scribeSummaryLoading, setScribeSummaryLoading] = useState(false)
     const [scribeSummaryError, setScribeSummaryError] = useState('')
     const [scribeSummaryDeleting, setScribeSummaryDeleting] = useState(false)
@@ -3703,6 +3726,8 @@ function PatientsPageContent() {
         const numericPatientId = String(patientId || '').trim()
         if (!numericPatientId || !domain) {
             setScribeSummary(null)
+            setScribeSummaries([])
+            setFcaSummaryReadiness(null)
             setScribeSummaryError('')
             return null
         }
@@ -3727,10 +3752,12 @@ function PatientsPageContent() {
             const summary = data?.summary && typeof data.summary === 'object' ? data.summary : summaries[0] || null
             setScribeSummaries(summaries)
             setScribeSummary(summary)
+            setFcaSummaryReadiness(data?.fca && typeof data.fca === 'object' ? data.fca : null)
             return summary
         } catch (error) {
             setScribeSummary(null)
             setScribeSummaries([])
+            setFcaSummaryReadiness(null)
             setScribeSummaryError(error?.message || 'Failed to load transcript summary')
             return null
         } finally {
@@ -4716,16 +4743,20 @@ function PatientsPageContent() {
         }
     }, [showModal, modalMode, draft?.id, draft?.agents, activeDomain, refreshEquipmentSourcing])
 
+    const storedSummaryCount = Array.isArray(scribeSummaries) ? scribeSummaries.length : 0
+
     useEffect(() => {
         if (!showModal || modalMode !== 'edit') return
         if (!draft?.id) return
 
-        const scribeEnabled = normalizePatientAgents(draft?.agents).scribe === true
+        const normalizedAgents = normalizePatientAgents(draft?.agents)
+        const scribeEnabled = normalizedAgents.scribe === true || normalizedAgents.fcaSummariser === true
         const hasStoredSummary = Boolean(
             scribeSummary?.id
             || scribeSummary?.updatedAt
             || String(scribeSummary?.summaryText || '').trim()
         ) || scribeJobStatus?.summaryExists === true
+            || storedSummaryCount > 0
         if (!scribeEnabled && !hasStoredSummary) {
             return
         }
@@ -4761,6 +4792,7 @@ function PatientsPageContent() {
         scribeSummary?.updatedAt,
         scribeSummary?.summaryText,
         scribeJobStatus?.summaryExists,
+        storedSummaryCount,
         refreshScribeJobStatus,
         refreshScribeSummary
     ])
@@ -5060,11 +5092,23 @@ function PatientsPageContent() {
 
     const updateDraftAgentToggle = async (agentKey, enabled) => {
         const key = String(agentKey || '').trim().toLowerCase()
-        if (key !== 'reporting' && key !== 'equipmentsourcer' && key !== 'hsrcreator' && key !== 'hsrsummariser' && key !== 'billing' && key !== 'analyst' && key !== 'scribe') return
-        const normalizedKey = key === 'equipmentsourcer' ? 'equipmentSourcer' : key === 'hsrcreator' ? 'hsrCreator' : key === 'hsrsummariser' ? 'hsrSummariser' : key
+        if (key !== 'reporting' && key !== 'equipmentsourcer' && key !== 'hsrcreator' && key !== 'hsrsummariser' && key !== 'fcasummariser' && key !== 'billing' && key !== 'analyst' && key !== 'scribe') return
+        const normalizedKey = key === 'equipmentsourcer' ? 'equipmentSourcer' : key === 'hsrcreator' ? 'hsrCreator' : key === 'hsrsummariser' ? 'hsrSummariser' : key === 'fcasummariser' ? 'fcaSummariser' : key
         const enablesHsrSummariser = normalizedKey === 'hsrCreator' && enabled === true
 
         const previousAgents = normalizePatientAgents(draft?.agents)
+        // An absent FCA flag means "derive from the summaries", so a failed toggle must restore
+        // the absence rather than writing an explicit false.
+        const restoreAgents = (agents) => {
+            const restored = { ...normalizePatientAgents(agents) }
+            if (normalizedKey === 'fcaSummariser' && !Object.prototype.hasOwnProperty.call(previousAgents, 'fcaSummariser')) {
+                delete restored.fcaSummariser
+            } else {
+                restored[normalizedKey] = previousAgents[normalizedKey] === true
+            }
+            if (enablesHsrSummariser) restored.hsrSummariser = previousAgents.hsrSummariser === true
+            return restored
+        }
         let nextDraft = null
         setDraft((prev) => {
             if (!prev) return prev
@@ -5091,11 +5135,7 @@ function PatientsPageContent() {
                 if (!prev) return prev
                 return {
                     ...prev,
-                    agents: {
-                        ...normalizePatientAgents(prev.agents),
-                        [normalizedKey]: previousAgents[normalizedKey] === true,
-                        ...(enablesHsrSummariser ? { hsrSummariser: previousAgents.hsrSummariser === true } : {}),
-                    },
+                    agents: restoreAgents(prev.agents),
                 }
             })
             return
@@ -5204,28 +5244,27 @@ function PatientsPageContent() {
                 }
             }
 
-            if (normalizedKey === 'scribe' || normalizedKey === 'hsrSummariser') {
-                if (enabled === true) {
+            if (normalizedKey === 'scribe' || normalizedKey === 'hsrSummariser' || normalizedKey === 'fcaSummariser') {
+                if (enabled === true && normalizedKey !== 'fcaSummariser') {
                     setScribeJobStatus((prev) => ({
                         ...(prev || {}),
                         status: 'queued',
                         statusLabel: 'Waiting',
                     }))
-                } else {
+                } else if (normalizedKey !== 'fcaSummariser') {
                     setScribeJobStatus(null)
                 }
-                await refreshScribeJobStatus(patientId, activeDomain)
+                await Promise.all([
+                    refreshScribeJobStatus(patientId, activeDomain),
+                    refreshScribeSummary(patientId, activeDomain),
+                ])
             }
         } catch (error) {
             setDraft((prev) => {
                 if (!prev) return prev
                 return {
                     ...prev,
-                    agents: {
-                        ...normalizePatientAgents(prev.agents),
-                        [normalizedKey]: previousAgents[normalizedKey] === true,
-                        ...(enablesHsrSummariser ? { hsrSummariser: previousAgents.hsrSummariser === true } : {}),
-                    },
+                    agents: restoreAgents(prev.agents),
                 }
             })
             setModalError(sanitizeModalErrorMessage(error?.message, 'Failed to update agent settings'))
@@ -5236,7 +5275,7 @@ function PatientsPageContent() {
 
     const updateDraftAgentConfig = (agentKey, configKey, value) => {
         const key = String(agentKey || '').trim().toLowerCase()
-        if (key !== 'reporting' && key !== 'billing' && key !== 'analyst' && key !== 'scribe' && key !== 'hsrcreator' && key !== 'hsrsummariser') return
+        if (key !== 'reporting' && key !== 'billing' && key !== 'analyst' && key !== 'scribe' && key !== 'hsrcreator' && key !== 'hsrsummariser' && key !== 'fcasummariser') return
 
         const configField = String(configKey || '').trim()
         if (!configField) return
@@ -5253,9 +5292,11 @@ function PatientsPageContent() {
                         ? 'scribeConfig'
                         : key === 'hsrsummariser'
                             ? 'hsrSummariserConfig'
-                            : key === 'hsrcreator'
-                                ? 'hsrCreatorConfig'
-                                : 'billingConfig'
+                            : key === 'fcasummariser'
+                                ? 'fcaSummariserConfig'
+                                : key === 'hsrcreator'
+                                    ? 'hsrCreatorConfig'
+                                    : 'billingConfig'
             const currentConfig = normalized[configKeyName] && typeof normalized[configKeyName] === 'object'
                 ? normalized[configKeyName]
                 : key === 'reporting'
@@ -5266,9 +5307,11 @@ function PatientsPageContent() {
                             ? DEFAULT_SCRIBE_AGENT_CONFIG
                             : key === 'hsrsummariser'
                                 ? DEFAULT_HSR_SUMMARISER_AGENT_CONFIG
-                                : key === 'hsrcreator'
-                                    ? DEFAULT_HSR_CREATOR_AGENT_CONFIG
-                                    : DEFAULT_BILLING_AGENT_CONFIG
+                                : key === 'fcasummariser'
+                                    ? DEFAULT_FCA_SUMMARISER_AGENT_CONFIG
+                                    : key === 'hsrcreator'
+                                        ? DEFAULT_HSR_CREATOR_AGENT_CONFIG
+                                        : DEFAULT_BILLING_AGENT_CONFIG
 
             return {
                 ...prev,
@@ -5627,6 +5670,22 @@ function PatientsPageContent() {
         }
     }
 
+    const fcaSummaryExists = (Array.isArray(scribeSummaries) ? scribeSummaries : [])
+        .some((item) => String(item?.summaryStyle || '').trim() === FCA_SUMMARY_STYLE)
+    const fcaSummaryQueueStatuses = Array.isArray(fcaSummaryReadiness?.transcripts)
+        ? fcaSummaryReadiness.transcripts.map((item) => String(item?.queueStatus || '').trim().toLowerCase())
+        : []
+    const fcaSummaryWorking = fcaSummaryQueueStatuses.some((status) => status === 'queued' || status === 'processing')
+    const fcaSummaryFailed = !fcaSummaryExists && !fcaSummaryWorking
+        && fcaSummaryQueueStatuses.some((status) => status === 'failed')
+    const fcaSummariserStatus = fcaSummaryExists
+        ? { status: 'completed', statusLabel: 'Ready' }
+        : fcaSummaryWorking
+            ? { status: 'processing', statusLabel: 'Working' }
+            : fcaSummaryFailed
+                ? { status: 'failed', statusLabel: 'Failed' }
+                : { status: 'none', statusLabel: 'Waiting' }
+
     if (loading) {
         return (
             <div className="min-h-screen flex items-center justify-center">
@@ -5981,6 +6040,7 @@ function PatientsPageContent() {
                 scribeJobLoading={scribeJobLoading}
                 scribeSummary={scribeSummary}
                 scribeSummaries={scribeSummaries}
+                fcaSummariserStatus={fcaSummariserStatus}
                 scribeSummaryLoading={scribeSummaryLoading}
                 scribeSummaryError={scribeSummaryError}
                 scribeSummaryDeleting={scribeSummaryDeleting}

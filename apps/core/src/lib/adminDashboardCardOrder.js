@@ -37,6 +37,9 @@ export const DEFAULT_ADMIN_DASHBOARD_CARD_ORDER = [
     // Recycling and Activities cards (see src/lib/adminToolsCards.js). There is
     // no order for those: the Tools page lists them alphabetically by title.
     'tools',
+    // Feedback collects what the practice reports about the product, so it sits
+    // beside the other practice-level surfaces rather than with the patient cards.
+    'feedback',
     'contacts',
     'cases',
     'providers',

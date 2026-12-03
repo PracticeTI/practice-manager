@@ -56,7 +56,7 @@ test('federated identities are unique on the provider subject', () => {
     assert.doesNotMatch(sql, /email/i, 'a provider identity never links on email')
 })
 
-test('every table enables RLS without a policy until a reader arrives', () => {
+test('every table explicitly enables RLS', () => {
     assert.equal(IDENTITY_RLS_STATEMENTS.length, IDENTITY_TABLES.length)
 
     for (const table of IDENTITY_TABLES) {
@@ -66,7 +66,6 @@ test('every table enables RLS without a policy until a reader arrives', () => {
         )
     }
 
-    // The model is deliberately absent from the policy set: it is not tenant-scoped
-    // and has no reader yet.
+    // Policies are installed separately by rlsPolicies.js and the runtime fallback.
     assert.ok(!IDENTITY_RLS_STATEMENTS.some((sql) => sql.includes('CREATE POLICY')))
 })

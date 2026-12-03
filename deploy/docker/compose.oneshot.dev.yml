@@ -1,0 +1,79 @@
+# One-shot worker stack for development. Standalone: never combine it with compose.yml.
+#
+# A cycle runs in node:24-alpine against the dev server and PostgreSQL on this machine,
+# with the repository bind-mounted at /workspace. `scheduler` repeats the same cycle in a
+# loop, so the command, environment and mounts below stay the only definition of a cycle.
+#
+#   cp deploy/docker/env/oneshot.env.example deploy/docker/env/oneshot.env
+#   $EDITOR deploy/docker/env/oneshot.env   # DATABASE_URL, reachable from a container
+#   npm run dev     # core on http://localhost:3000
+#   docker compose -f deploy/docker/compose.oneshot.dev.yml --profile oneshot run --rm workers
+#   docker compose -f deploy/docker/compose.oneshot.dev.yml up -d scheduler
+#
+# The dev server must not poll as well: leave INLINE_WORKERS unset in apps/core/.env.local
+# while this stack drains the queues.
+
+name: practice-manager-oneshot-dev
+
+x-worker-env: &worker-env
+  NODE_ENV: development
+  # The scheduling reminder worker calls the app. 3003 is apps/runtime; the dev server is
+  # 3000. A container reaches the host through host.docker.internal.
+  CORE_BACKEND_URL: http://host.docker.internal:3000/api
+  # `localhost` inside a container is the container, so DATABASE_URL in env/oneshot.env
+  # reaches the host's PostgreSQL through host.docker.internal. It must also name the
+  # host's role: the container's own user (root) does not exist on a typical install.
+  # DOCKER_DATABASE_URL=... on the command line points a cycle elsewhere.
+  DOCKER_DATABASE_URL_OVERRIDE: ${DOCKER_DATABASE_URL:-}
+  # The container keeps its own node_modules in a volume (the host's are built for the
+  # host platform), so a cycle installs the jobs workspace before draining.
+  PM_ONESHOT_INSTALL: "1"
+
+x-worker: &worker
+  image: node:24-alpine
+  working_dir: /workspace
+  env_file:
+    # Optional: supplies the AI keys and secrets a cycle may need.
+    - path: ../../apps/core/.env.local
+      required: false
+    - env/oneshot.env
+  environment: *worker-env
+  volumes:
+    # The host's node_modules are built for the host platform, so the container keeps its
+    # own set in a named volume.
+    - ../..:/workspace
+    - node_modules:/workspace/node_modules
+  extra_hosts:
+    # Docker Desktop resolves this already; Linux needs the explicit mapping.
+    - "host.docker.internal:host-gateway"
+  command: ["sh", "/workspace/deploy/docker/oneshot-run.sh"]
+  restart: "no"
+
+services:
+  workers:
+    <<: *worker
+    # Kept out of `up`: a drain is asked for, not started by accident.
+    profiles: ["oneshot"]
+
+  scheduler:
+    <<: *worker
+    restart: unless-stopped
+    environment:
+      <<: *worker-env
+      SCHEDULER_INTERVAL_SECONDS: ${SCHEDULER_INTERVAL_SECONDS:-60}
+    command:
+      - sh
+      - -c
+      - |
+        while true; do
+          TS=$$(date -u +%Y-%m-%dT%H:%M:%SZ)
+          if sh /workspace/deploy/docker/oneshot-run.sh; then
+            echo "[$$TS] one-shot worker run completed"
+          else
+            echo "[$$TS] one-shot worker run failed"
+          fi
+          sleep "$${SCHEDULER_INTERVAL_SECONDS}"
+        done
+
+volumes:
+  node_modules:

@@ -51,6 +51,12 @@ import { isSoloEdition } from './edition.js'
  * to it. The Files page is the practice's whole upload library (patient files plus
  * practice-level files), so it is opt-in like Tools and Tasks. It defaults OFF for
  * every domain.
+ *
+ * `feedbackEnabled` is a General (non-card) flag that turns the Feedback dashboard
+ * (`/admin/feedback`) on for a domain and shows the Feedback card on /admin that
+ * links to it. The page is where an admin submits feedback — optionally quoting a
+ * passage from a report — and reviews what the practice has already sent. It
+ * defaults ON so a deployment collects feedback without being asked to opt in.
  */
 
 export const SUPPLIERS_FEATURE_FLAG_KEY = 'suppliersEnabled'
@@ -61,6 +67,7 @@ export const MAINTENANCE_MODE_FEATURE_FLAG_KEY = 'maintenanceModeEnabled'
 export const TOOLS_PAGE_FEATURE_FLAG_KEY = 'toolsEnabled'
 export const TASKS_PAGE_FEATURE_FLAG_KEY = 'tasksEnabled'
 export const FILES_PAGE_FEATURE_FLAG_KEY = 'filesEnabled'
+export const FEEDBACK_PAGE_FEATURE_FLAG_KEY = 'feedbackEnabled'
 export const WEBSITE_FEATURE_FLAG_KEY = 'websiteEnabled'
 
 /** Domain feature flags that gate a dashboard card. */
@@ -180,6 +187,8 @@ export function getDefaultDomainFeatureFlags(domainKey, env = process.env) {
         [TASKS_PAGE_FEATURE_FLAG_KEY]: true,
         // Files is an opt-in library, not a practice default.
         [FILES_PAGE_FEATURE_FLAG_KEY]: false,
+        // Feedback is a practice-facing support channel, so it starts on.
+        [FEEDBACK_PAGE_FEATURE_FLAG_KEY]: true,
         [WEBSITE_FEATURE_FLAG_KEY]: getDefaultWebsiteFeatureFlag(env),
     }
 }
@@ -234,6 +243,7 @@ export function normalizeDomainFeatureFlags(value, domainKey, env = process.env)
         [TOOLS_PAGE_FEATURE_FLAG_KEY]: parseFeatureFlag(source[TOOLS_PAGE_FEATURE_FLAG_KEY], defaults[TOOLS_PAGE_FEATURE_FLAG_KEY]),
         [TASKS_PAGE_FEATURE_FLAG_KEY]: parseFeatureFlag(source[TASKS_PAGE_FEATURE_FLAG_KEY], defaults[TASKS_PAGE_FEATURE_FLAG_KEY]),
         [FILES_PAGE_FEATURE_FLAG_KEY]: parseFeatureFlag(source[FILES_PAGE_FEATURE_FLAG_KEY], defaults[FILES_PAGE_FEATURE_FLAG_KEY]),
+        [FEEDBACK_PAGE_FEATURE_FLAG_KEY]: parseFeatureFlag(source[FEEDBACK_PAGE_FEATURE_FLAG_KEY], defaults[FEEDBACK_PAGE_FEATURE_FLAG_KEY]),
         [WEBSITE_FEATURE_FLAG_KEY]: parseFeatureFlag(source[WEBSITE_FEATURE_FLAG_KEY], defaults[WEBSITE_FEATURE_FLAG_KEY]),
     }
 }
@@ -276,6 +286,11 @@ export function isTasksPageFeatureEnabled(settings, domainKey, env = process.env
 /** True when the Files dashboard (`/admin/files`) is available for this domain. */
 export function isFilesPageFeatureEnabled(settings, domainKey, env = process.env) {
     return normalizeDomainFeatureFlags(settings, domainKey, env)[FILES_PAGE_FEATURE_FLAG_KEY]
+}
+
+/** True when the Feedback dashboard (`/admin/feedback`) is available for this domain. */
+export function isFeedbackPageFeatureEnabled(settings, domainKey, env = process.env) {
+    return normalizeDomainFeatureFlags(settings, domainKey, env)[FEEDBACK_PAGE_FEATURE_FLAG_KEY]
 }
 
 /**

@@ -2,32 +2,12 @@ import { NextResponse } from 'next/server'
 import { detectDatabaseType } from '@/lib/database'
 import { verifyAdminToken } from '@/lib/auth'
 import { enqueuePatientScribeJob, isScribeAgentEnabled, resolveScribeQueueTableName } from '@/lib/patientScribeQueue'
+import { enqueueFcaSummaryJobs, FCA_SUMMARY_STYLE, isFcaSummariserEnabled, resolvePatientTranscriptSummariesTableName, SCRIBE_JOB_SUMMARY_STYLE_SQL } from '@/lib/patientTranscriptSummaries'
 import { resolveAdminDomainScope } from '@/lib/adminDomainScope'
 import { getDomainBoundConnection } from '@/lib/domainScopedConnection'
 
-const DEFAULT_PATIENT_TRANSCRIPT_SUMMARIES_TABLE = 'patient_transcript_summaries'
 const DEFAULT_LIMIT = 50
 const MAX_LIMIT = 100
-// Must match FCA_SCRIBE_SUMMARY_STYLE in two/src/lib/jobs/scribeWorker.js.
-const FCA_SUMMARY_STYLE = 'fca-functional-capacity'
-const DEFAULT_SUMMARY_STYLE = 'topic-bullets-third-person'
-
-// `payload_json` is a TEXT column, and a few historical queue rows hold payloads
-// that are not valid JSON (an unescaped backslash carried over from imported
-// patient text). Casting with `::jsonb` raises "invalid input syntax for type
-// json" for the whole statement, which failed every scribe-summary read for the
-// patient, so read the job's own style out of the payload text instead. The
-// job-level `scribeConfig` is written after `metadata` (which carries the
-// patient's own copy), so the last match is the style that governs the job; a
-// job that never declared one falls back to the patient's configured style,
-// which is what the worker actually summarises with.
-const SCRIBE_JOB_SUMMARY_STYLE_SQL = `COALESCE((
-                    SELECT style_match[1]
-                    FROM regexp_matches(j.payload_json, '"scribeConfig"\\s*:\\s*\\{[^{}]*?"summaryStyle"\\s*:\\s*"([^"]*)"', 'g')
-                        WITH ORDINALITY AS style_matches(style_match, style_order)
-                    ORDER BY style_order DESC
-                    LIMIT 1
-                ), '${DEFAULT_SUMMARY_STYLE}')`
 
 function getPostgresSummarySelect(table) {
     return `
@@ -63,18 +43,6 @@ function parseLimit(value) {
     const parsed = Number.parseInt(String(value || ''), 10)
     if (!Number.isFinite(parsed) || parsed <= 0) return DEFAULT_LIMIT
     return Math.min(parsed, MAX_LIMIT)
-}
-
-function isSafeSqlIdentifier(value) {
-    return /^[A-Za-z_][A-Za-z0-9_]*$/.test(String(value || ''))
-}
-
-function resolveSummaryTable() {
-    const table = String(process.env.PATIENT_TRANSCRIPT_SUMMARIES_TABLE || DEFAULT_PATIENT_TRANSCRIPT_SUMMARIES_TABLE).trim()
-    if (!isSafeSqlIdentifier(table)) {
-        throw new Error('PATIENT_TRANSCRIPT_SUMMARIES_TABLE must be a safe SQL identifier (letters, numbers, underscore)')
-    }
-    return table
 }
 
 function parseJsonObject(value) {
@@ -240,65 +208,6 @@ async function fetchPatientScribeContextPostgres(connection, domain, patientId) 
     }
 }
 
-// Transcripts that still need an FCA-style summary. A transcript with an in-flight job for the
-// same style is skipped so repeated "prepare summaries" clicks cannot queue duplicate work.
-async function fetchTranscriptsMissingFcaSummaryPostgres(connection, domain, patientId) {
-    const queueTable = resolveScribeQueueTableName()
-    const result = await connection.query(
-        `
-            SELECT p.patient_name, p.metadata, t.id AS transcription_id
-            FROM patients p
-            JOIN patient_transcriptions t
-              ON t.domain = p.domain
-             AND t.patient_id = p.id
-            LEFT JOIN ${resolveSummaryTable()} s
-              ON s.domain = p.domain
-             AND s.transcription_id = t.id
-             AND s.summary_style = $3
-            WHERE p.domain = $1
-              AND p.id = $2
-              AND LOWER(COALESCE(t.status, '')) = 'completed'
-              AND COALESCE(t.transcript_text, '') <> ''
-              AND s.id IS NULL
-              AND NOT EXISTS (
-                    SELECT 1
-                    FROM ${queueTable} j
-                    WHERE j.domain = p.domain
-                      AND j.transcription_id = t.id
-                      AND j.status IN ('queued', 'processing')
-                      AND ${SCRIBE_JOB_SUMMARY_STYLE_SQL} = $3
-              )
-            ORDER BY COALESCE(t.updated_at, t.created_at) DESC
-            LIMIT 20
-        `,
-        [domain, patientId, FCA_SUMMARY_STYLE]
-    )
-    return result.rows || []
-}
-
-async function enqueueFcaSummaryJobs({ connection, dbType, domain, patientId, patientName }) {
-    const rows = await fetchTranscriptsMissingFcaSummaryPostgres(connection, domain, patientId)
-
-    let queuedCount = 0
-    for (const row of rows) {
-        const result = await enqueuePatientScribeJob({
-            connection,
-            dbType,
-            domain,
-            patientId,
-            patientName: patientName || row?.patient_name || null,
-            metadata: row?.metadata || null,
-            transcriptionId: row?.transcription_id,
-            eventType: 'fca_summary_prereq',
-            source: 'one:fca-summary-prepare',
-            scribeConfig: { summaryStyle: FCA_SUMMARY_STYLE },
-        })
-        if (result?.success || result?.queued === true) queuedCount += 1
-    }
-
-    return queuedCount
-}
-
 // One row per transcript that can contribute to an FCA report, with its FCA summary state and the
 // state of the most recent summary job. The builder renders this and polls it while preparing
 // summaries, so the clinician sees real progress instead of a silently deferred report.
@@ -375,7 +284,7 @@ export async function GET(request) {
             return NextResponse.json({ error: 'Patient transcript summaries require postgresql' }, { status: 503 })
         }
 
-        const table = resolveSummaryTable()
+        const table = resolvePatientTranscriptSummariesTableName()
         connection = await getDomainBoundConnection(domain)
 
         if (!patientId) {
@@ -458,23 +367,27 @@ export async function POST(request) {
             return NextResponse.json({ error: 'Patient transcript summaries require postgresql' }, { status: 503 })
         }
 
-        const table = resolveSummaryTable()
+        const table = resolvePatientTranscriptSummariesTableName()
         connection = await getDomainBoundConnection(domain)
 
         const patientContext = await fetchPatientScribeContextPostgres(connection, domain, patientId)
-        const scribeEnabled = isScribeAgentEnabled(patientContext.metadata)
+        const fcaSummariserEnabled = isFcaSummariserEnabled(patientContext.metadata)
+        // The FCA summary prerequisite runs when either summariser is on, so existing patients who
+        // only ever enabled the Transcript Summariser keep building FCA reports unchanged.
+        const scribeEnabled = isScribeAgentEnabled(patientContext.metadata) || fcaSummariserEnabled
 
-        // With the scribe agent off the worker skips every job, so report that instead of queueing
+        // With both agents off the worker skips every job, so report that instead of queueing
         // work that will never run.
-        const queuedCount = scribeEnabled
+        const enqueueResult = scribeEnabled
             ? await enqueueFcaSummaryJobs({
                 connection,
                 dbType,
                 domain,
                 patientId,
                 patientName: patientContext.patientName,
+                metadata: patientContext.metadata,
             })
-            : 0
+            : { queuedCount: 0, eligibleCount: 0 }
 
         const fca = await fetchFcaSummaryReadinessPostgres(connection, table, domain, patientId)
 
@@ -483,7 +396,8 @@ export async function POST(request) {
             domain,
             patientId,
             scribeEnabled,
-            queuedCount,
+            fcaSummariserEnabled,
+            queuedCount: enqueueResult.queuedCount,
             fca,
         })
     } catch (error) {
@@ -530,7 +444,7 @@ export async function DELETE(request) {
             return NextResponse.json({ error: 'Patient transcript summaries require postgresql' }, { status: 503 })
         }
 
-        const table = resolveSummaryTable()
+        const table = resolvePatientTranscriptSummariesTableName()
         connection = await getDomainBoundConnection(domain)
 
         const deletedCount = await deleteSummaryPostgres(connection, table, domain, patientId, summaryStyle)

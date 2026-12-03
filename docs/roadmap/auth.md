@@ -148,10 +148,9 @@ Sequencing notes:
   is the interim home and is applied by both `db:init` and `db:prepare`. Moving it to
   `packages/identity` and `packages/db/supabase/migrations` is a follow-up, not a prerequisite
   for #3.
-- **Identity tables are created with RLS on and no policy.** They hold addresses and password
-  hashes, and nothing reads them yet, so the model fails closed. The issue that adds the first
-  reader adds the policy and the grant together (#4 or #8), rather than inheriting a table where
-  RLS was silently off.
+- **Identity tables are protected by RLS policies issued only to the backend runtime role.**
+  They hold addresses and password hashes; Supabase `anon`, `authenticated`, and other public
+  roles remain denied even if public schema table grants exist.
 
 ## Open questions
 

@@ -6,11 +6,14 @@ import {
     DIRECTORY_TABLES,
     DIRECTORY_CHILD_TABLES,
     GLOBAL_STATE_TABLES,
+    IDENTITY_TABLES,
+    OWNER_ONLY_TABLES,
     PATIENT_RECORD_TABLES,
     PUBLIC_READ_TABLES,
     RLS_POLICY_TABLES,
     SERVICE_ONLY_TABLES,
     SHARED_REFERENCE_TABLES,
+    SUPERADMIN_WRITE_TABLES,
     TENANT_SCOPED_TABLES,
     USER_SCOPED_TABLES,
     buildGrantStatements,
@@ -57,6 +60,9 @@ const AUDIT_TABLES = [
     'services',
     'system_settings',
     'task_entries',
+    'user_feedback',
+    'user_feedback_notes',
+    'user_feedback_selections',
     'user_settings',
     'waitlist_entries',
     'waitlist_offers',
@@ -85,7 +91,7 @@ const PATIENT_AUDIT_TABLES = [
 ]
 
 test('covers every RLS-enabled table reported without policies', () => {
-    const expected = [...AUDIT_TABLES, ...PATIENT_AUDIT_TABLES]
+    const expected = [...AUDIT_TABLES, ...PATIENT_AUDIT_TABLES, ...IDENTITY_TABLES, ...OWNER_ONLY_TABLES]
 
     assert.equal(RLS_POLICY_TABLES.length, expected.length)
     assert.deepEqual([...RLS_POLICY_TABLES].sort(), expected.sort())
@@ -100,9 +106,11 @@ test('assigns each table to exactly one access model', () => {
         ...DIRECTORY_TABLES,
         ...SERVICE_ONLY_TABLES,
         ...USER_SCOPED_TABLES,
+        ...SUPERADMIN_WRITE_TABLES,
         ...PUBLIC_READ_TABLES,
         ...GLOBAL_STATE_TABLES,
         ...ADMIN_IDENTITY_TABLES,
+        ...OWNER_ONLY_TABLES,
     ]
 
     assert.equal(grouped.length, new Set(grouped).size)
@@ -170,6 +178,30 @@ test('drops permissive policies that would override the domain policy', () => {
                 `missing drop for ${stale}`
             )
         }
+    }
+})
+
+test('lets a tenant read feedback notes but only a superadmin write them', () => {
+    const statements = buildPolicyStatements()
+
+    for (const table of SUPERADMIN_WRITE_TABLES) {
+        const read = statements.find((statement) => statement.startsWith(`CREATE POLICY "${table}_read_policy"`))
+        assert.ok(read, `missing read policy for ${table}`)
+        assert.match(read, /FOR SELECT/)
+        assert.match(read, /app\.current_domain/)
+        assert.doesNotMatch(read, /USING \(true\)/)
+
+        for (const verb of ['insert', 'update', 'delete']) {
+            const policy = statements.find((statement) => statement.startsWith(`CREATE POLICY "${table}_${verb}_policy"`))
+            assert.ok(policy, `missing ${verb} policy for ${table}`)
+            assert.match(policy, /current_setting\('app\.current_role', true\) = 'superadmin'/)
+            assert.doesNotMatch(policy, /app\.current_domain/)
+        }
+
+        assert.ok(
+            statements.includes(`DROP POLICY IF EXISTS "${table}_domain_policy" ON public."${table}"`),
+            'the tenant FOR ALL policy must be replaced, not left to OR in'
+        )
     }
 })
 
@@ -245,7 +277,7 @@ test('grants the runtime role access to every covered table and sequence', () =>
     const statements = buildGrantStatements('practice_manager_app', { sequences: ['appointments_id_seq'] })
 
     assert.ok(statements.includes('GRANT USAGE ON SCHEMA public TO "practice_manager_app"'))
-    for (const table of RLS_POLICY_TABLES) {
+    for (const table of RLS_POLICY_TABLES.filter((table) => !OWNER_ONLY_TABLES.includes(table))) {
         assert.ok(
             statements.includes(
                 `GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public."${table}" TO "practice_manager_app"`
@@ -253,7 +285,35 @@ test('grants the runtime role access to every covered table and sequence', () =>
             `missing grant for ${table}`
         )
     }
+    assert.ok(
+        !statements.some((sql) => sql.includes('public."schema_migrations"')),
+        'migration history is not granted to the runtime role'
+    )
     assert.ok(statements.includes('GRANT USAGE, SELECT ON SEQUENCE public."appointments_id_seq" TO "practice_manager_app"'))
+})
+
+test('keeps migration history owner-only', () => {
+    const statements = buildPolicyStatements()
+    const policy = statements.find(
+        (statement) => statement.startsWith('CREATE POLICY "schema_migrations_owner_only_policy"')
+    )
+
+    assert.ok(policy)
+    assert.match(policy, /USING \(false\) WITH CHECK \(false\)/)
+    assert.match(policy, /TO "practice_manager_app"/)
+})
+
+test('limits identity tables to the backend runtime role', () => {
+    const statements = buildPolicyStatements()
+
+    for (const table of IDENTITY_TABLES) {
+        const policy = statements.find(
+            (statement) => statement.startsWith(`CREATE POLICY "${table}_service_policy"`)
+        )
+        assert.ok(policy, `missing service policy for ${table}`)
+        assert.match(policy, /TO "practice_manager_app"/)
+        assert.match(policy, /USING \(true\) WITH CHECK \(true\)/)
+    }
 })
 
 test('rejects role names that could escape the identifier', () => {

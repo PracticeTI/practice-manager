@@ -35,6 +35,8 @@
     "migrate:scheduling": "node --env-file=.env.local scripts/migrate-scheduling-phase0.mjs --apply",
     "purge:patient-drive-metadata:dry": "node --env-file-if-exists=.env.local scripts/purge-patient-drive-metadata.mjs",
     "purge:patient-drive-metadata": "node --env-file-if-exists=.env.local scripts/purge-patient-drive-metadata.mjs --apply",
+    "purge:user-feedback:dry": "node --env-file-if-exists=.env.local scripts/purge-user-feedback.mjs",
+    "purge:user-feedback": "node --env-file-if-exists=.env.local scripts/purge-user-feedback.mjs --apply",
     "rls:setup:local": "node --env-file=.env.local scripts/setup-local-patient-files-rls.mjs",
     "rls:policies:dry": "node scripts/setup-rls-policies.mjs",
     "rls:policies": "node scripts/setup-rls-policies.mjs --apply",

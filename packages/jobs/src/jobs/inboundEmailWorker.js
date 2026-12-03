@@ -1,5 +1,6 @@
 import { detectDatabaseType, getDatabaseConnection } from '../database.js'
 import { ensurePermissiveRowLevelSecurity } from './postgresRls.js'
+import { missingTables, runOptionalDdl } from '../pgOptionalDdl.js'
 
 const DEFAULT_TABLE = 'inbound_messages'
 const DEFAULT_BATCH_SIZE = 10
@@ -12,6 +13,61 @@ const DEFAULT_STALE_PROCESSING_MINUTES = 15
 // serves more than one practice sets INBOUND_DEFAULT_DOMAIN to the practice that
 // owns the shared inbox.
 const FALLBACK_INBOUND_DOMAIN = String(process.env.INBOUND_DEFAULT_DOMAIN || 'default').trim() || 'default'
+
+/**
+ * Domains an inbound recipient can be matched to. `domain_settings` is the app's own
+ * registry; the env list covers a role whose row-level security makes that table look
+ * empty, which is indistinguishable from "no practice has any settings".
+ */
+async function loadKnownInboundDomains(connection, dbType) {
+    const known = new Set(
+        String(process.env.INBOUND_DOMAIN_MODES || '')
+            .split(',')
+            .map((value) => value.trim().toLowerCase())
+            .filter(Boolean)
+    )
+
+    try {
+        const result = await connection.query(
+            'SELECT DISTINCT domain FROM domain_settings WHERE domain IS NOT NULL'
+        )
+        for (const row of result.rows || []) {
+            const value = String(row?.domain || '').trim().toLowerCase()
+            if (value) known.add(value)
+        }
+    } catch {
+        // Missing table, or a session scoped by row-level security: keep the env list.
+    }
+
+    return known
+}
+
+/**
+ * Classify an inbound email by its recipient, so `westsideot.sourcing@mail.example.com`
+ * is filed under `westsideot` rather than the shared fallback domain. Only a prefix that
+ * names a known domain is accepted, mirroring the app's webhook classifier; an unknown
+ * prefix (`billing@...`) is not a tenant.
+ */
+export function inferInboundDomain(toEmail, payloadDomain, knownDomains) {
+    const explicit = String(payloadDomain || '').trim().toLowerCase()
+    if (explicit) return explicit
+
+    const normalized = String(toEmail || '').trim().toLowerCase()
+    const at = normalized.lastIndexOf('@')
+    if (at <= 0) return FALLBACK_INBOUND_DOMAIN
+
+    const localPart = normalized.slice(0, at)
+    for (const candidate of [localPart.split('.')[0], localPart.split('-')[0]]) {
+        if (candidate && knownDomains.has(candidate)) return candidate
+    }
+
+    const recipientHost = normalized.slice(at + 1)
+    for (const known of knownDomains) {
+        if (known && known !== FALLBACK_INBOUND_DOMAIN && recipientHost.includes(known)) return known
+    }
+
+    return FALLBACK_INBOUND_DOMAIN
+}
 
 function isTrue(value) {
     return String(value).toLowerCase() === 'true'
@@ -62,36 +118,39 @@ export function getConfig() {
 
 export async function ensureInboundEmailTable(connection, dbType, table = DEFAULT_TABLE) {
     if (dbType === 'postgresql') {
-        await connection.query(`
-          CREATE TABLE IF NOT EXISTS ${table} (
-            id BIGSERIAL PRIMARY KEY,
-            status VARCHAR(32) NOT NULL DEFAULT 'received',
-            from_email VARCHAR(320) NOT NULL,
-            to_email VARCHAR(320) NOT NULL,
-            domain VARCHAR(100),
-            subject TEXT,
-            text_body TEXT,
-            html_body TEXT,
-            payload_json JSONB DEFAULT '{}'::jsonb,
-            category VARCHAR(80) NOT NULL DEFAULT 'generic',
-            attempts INTEGER NOT NULL DEFAULT 0,
-            max_attempts INTEGER DEFAULT 5,
-            next_attempt_at TIMESTAMPTZ NULL,
-            claimed_at TIMESTAMPTZ NULL,
-            claimed_by VARCHAR(128) NULL,
-            processed_at TIMESTAMPTZ NULL,
-            provider VARCHAR(32) NOT NULL DEFAULT 'resend',
-            provider_message_id TEXT,
-            error_message TEXT,
-            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-            updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-          )
-        `)
+        // The migration set owns this table; a provisioned database issues no DDL here.
+        if ((await missingTables(connection, [table])).length > 0) {
+            await connection.query(`
+              CREATE TABLE IF NOT EXISTS ${table} (
+                id BIGSERIAL PRIMARY KEY,
+                status VARCHAR(32) NOT NULL DEFAULT 'received',
+                from_email VARCHAR(320) NOT NULL,
+                to_email VARCHAR(320) NOT NULL,
+                domain VARCHAR(100),
+                subject TEXT,
+                text_body TEXT,
+                html_body TEXT,
+                payload_json JSONB DEFAULT '{}'::jsonb,
+                category VARCHAR(80) NOT NULL DEFAULT 'generic',
+                attempts INTEGER NOT NULL DEFAULT 0,
+                max_attempts INTEGER DEFAULT 5,
+                next_attempt_at TIMESTAMPTZ NULL,
+                claimed_at TIMESTAMPTZ NULL,
+                claimed_by VARCHAR(128) NULL,
+                processed_at TIMESTAMPTZ NULL,
+                provider VARCHAR(32) NOT NULL DEFAULT 'resend',
+                provider_message_id TEXT,
+                error_message TEXT,
+                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+              )
+            `)
+        }
 
-        await connection.query(`CREATE INDEX IF NOT EXISTS ${table}_status_next_attempt_idx ON ${table} (status, next_attempt_at)`)
-        await connection.query(`CREATE INDEX IF NOT EXISTS ${table}_domain_created_idx ON ${table} (domain, created_at)`)
-        await connection.query(`CREATE INDEX IF NOT EXISTS ${table}_claimed_at_idx ON ${table} (claimed_at)`)
-        await connection.query(`CREATE UNIQUE INDEX IF NOT EXISTS ${table}_provider_msg_id_uidx ON ${table} (provider, provider_message_id) WHERE provider_message_id IS NOT NULL`)
+        await runOptionalDdl(connection, `CREATE INDEX IF NOT EXISTS ${table}_status_next_attempt_idx ON ${table} (status, next_attempt_at)`)
+        await runOptionalDdl(connection, `CREATE INDEX IF NOT EXISTS ${table}_domain_created_idx ON ${table} (domain, created_at)`)
+        await runOptionalDdl(connection, `CREATE INDEX IF NOT EXISTS ${table}_claimed_at_idx ON ${table} (claimed_at)`)
+        await runOptionalDdl(connection, `CREATE UNIQUE INDEX IF NOT EXISTS ${table}_provider_msg_id_uidx ON ${table} (provider, provider_message_id) WHERE provider_message_id IS NOT NULL`)
 
         await ensurePermissiveRowLevelSecurity(connection, table)
     } else if (dbType === 'mysql') {
@@ -374,33 +433,26 @@ export async function syncResendInbox(connection, dbType, config) {
     if (!apiKey) return { synced: 0 }
 
     let rawEmails = []
-    const endpoints = [
-        'https://api.resend.com/emails/receiving',
-        'https://api.resend.com/emails'
-    ]
-
-    for (const endpoint of endpoints) {
-        try {
-            const res = await fetch(endpoint, {
-                headers: {
-                    Authorization: `Bearer ${apiKey}`,
-                    'Content-Type': 'application/json'
-                }
-            })
-            if (res.ok) {
-                const data = await res.json()
-                const list = Array.isArray(data?.data) ? data.data : (Array.isArray(data) ? data : [])
-                if (list.length > 0) {
-                    rawEmails = list
-                    break
-                }
+    // Received mail only. `https://api.resend.com/emails` lists what this account sent,
+    // so reading it here filed our own outbound messages as inbound.
+    try {
+        const res = await fetch('https://api.resend.com/emails/receiving', {
+            headers: {
+                Authorization: `Bearer ${apiKey}`,
+                'Content-Type': 'application/json'
             }
-        } catch (err) {
-            console.warn(`[inbound-email] Failed to list emails from ${endpoint}: ${err.message}`)
+        })
+        if (res.ok) {
+            const data = await res.json()
+            rawEmails = Array.isArray(data?.data) ? data.data : (Array.isArray(data) ? data : [])
         }
+    } catch (err) {
+        console.warn(`[inbound-email] Failed to list received emails from Resend: ${err.message}`)
     }
 
     if (!rawEmails.length) return { synced: 0 }
+
+    const knownDomains = await loadKnownInboundDomains(connection, dbType)
 
     let synced = 0
     for (const item of rawEmails) {
@@ -423,7 +475,7 @@ export async function syncResendInbox(connection, dbType, config) {
         const textBody = String(fullItem.text || fullItem.text_body || fullItem.body || '').trim()
         const htmlBody = String(fullItem.html || fullItem.html_body || '').trim()
 
-        const domain = FALLBACK_INBOUND_DOMAIN
+        const domain = inferInboundDomain(toEmail, fullItem.domain, knownDomains)
 
         let category = 'inbound_email'
         const subLower = subject.toLowerCase()
@@ -465,9 +517,13 @@ export async function runInboundEmailWorkerCycle() {
         await ensureInboundEmailTable(connection, dbType, config.table)
 
         // Sync fresh/existing emails from Resend inbox if API key is present
-        await syncResendInbox(connection, dbType, config).catch((err) => {
+        const syncResult = await syncResendInbox(connection, dbType, config).catch((err) => {
             console.warn('[inbound-email] Resend inbox sync warning:', err.message)
+            return { synced: 0 }
         })
+        if (syncResult.synced > 0) {
+            console.log(`[inbound-email] Synced ${syncResult.synced} received email(s) from Resend`)
+        }
 
         const reclaimed = await recoverStaleJobs(connection, dbType, config)
         const batch = await claimPendingBatch(connection, dbType, config, workerId)
@@ -476,6 +532,7 @@ export async function runInboundEmailWorkerCycle() {
             return {
                 skipped: reclaimed === 0,
                 reason: reclaimed > 0 ? 'reclaimed-only' : 'empty-queue',
+                synced: syncResult.synced,
                 reclaimed,
                 claimed: 0,
                 processed: 0,
@@ -499,6 +556,7 @@ export async function runInboundEmailWorkerCycle() {
 
         return {
             skipped: false,
+            synced: syncResult.synced,
             reclaimed,
             claimed: batch.length,
             processed,

@@ -1,4 +1,5 @@
 import { detectDatabaseType, getDatabaseConnection } from '../database.js'
+import { ensureTableSchema } from '../pgOptionalDdl.js'
 import { ensureBillingQueueTable, resolveBillingQueueTableName } from './billingQueue.js'
 
 const DEFAULT_BATCH_SIZE = 10
@@ -130,18 +131,7 @@ function getDraftInvoiceSchemaStatements(table, dbType) {
 
 async function ensureDraftInvoicesTable(connection, dbType, table) {
     const schema = getDraftInvoiceSchemaStatements(table, dbType)
-    await connection.query(schema.create)
-
-    for (const indexStatement of schema.indexes) {
-        try {
-            await connection.query(indexStatement)
-        } catch (error) {
-            const message = String(error?.message || '')
-            if (!message.includes('already exists') && !message.includes('Duplicate')) {
-                throw error
-            }
-        }
-    }
+    await ensureTableSchema(connection, dbType, table, schema)
 }
 
 async function fetchPatientContextPostgres(connection, domain, patientId) {

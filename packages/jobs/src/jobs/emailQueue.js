@@ -1,4 +1,5 @@
 import { detectDatabaseType, getDatabaseConnection } from '../database.js'
+import { ensureTableSchema, runOptionalDdl } from '../pgOptionalDdl.js'
 
 const DEFAULT_TABLE = 'outbound_messages'
 const DEFAULT_BATCH_SIZE = 10
@@ -39,7 +40,7 @@ function getProvider() {
 }
 
 async function ensureRowLevelSecurityPostgres(connection, table) {
-    await connection.query(`ALTER TABLE ${table} ENABLE ROW LEVEL SECURITY`)
+    await runOptionalDdl(connection, `ALTER TABLE ${table} ENABLE ROW LEVEL SECURITY`)
 }
 
 function getQueueSchemaStatements(table, dbType) {
@@ -149,18 +150,7 @@ function getQueueSchemaStatements(table, dbType) {
 export async function ensureEmailQueueTable(connection, dbType, table) {
     const schema = getQueueSchemaStatements(table, dbType)
 
-    await connection.query(schema.create)
-
-    for (const addition of schema.additions) {
-        try {
-            await connection.query(`ALTER TABLE ${table} ${addition}`)
-        } catch (error) {
-            const message = String(error?.message || '')
-            if (!message.includes('Duplicate') && !message.includes('already exists')) {
-                throw error
-            }
-        }
-    }
+    await ensureTableSchema(connection, dbType, table, schema)
 
     if (dbType === 'postgresql') {
         await ensureRowLevelSecurityPostgres(connection, table)
@@ -562,7 +552,8 @@ async function upgradeLegacyTimestampColumnsPostgres(connection, table) {
         const column = String(row?.column_name || '').trim()
         if (!LEGACY_TIMESTAMP_COLUMNS.includes(column)) continue
 
-        await connection.query(
+        await runOptionalDdl(
+            connection,
             `
               ALTER TABLE ${table}
               ALTER COLUMN "${column}" TYPE TIMESTAMPTZ

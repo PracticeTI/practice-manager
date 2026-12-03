@@ -1,6 +1,7 @@
 import { detectDatabaseType, getDatabaseConnection } from '../database.js'
 import { ensureReportQueueTable, resolveReportQueueTableName } from './reportQueue.js'
 import { ensureScribeQueueTable, resolveScribeQueueTableName } from './scribeQueue.js'
+import { ensureTableSchema, runOptionalDdl } from '../pgOptionalDdl.js'
 import { extractBuilderFormData, generateFcaReportDraft, isFcaReportType, resolveTranscriptSelection } from './fcaReportGeneration.js'
 import { requestChatCompletion, resolveChatApiKey, resolveChatProviderLabel, isUnsupportedChatProvider } from './chatModelRequest.js'
 import {
@@ -1241,11 +1242,14 @@ function getReportDraftTableSchemaStatements(table, dbType) {
 
 async function ensureFormalReportsTable(connection, dbType, table) {
     const schema = getReportTableSchemaStatements(table, dbType)
-    await connection.query(schema.create)
+    await ensureTableSchema(connection, dbType, table, schema)
 
     if (dbType === 'postgresql') {
-        // Legacy tables may exist without a unique key needed by ON CONFLICT.
-        await connection.query(
+        // Legacy tables may exist without a unique key needed by ON CONFLICT. Both
+        // statements need ownership, so they are skipped for a constrained runtime role
+        // that is using a database db:init has already shaped.
+        await runOptionalDdl(
+            connection,
             `
               WITH ranked AS (
                 SELECT id,
@@ -1262,50 +1266,23 @@ async function ensureFormalReportsTable(connection, dbType, table) {
             `
         )
 
-        await connection.query(
+        await runOptionalDdl(
+            connection,
             `CREATE UNIQUE INDEX IF NOT EXISTS ${table}_domain_patient_unique ON ${table} (domain, patient_id)`
         )
-    }
-
-    for (const indexStatement of schema.indexes) {
-        try {
-            await connection.query(indexStatement)
-        } catch (error) {
-            const message = String(error?.message || '')
-            if (!message.includes('already exists') && !message.includes('Duplicate')) {
-                throw error
-            }
-        }
     }
 }
 
 async function ensureReportDraftsTable(connection, dbType, table) {
     const schema = getReportDraftTableSchemaStatements(table, dbType)
-    await connection.query(schema.create)
-
-    for (const indexStatement of schema.indexes) {
-        try {
-            await connection.query(indexStatement)
-        } catch (error) {
-            const message = String(error?.message || '')
-            if (!message.includes('already exists') && !message.includes('Duplicate')) {
-                throw error
-            }
-        }
-    }
+    await ensureTableSchema(connection, dbType, table, schema)
 
     if (dbType === 'postgresql') {
         // Unique index required for ON CONFLICT (domain, patient_id, last_job_id) idempotency guard.
-        try {
-            await connection.query(
-                `CREATE UNIQUE INDEX IF NOT EXISTS ${table}_domain_patient_job_unique ON ${table} (domain, patient_id, last_job_id) WHERE last_job_id IS NOT NULL`
-            )
-        } catch (error) {
-            const message = String(error?.message || '')
-            if (!message.includes('already exists')) {
-                throw error
-            }
-        }
+        await runOptionalDdl(
+            connection,
+            `CREATE UNIQUE INDEX IF NOT EXISTS ${table}_domain_patient_job_unique ON ${table} (domain, patient_id, last_job_id) WHERE last_job_id IS NOT NULL`
+        )
     }
 }
 
