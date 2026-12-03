@@ -91,9 +91,19 @@ export function padGoalsForEditing(goals) {
 export function extractIntakeGoals(patient) {
     const source = safeObject(patient)
     const metadata = safeObject(source.metadata)
+    const clinicalProfile = Array.isArray(metadata.clinicalProfile) ? metadata.clinicalProfile : []
     const answers = safeObject(metadata.sploseAnswers)
     const labels = safeObject(metadata.sploseLabelledAnswers)
     const splosePatient = safeObject(metadata.splosePatient)
+
+    const profileGoals = clinicalProfile
+        .filter((entry) => {
+            const label = normalizeAnswerKey(entry?.label)
+            return label === 'ndis objective' || label === 'ndis goal' || label === 'ndis goals'
+        })
+        .map((entry) => String(entry?.value ?? '').trim())
+        .filter(Boolean)
+    if (profileGoals.length > 0) return profileGoals
 
     const candidates = [
         answers.ndis_goals,

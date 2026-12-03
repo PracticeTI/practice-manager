@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { extractIntakeGoals, padGoalsForEditing, splitGoalList } from '../src/admin-ui/components/fcaIntakeGoals.js'
+import { buildParticipantSources } from '../src/admin-ui/components/fcaParticipantSources.js'
 
 // Verbatim `metadata.sploseAnswers.ndis_goals` value from patient 21
 // (domain-a): one paragraph using "1. ... 2. ..." markers, with the first
@@ -60,6 +61,58 @@ test('reads goals from the labelled answer and the Splose export field', () => {
         metadata: { splosePatient: { ndis_goals: 'Stay independent at home' } },
     })
     assert.deepEqual(exported, ['Stay independent at home'])
+})
+
+test('prefers reviewed NDIS objectives from the clinical profile', () => {
+    const patient = {
+        metadata: {
+            clinicalProfile: [
+                { label: 'Diagnosis', value: 'A diagnosis' },
+                { label: 'NDIS objective', value: 'A reviewed objective' },
+                { label: 'NDIS objective', value: 'Another reviewed objective' },
+            ],
+            sploseAnswers: { ndis_goals: 'An older intake goal' },
+        },
+    }
+
+    assert.deepEqual(extractIntakeGoals(patient), [
+        'A reviewed objective',
+        'Another reviewed objective',
+    ])
+})
+
+test('maps clinical profile diagnoses and objectives to FCA source fields', () => {
+    const rows = buildParticipantSources({
+        metadata: {
+            clinicalProfile: [
+                { label: 'Diagnosis', value: 'Clinical profile diagnosis' },
+                { label: 'NDIS objective', value: 'Clinical profile objective' },
+            ],
+        },
+    })
+
+    assert.deepEqual(
+        rows.map((row) => ({
+            id: row.id,
+            field: row.field,
+            text: row.text,
+            provenance: row.provenance,
+        })),
+        [
+            {
+                id: 'diagnosis_note',
+                field: 'diagnosisSummary',
+                text: 'Clinical profile diagnosis',
+                provenance: 'Clinical profile',
+            },
+            {
+                id: 'ndis_goals',
+                field: 'goals',
+                text: '- Clinical profile objective',
+                provenance: 'Clinical profile',
+            },
+        ]
+    )
 })
 
 test('returns an empty list when no intake goals answer exists', () => {
