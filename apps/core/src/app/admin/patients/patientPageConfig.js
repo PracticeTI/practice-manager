@@ -34,6 +34,9 @@ export const  DEFAULT_PATIENT_AGENTS = {
     billing: false,
     analyst: false,
     fcaSummariser: false,
+    cansBuilder: false,
+    fimBuilder: false,
+    whodasBuilder: false,
     scribe: false,
 }
 
@@ -424,6 +427,9 @@ export function  normalizePatientAgents(value) {
         hsrCreator: source.hsrCreator === true || source.hsr_creator === true,
         hsrSummariser: source.hsrSummariser === true || source.hsr_summariser === true || source.hsrCreator === true || source.hsr_creator === true,
         quoteWriter: source.quoteWriter === true || source.quote_writer === true,
+        cansBuilder: source.cansBuilder === true || source.cans_builder === true,
+        fimBuilder: source.fimBuilder === true || source.fim_builder === true,
+        whodasBuilder: source.whodasBuilder === true || source.whodas_builder === true,
         billing: source.billing === true || source.invoicing === true,
         analyst: source.analyst === true || source.analysis === true,
         ...(fcaSummariserSet ? { fcaSummariser: fcaSummariserSource === true } : {}),
