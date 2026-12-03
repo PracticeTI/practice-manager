@@ -264,7 +264,8 @@ export default function PatientTranscriptsTab({
                                         <p className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{scribeSummaryError}</p>
                                     )}
 
-                                    {summaryStyleGroups.length > 1 && (
+                                    {(summaryStyleGroups.length > 1
+                                        || summaryStyleGroups.some((group) => ['cans-draft', 'fim-draft', 'whodas-draft'].includes(group.style))) && (
                                         <div className="flex gap-1 border-b border-gray-200" role="tablist" aria-label="Summary versions">
                                             {summaryStyleGroups.map((group) => {
                                                 // Compare against the resolved group rather than the raw

@@ -47,6 +47,24 @@ export const DEFAULT_ASSESSMENT_AGENT_CONFIG = {
     templateId: '',
 }
 
+export const ASSESSMENT_AGENT_DEFINITIONS = {
+    cansBuilder: {
+        style: 'cans-draft',
+        label: 'CANS',
+        workerPrompt: 'Draft a CANS (Care and Needs Scale) assessment from the linked transcript and template. Use only evidence in the transcript. Do not invent scores, observations, diagnoses, services, or needs. Preserve the template structure and clearly identify any item that could not be supported by the transcript.',
+    },
+    fimBuilder: {
+        style: 'fim-draft',
+        label: 'FIM',
+        workerPrompt: 'Draft a FIM (Functional Independence Measure) assessment from the linked transcript and template. Use only evidence in the transcript. Do not invent item scores or levels of assistance. Preserve the template structure and mark unsupported items for clinician completion.',
+    },
+    whodasBuilder: {
+        style: 'whodas-draft',
+        label: 'WHODAS 2.0',
+        workerPrompt: 'Draft a WHODAS 2.0 assessment from the linked transcript and template. Use only evidence in the transcript. Do not invent item scores. Preserve the template structure and identify responses that require direct assessment or clarification.',
+    },
+}
+
 export const  AGENT_CARD_STYLES = {
     general: {
         badge: 'General',
@@ -331,10 +349,13 @@ export const  SUMMARY_STYLE_LABELS = {
     [DEFAULT_SUMMARY_STYLE]: 'General Summary',
     'otf10-home-services': 'OTF10 Home Services',
     [FCA_SUMMARY_STYLE]: 'FCA Functional Capacity',
+    'cans-draft': 'CANS',
+    'fim-draft': 'FIM',
+    'whodas-draft': 'WHODAS 2.0',
 }
 
 // summariser style still gets a view instead of disappearing from the reader.
-export const  SUMMARY_STYLE_ORDER = [DEFAULT_SUMMARY_STYLE, 'otf10-home-services', FCA_SUMMARY_STYLE]
+export const  SUMMARY_STYLE_ORDER = [DEFAULT_SUMMARY_STYLE, 'otf10-home-services', FCA_SUMMARY_STYLE, 'cans-draft', 'fim-draft', 'whodas-draft']
 
 // generic style, so `FCA Functional Capacity` sits before `General Summary`.
 export const  PRIMARY_SUMMARY_STYLE_ORDER = [FCA_SUMMARY_STYLE, ...SUMMARY_STYLE_ORDER.filter((style) => style !== FCA_SUMMARY_STYLE)]

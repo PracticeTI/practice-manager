@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
+    ASSESSMENT_AGENT_DEFINITIONS,
     DEFAULT_ASSESSMENT_AGENT_CONFIG,
     DEFAULT_FCA_SUMMARISER_AGENT_CONFIG,
     DEFAULT_FCA_SUMMARISER_WORKER_PROMPT,
@@ -8,6 +9,11 @@ import {
     isAgentActiveForPatient,
     normalizePatientAgents,
 } from '../src/app/admin/patients/patientPageConfig.js'
+import {
+    ASSESSMENT_AGENT_STYLES,
+    assessmentAgentConfigSignature,
+    isAssessmentSummariserEnabled,
+} from '../src/lib/patientTranscriptSummaries.js'
 import {
     DEFAULT_WORKER_VISIBILITY,
     normalizeWorkerVisibility,
@@ -82,6 +88,21 @@ test('assessment builders are available to every domain unless hidden explicitly
 
     const visibility = normalizeWorkerVisibility({ cansBuilder: false, fimBuilder: false, whodasBuilder: false })
     for (const key of builderKeys) assert.equal(visibility[key], false)
+})
+
+test('assessment builders share canonical summary styles across UI and workers', () => {
+    for (const key of ['cansBuilder', 'fimBuilder', 'whodasBuilder']) {
+        assert.equal(ASSESSMENT_AGENT_DEFINITIONS[key].style, ASSESSMENT_AGENT_STYLES[key])
+    }
+})
+
+test('assessment enablement and config changes read camelCase and legacy records', () => {
+    assert.equal(isAssessmentSummariserEnabled({ agents: { cans_builder: true } }, 'cansBuilder'), true)
+    assert.equal(isAssessmentSummariserEnabled({ patientAgents: { fimBuilder: true } }, 'fimBuilder'), true)
+    assert.notEqual(
+        assessmentAgentConfigSignature({ patientAgents: { whodasBuilderConfig: { transcriptId: '4', templateId: 'old' } } }, 'whodasBuilder'),
+        assessmentAgentConfigSignature({ patientAgents: { whodasBuilderConfig: { transcriptId: '4', templateId: 'new' } } }, 'whodasBuilder')
+    )
 })
 
 test('inactive agent cards lead with helpers associated with the patient funder', () => {

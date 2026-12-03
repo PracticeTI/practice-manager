@@ -25,6 +25,23 @@ const OTF10_SCRIBE_SUMMARY_STYLE = 'otf10-home-services'
 // the report sections. The style row lives alongside the others in patient_transcript_summaries
 // (unique on domain + transcription_id + summary_style), so it never overwrites them.
 const FCA_SCRIBE_SUMMARY_STYLE = 'fca-functional-capacity'
+const ASSESSMENT_AGENT_CONFIG = {
+    'cans-draft': {
+        agentKey: 'cansBuilder',
+        label: 'CANS',
+        prompt: 'Draft a CANS (Care and Needs Scale) assessment from the linked transcript and template. Use only evidence in the transcript. Do not invent scores, observations, diagnoses, services, or needs. Preserve the template structure and clearly identify unsupported items for clinician completion.',
+    },
+    'fim-draft': {
+        agentKey: 'fimBuilder',
+        label: 'FIM',
+        prompt: 'Draft a FIM (Functional Independence Measure) assessment from the linked transcript and template. Use only evidence in the transcript. Do not invent item scores or levels of assistance. Preserve the template structure and mark unsupported items for clinician completion.',
+    },
+    'whodas-draft': {
+        agentKey: 'whodasBuilder',
+        label: 'WHODAS 2.0',
+        prompt: 'Draft a WHODAS 2.0 assessment from the linked transcript and template. Use only evidence in the transcript. Do not invent item scores. Preserve the template structure and identify responses requiring direct assessment or clarification.',
+    },
+}
 const DEFAULT_SCRIBE_WORKER_PROMPT = 'Summarize the completed transcript into a concise bullet-point list of conversation topics written in third person. Focus on functional impacts, symptoms, safety, supports, and agreed follow-up priorities.'
 const DEFAULT_HSR_SUMMARISER_WORKER_PROMPT = 'Summarize the completed transcript for a TAC OTF10 Home Services Review. Prioritize evidence about personal care, domestic tasks, mobility, equipment, supervision, safety, and the level of home support required. Use only evidence from the transcript and do not invent findings or support needs.'
 const DEFAULT_FCA_SUMMARISER_WORKER_PROMPT = 'Summarize the completed transcript for an NDIS Functional Capacity Assessment. Prioritize evidence about personal care and daily living, domestic function and community participation, assistive technology and environmental supports, and risk and safeguarding. For every finding keep the concrete task, aid, trigger, and the support it implies. Use only evidence from the transcript and do not invent findings, diagnoses, scores, or support needs.'
@@ -32,6 +49,10 @@ const PENDING_DELETE_STATUS = 'pending delete'
 
 function isFcaSummaryStyle(style) {
     return String(style || '').trim().toLowerCase() === FCA_SCRIBE_SUMMARY_STYLE
+}
+
+function isAssessmentSummaryStyle(style) {
+    return Boolean(ASSESSMENT_AGENT_CONFIG[String(style || '').trim().toLowerCase()])
 }
 
 function isTrue(value) {
@@ -472,7 +493,7 @@ function buildEvidenceUserInstructions(style) {
     // domain-tagged facts, and the topics would only add section-agnostic noise.
     const isOtf10 = style === OTF10_SCRIBE_SUMMARY_STYLE
     const isFca = isFcaSummaryStyle(style)
-    const suppressTopics = isOtf10 || isFca
+    const suppressTopics = isOtf10 || isFca || isAssessmentSummaryStyle(style)
     const isBrief = style === 'clinical-brief'
 
     return [
@@ -868,10 +889,18 @@ function getScribeConfig(payload, patientMetadata) {
     const requestedStyle = String(payloadConfig.summaryStyle || '').trim().toLowerCase()
     const isOtf10 = requestedStyle === OTF10_SCRIBE_SUMMARY_STYLE
     const isFca = requestedStyle === FCA_SCRIBE_SUMMARY_STYLE
+    const assessmentDefinition = ASSESSMENT_AGENT_CONFIG[requestedStyle]
+    const assessmentConfig = assessmentDefinition
+        && patientAgents[`${assessmentDefinition.agentKey}Config`]
+        && typeof patientAgents[`${assessmentDefinition.agentKey}Config`] === 'object'
+        ? patientAgents[`${assessmentDefinition.agentKey}Config`]
+        : {}
     const savedConfig = isOtf10 && patientAgents.hsrSummariserConfig && typeof patientAgents.hsrSummariserConfig === 'object'
         ? patientAgents.hsrSummariserConfig
         : isFca && patientAgents.fcaSummariserConfig && typeof patientAgents.fcaSummariserConfig === 'object'
             ? patientAgents.fcaSummariserConfig
+            : assessmentDefinition
+                ? assessmentConfig
             : patientAgents.scribeConfig && typeof patientAgents.scribeConfig === 'object'
                 ? patientAgents.scribeConfig
                 : {}
@@ -886,7 +915,9 @@ function getScribeConfig(payload, patientMetadata) {
         includeActionItems: config.includeActionItems !== false,
         additionalInstructions: String(config.additionalInstructions || '').trim(),
         workerPrompt: String(config.workerPrompt || '').trim()
-            || (isOtf10 ? DEFAULT_HSR_SUMMARISER_WORKER_PROMPT : isFca ? DEFAULT_FCA_SUMMARISER_WORKER_PROMPT : ''),
+            || (isOtf10 ? DEFAULT_HSR_SUMMARISER_WORKER_PROMPT : isFca ? DEFAULT_FCA_SUMMARISER_WORKER_PROMPT : assessmentDefinition?.prompt || ''),
+        transcriptId: String(config.transcriptId || '').trim(),
+        templateId: String(config.templateId || '').trim(),
     }
 }
 
@@ -906,7 +937,9 @@ function resolveScribeWorkerPrompt({ payload, scribeConfig }) {
             ? 'Return a detailed bullet-point list of conversation topics written in third person.'
             : style === FCA_SCRIBE_SUMMARY_STYLE
                 ? 'Return Functional Capacity Assessment evidence grouped by functional domain, naming the task, aid, trigger, and support implication for each finding.'
-                : 'Return a concise bullet-point list of conversation topics written in third person.'
+                    : isAssessmentSummaryStyle(style)
+                        ? `Return a clinician-review draft for ${ASSESSMENT_AGENT_CONFIG[style].label}, preserving the supplied template structure and leaving unsupported items explicitly unscored.`
+                        : 'Return a concise bullet-point list of conversation topics written in third person.'
 
     const actionDirective = includeActionItems
         ? 'Include action-oriented follow-up topics when present in the transcript.'
@@ -940,6 +973,11 @@ function isScribeAgentEnabled(metadata, summaryStyle = DEFAULT_SCRIBE_SUMMARY_ST
                 || patientAgents.fca_summariser === true
                 || patientAgents.scribe === true
         }
+        const assessmentDefinition = ASSESSMENT_AGENT_CONFIG[style]
+        if (assessmentDefinition) {
+            return patientAgents[assessmentDefinition.agentKey] === true
+                || patientAgents[assessmentDefinition.agentKey.replace(/[A-Z]/g, (letter) => `_${letter.toLowerCase()}`)] === true
+        }
         return patientAgents.scribe === true
     }
 
@@ -955,6 +993,11 @@ function isScribeAgentEnabled(metadata, summaryStyle = DEFAULT_SCRIBE_SUMMARY_ST
             return legacyAgents.fcaSummariser === true
                 || legacyAgents.fca_summariser === true
                 || legacyAgents.scribe === true
+        }
+        const assessmentDefinition = ASSESSMENT_AGENT_CONFIG[style]
+        if (assessmentDefinition) {
+            return legacyAgents[assessmentDefinition.agentKey] === true
+                || legacyAgents[assessmentDefinition.agentKey.replace(/[A-Z]/g, (letter) => `_${letter.toLowerCase()}`)] === true
         }
         return legacyAgents.scribe === true
     }
@@ -1415,6 +1458,8 @@ function buildSummaryGenerationFingerprint({ transcriptText, scribeConfig, aiUsa
         includeActionItems: scribeConfig?.includeActionItems !== false,
         workerPrompt: String(scribeConfig?.workerPrompt || '').trim(),
         additionalInstructions: String(scribeConfig?.additionalInstructions || '').trim(),
+        templateId: String(scribeConfig?.templateId || '').trim(),
+        transcriptId: String(scribeConfig?.transcriptId || '').trim(),
         model: String(aiUsage?.model || '').trim(),
         provider: String(aiUsage?.provider || '').trim().toLowerCase(),
         baseUrl: String(aiUsage?.baseUrl || '').trim(),
@@ -1465,6 +1510,131 @@ async function fetchStoredSummaryFingerprint(connection, dbType, table, domain, 
     return String(parseJsonObject(rows?.[0]?.summary_payload_json)?.generationFingerprint || '').trim()
 }
 
+async function loadAssessmentTemplate(connection, dbType, domain, templateId) {
+    const normalizedTemplateId = String(templateId || '').trim()
+    if (!normalizedTemplateId) return null
+
+    let row = null
+    if (dbType === 'postgresql') {
+        const result = await connection.query(
+            `
+                SELECT template_id, name, file_name, mime_type, content_base64
+                FROM report_templates
+                WHERE domain = $1 AND template_id = $2
+                LIMIT 1
+            `,
+            [domain, normalizedTemplateId]
+        )
+        row = result.rows?.[0] || null
+    } else {
+        const [rows] = await connection.execute(
+            `
+                SELECT template_id, name, file_name, mime_type, content_base64
+                FROM report_templates
+                WHERE domain = ? AND template_id = ?
+                LIMIT 1
+            `,
+            [domain, normalizedTemplateId]
+        )
+        row = rows?.[0] || null
+    }
+
+    if (!row) return null
+    const mimeType = String(row.mime_type || '').trim().toLowerCase()
+    if (mimeType && !mimeType.startsWith('text/') && !mimeType.includes('markdown') && !mimeType.includes('json')) {
+        return null
+    }
+    try {
+        const content = Buffer.from(String(row.content_base64 || ''), 'base64').toString('utf8').trim()
+        if (!content) return null
+        return {
+            id: String(row.template_id || normalizedTemplateId),
+            name: String(row.name || '').trim(),
+            fileName: String(row.file_name || '').trim(),
+            content: content.slice(0, 120000),
+        }
+    } catch {
+        return null
+    }
+}
+
+function buildAssessmentFallbackDraft(style, facts) {
+    const label = ASSESSMENT_AGENT_CONFIG[style]?.label || 'Assessment'
+    const lines = Array.isArray(facts)
+        ? facts.slice(0, 16).map((fact) => [
+            `- ${String(fact?.domain || 'evidence').replace(/[-_]+/g, ' ')}`,
+            fact?.observedIssue ? `  Evidence: ${fact.observedIssue}` : '',
+            fact?.functionalImpact ? `  Functional impact: ${fact.functionalImpact}` : '',
+            fact?.supportImplication ? `  Support implication: ${fact.supportImplication}` : '',
+        ].filter(Boolean).join('\n'))
+        : []
+
+    return [
+        `${label} draft`,
+        '',
+        'Draft for clinician review. No item score or level has been assigned where the transcript does not provide enough evidence.',
+        '',
+        lines.length > 0 ? lines.join('\n\n') : 'The linked transcript did not contain enough explicit functional evidence to populate the assessment. Complete the linked template from direct assessment.',
+    ].join('\n')
+}
+
+async function generateAssessmentDraft({
+    transcriptText,
+    identity,
+    subjectNoun,
+    style,
+    template,
+    model,
+    provider,
+    baseUrl,
+    apiKey,
+    workerPrompt,
+    additionalInstructions,
+}) {
+    const normalizedProvider = String(provider || '').trim().toLowerCase()
+    const resolvedApiKey = resolveChatApiKey({ provider: normalizedProvider, model, apiKey })
+    if (!resolvedApiKey || isUnsupportedChatProvider(normalizedProvider)) return ''
+
+    const resolvedModel = String(model || '').trim() || process.env.REPORT_WORKER_AI_MODEL || 'gpt-4.1-mini'
+    const systemPrompt = [
+        'You are an occupational therapist preparing a draft standardised assessment for clinician review.',
+        'Use only explicit evidence from the transcript. Never invent scores, observations, diagnoses, or assistance levels.',
+        'When evidence is insufficient, write "Requires clinician assessment" rather than guessing.',
+        ASSESSMENT_AGENT_CONFIG[style]?.prompt || '',
+        String(workerPrompt || '').trim(),
+        String(additionalInstructions || '').trim(),
+    ].filter(Boolean).join(' ')
+    const guarded = guardOutgoingChat(
+        {
+            system: systemPrompt,
+            messages: [{
+                role: 'user',
+                content: [
+                    `Assessment: ${ASSESSMENT_AGENT_CONFIG[style]?.label || style}`,
+                    'Preserve the linked template headings and item order where present.',
+                    `Refer to the person only as "the ${subjectNoun}".`,
+                    template ? `Template:\n${truncateText(template.content, 120000)}` : 'No template body was available; use clear assessment headings.',
+                    `Transcript:\n${truncateText(transcriptText, 60000)}`,
+                ].join('\n\n'),
+            }],
+        },
+        { identity, channel: EGRESS_CHANNEL_TRANSCRIPT_SUMMARY }
+    )
+    const result = await requestChatCompletion({
+        provider: normalizedProvider,
+        model: resolvedModel,
+        baseUrl,
+        apiKey: resolvedApiKey,
+        system: guarded.system,
+        messages: guarded.messages,
+        jsonMode: false,
+        temperature: supportsCustomTemperature(resolvedModel) ? 0.2 : undefined,
+        errorLabel: `${ASSESSMENT_AGENT_CONFIG[style]?.label || 'Assessment'} draft failed`,
+    })
+    if (!result.ok) throw new Error(result.error)
+    return String(result.text || '').trim()
+}
+
 async function generateAndPersistScribeSummary({ connection, dbType, summariesTable, row, payload, record, transcriptText, scribeConfig, generationFingerprint, domain, patientId }) {
     // Built from the transcript's own patient row, so the same block covers the notes the report
     // writer will later read.
@@ -1503,6 +1673,54 @@ async function generateAndPersistScribeSummary({ connection, dbType, summariesTa
         { ...payload, scribeConfig },
         { llmEvidenceFacts, llmFollowUps, llmTopics, llmBrief }
     )
+    let assessmentTemplate = null
+    if (isAssessmentSummaryStyle(scribeConfig.summaryStyle)) {
+        assessmentTemplate = await loadAssessmentTemplate(
+            connection,
+            dbType,
+            domain,
+            scribeConfig.templateId
+        )
+        if (scribeConfig.templateId && !assessmentTemplate) {
+            throw new Error(`Assessment template "${scribeConfig.templateId}" could not be loaded as a text template`)
+        }
+
+        let assessmentDraft = ''
+        try {
+            assessmentDraft = await generateAssessmentDraft({
+                transcriptText,
+                identity,
+                subjectNoun: resolveSubjectNoun({ fundingSource: identity.fundingSource }),
+                style: scribeConfig.summaryStyle,
+                template: assessmentTemplate,
+                model: payload?.aiUsage?.model,
+                provider: payload?.aiUsage?.provider,
+                baseUrl: payload?.aiUsage?.baseUrl,
+                apiKey: payload?.aiUsage?.apiKey,
+                workerPrompt: scribeConfig.workerPrompt,
+                additionalInstructions: scribeConfig.additionalInstructions,
+            })
+        } catch (error) {
+            evidenceExtractorError = [
+                evidenceExtractorError,
+                truncateText(error?.message || 'Assessment draft generation failed', 500),
+            ].filter(Boolean).join('; ')
+        }
+        summary.summaryText = assessmentDraft || buildAssessmentFallbackDraft(
+            scribeConfig.summaryStyle,
+            summary.structuredEvidenceFacts
+        )
+        summary.assessmentDraftExtractor = assessmentDraft
+            ? resolveChatProviderLabel({ provider: payload?.aiUsage?.provider, model: payload?.aiUsage?.model })
+            : 'heuristic'
+        summary.template = assessmentTemplate
+            ? {
+                id: assessmentTemplate.id,
+                name: assessmentTemplate.name,
+                fileName: assessmentTemplate.fileName,
+            }
+            : null
+    }
     const workerPrompt = resolveScribeWorkerPrompt({ payload, scribeConfig })
 
     const summaryPayload = {
@@ -1575,7 +1793,16 @@ async function processScribeJobLocally(connection, dbType, summariesTable, row, 
     const scribeConfig = getScribeConfig(payload, patientMetadata)
     const enabled = isScribeAgentEnabled(patientMetadata, scribeConfig.summaryStyle)
     if (!enabled) {
-        return { skipped: true, reason: scribeConfig.summaryStyle === OTF10_SCRIBE_SUMMARY_STYLE ? 'hsr-summariser-disabled' : isFcaSummaryStyle(scribeConfig.summaryStyle) ? 'fca-summariser-disabled' : 'scribe-disabled' }
+        return {
+            skipped: true,
+            reason: scribeConfig.summaryStyle === OTF10_SCRIBE_SUMMARY_STYLE
+                ? 'hsr-summariser-disabled'
+                : isFcaSummaryStyle(scribeConfig.summaryStyle)
+                    ? 'fca-summariser-disabled'
+                    : isAssessmentSummaryStyle(scribeConfig.summaryStyle)
+                        ? 'assessment-summariser-disabled'
+                        : 'scribe-disabled',
+        }
     }
 
     const generationFingerprint = buildSummaryGenerationFingerprint({
@@ -1919,6 +2146,7 @@ export default {
 }
 
 export const __testOnly = {
+    ASSESSMENT_AGENT_CONFIG,
     FCA_SCRIBE_SUMMARY_STYLE,
     FCA_SECTION_TITLES,
     FCA_STRUCTURED_EVIDENCE_RULES,

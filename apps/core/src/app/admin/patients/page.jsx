@@ -2308,6 +2308,7 @@ function PatientModal({
                             scribeConfig={scribeConfig}
                             scribeJobLoading={scribeJobLoading}
                             scribeJobStatus={scribeJobStatus}
+                            scribeSummaries={scribeSummaries}
                             setActiveTab={setActiveTab}
                             setOpenAgentSettingsKey={setOpenAgentSettingsKey}
                             setSelectedSummaryStyle={setSelectedSummaryStyle}

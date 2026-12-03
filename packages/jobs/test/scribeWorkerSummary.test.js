@@ -274,3 +274,36 @@ test('summary generation fingerprints distinguish transcript and HSR prompt chan
     assert.notEqual(__testOnly.buildSummaryGenerationFingerprint({ ...base, scribeConfig: { ...base.scribeConfig, workerPrompt: 'Use a revised HSR prompt.' } }), fingerprint)
     assert.equal(__testOnly.buildSummaryGenerationLockKey('example', 17, 'otf10-home-services'), 'scribe:example:17:otf10-home-services')
 })
+
+for (const [style, agentKey, configKey] of [
+    ['cans-draft', 'cansBuilder', 'cansBuilderConfig'],
+    ['fim-draft', 'fimBuilder', 'fimBuilderConfig'],
+    ['whodas-draft', 'whodasBuilder', 'whodasBuilderConfig'],
+]) {
+    test(`${agentKey} jobs use their saved assessment config`, () => {
+        const config = __testOnly.getScribeConfig(
+            { scribeConfig: { summaryStyle: style } },
+            {
+                patientAgents: {
+                    [configKey]: {
+                        transcriptId: '42',
+                        templateId: `${agentKey}-template`,
+                    },
+                },
+            }
+        )
+
+        assert.equal(config.summaryStyle, style)
+        assert.equal(config.transcriptId, '42')
+        assert.equal(config.templateId, `${agentKey}-template`)
+        assert.ok(config.workerPrompt.includes(__testOnly.ASSESSMENT_AGENT_CONFIG[style].label))
+        assert.equal(__testOnly.isScribeAgentEnabled({ patientAgents: { [agentKey]: true } }, style), true)
+        assert.equal(__testOnly.isScribeAgentEnabled({ patientAgents: { scribe: true } }, style), false)
+    })
+}
+
+test('assessment summary instructions suppress generic topic bullets', () => {
+    const instructions = __testOnly.buildEvidenceUserInstructions('cans-draft')
+    assert.match(instructions, /Return an empty array for topics/)
+    assert.doesNotMatch(instructions, /Rules for topics:/)
+})

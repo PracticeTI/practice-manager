@@ -5,6 +5,12 @@ const DEFAULT_PATIENT_TRANSCRIPT_SUMMARIES_TABLE = 'patient_transcript_summaries
 // Must match FCA_SCRIBE_SUMMARY_STYLE in packages/jobs/src/jobs/scribeWorker.js.
 export const FCA_SUMMARY_STYLE = 'fca-functional-capacity'
 
+export const ASSESSMENT_AGENT_STYLES = {
+    cansBuilder: 'cans-draft',
+    fimBuilder: 'fim-draft',
+    whodasBuilder: 'whodas-draft',
+}
+
 function isSafeSqlIdentifier(value) {
     return /^[A-Za-z_][A-Za-z0-9_]*$/.test(String(value || ''))
 }
@@ -44,6 +50,28 @@ export function isFcaSummariserEnabled(metadata) {
     }
 
     return false
+}
+
+function readPatientAgents(metadata) {
+    const source = metadata && typeof metadata === 'object' && !Array.isArray(metadata) ? metadata : {}
+    const agents = source.patientAgents || source.agents
+    return agents && typeof agents === 'object' && !Array.isArray(agents) ? agents : {}
+}
+
+export function isAssessmentSummariserEnabled(metadata, agentKey) {
+    const agents = readPatientAgents(metadata)
+    const snakeKey = String(agentKey || '').replace(/[A-Z]/g, (letter) => `_${letter.toLowerCase()}`)
+    return agents[agentKey] === true || agents[snakeKey] === true
+}
+
+export function assessmentAgentConfigSignature(metadata, agentKey) {
+    const agents = readPatientAgents(metadata)
+    const config = agents[`${agentKey}Config`]
+    const source = config && typeof config === 'object' && !Array.isArray(config) ? config : {}
+    return JSON.stringify({
+        transcriptId: String(source.transcriptId || '').trim(),
+        templateId: String(source.templateId || '').trim(),
+    })
 }
 
 // Transcripts that still need an FCA-style summary. A transcript with an in-flight job for the
@@ -113,4 +141,131 @@ export async function enqueueFcaSummaryJobs({
     }
 
     return { queuedCount, eligibleCount: rows.length }
+}
+
+async function findAssessmentTranscript(connection, domain, patientId, transcriptId) {
+    const normalizedTranscriptId = Number.parseInt(String(transcriptId || ''), 10)
+    if (!Number.isFinite(normalizedTranscriptId) || normalizedTranscriptId <= 0) {
+        const result = await connection.query(
+            `
+                SELECT p.patient_name, p.metadata, t.id AS transcription_id
+                FROM patients p
+                JOIN patient_transcriptions t
+                  ON t.domain = p.domain
+                 AND t.patient_id = p.id
+                WHERE p.domain = $1
+                  AND p.id = $2
+                  AND LOWER(COALESCE(t.status, '')) = 'completed'
+                  AND COALESCE(t.transcript_text, '') <> ''
+                ORDER BY COALESCE(t.updated_at, t.created_at) DESC
+                LIMIT 1
+            `,
+            [domain, patientId]
+        )
+        return result.rows?.[0] || null
+    }
+
+    const result = await connection.query(
+        `
+            SELECT p.patient_name, p.metadata, t.id AS transcription_id
+            FROM patients p
+            JOIN patient_transcriptions t
+              ON t.domain = p.domain
+             AND t.patient_id = p.id
+            WHERE p.domain = $1
+              AND p.id = $2
+              AND t.id = $3
+              AND LOWER(COALESCE(t.status, '')) = 'completed'
+              AND COALESCE(t.transcript_text, '') <> ''
+            LIMIT 1
+        `,
+        [domain, patientId, normalizedTranscriptId]
+    )
+    return result.rows?.[0] || null
+}
+
+export async function enqueueAssessmentSummaryJobs({
+    connection,
+    dbType,
+    domain,
+    patientId,
+    patientName = null,
+    metadata = null,
+    agentKeys = Object.keys(ASSESSMENT_AGENT_STYLES),
+    transcriptionId = null,
+    eventType = 'assessment_summariser_enabled',
+    source = 'one:assessment-agent-toggle',
+}) {
+    const agents = readPatientAgents(metadata)
+    let queuedCount = 0
+    let eligibleCount = 0
+
+    for (const agentKey of agentKeys) {
+        const summaryStyle = ASSESSMENT_AGENT_STYLES[agentKey]
+        if (!summaryStyle || !isAssessmentSummariserEnabled(metadata, agentKey)) continue
+
+        const config = agents[`${agentKey}Config`]
+        const configSource = config && typeof config === 'object' && !Array.isArray(config) ? config : {}
+        const configuredTranscriptId = String(configSource.transcriptId || '').trim()
+        if (transcriptionId && configuredTranscriptId
+            && String(transcriptionId) !== configuredTranscriptId) {
+            continue
+        }
+        const selectedTranscriptId = transcriptionId || configuredTranscriptId || null
+        const row = await findAssessmentTranscript(connection, domain, patientId, selectedTranscriptId)
+        if (!row) continue
+
+        if (eventType === 'transcript_completed') {
+            const existing = await connection.query(
+                `
+                    SELECT 1
+                    FROM ${resolvePatientTranscriptSummariesTableName()} s
+                    WHERE s.domain = $1
+                      AND s.patient_id = $2
+                      AND s.transcription_id = $3
+                      AND s.summary_style = $4
+                    LIMIT 1
+                `,
+                [domain, patientId, row.transcription_id, summaryStyle]
+            )
+            if (existing.rows?.length > 0) continue
+        }
+
+        const pending = await connection.query(
+            `
+                SELECT 1
+                FROM ${resolveScribeQueueTableName()} j
+                WHERE j.domain = $1
+                  AND j.patient_id = $2
+                  AND j.transcription_id = $3
+                  AND j.status IN ('queued', 'processing')
+                  AND ${SCRIBE_JOB_SUMMARY_STYLE_SQL} = $4
+                LIMIT 1
+            `,
+            [domain, patientId, row.transcription_id, summaryStyle]
+        )
+        if (pending.rows?.length > 0) continue
+
+        eligibleCount += 1
+
+        const result = await enqueuePatientScribeJob({
+            connection,
+            dbType,
+            domain,
+            patientId,
+            patientName: patientName || row?.patient_name || null,
+            metadata,
+            transcriptionId: row.transcription_id,
+            eventType,
+            source,
+            scribeConfig: {
+                summaryStyle,
+                templateId: String(configSource.templateId || '').trim(),
+                transcriptId: String(row.transcription_id),
+            },
+        })
+        if (result?.success || result?.queued === true) queuedCount += 1
+    }
+
+    return { queuedCount, eligibleCount }
 }

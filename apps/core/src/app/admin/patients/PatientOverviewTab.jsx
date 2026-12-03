@@ -5,7 +5,7 @@ import { ChevronRight } from 'lucide-react'
 import AssistantAvatar from '@/admin-ui/components/AssistantAvatar'
 import InfoTooltip from '@/components/InfoTooltip'
 import { NDIS_PRICING_REGIONS, normalizeNdisPricingRegion } from '@/lib/ndisSupportCatalogue'
-import { AGENT_CARD_STYLES, DEFAULT_ANALYST_AGENT_CONFIG, DEFAULT_BILLING_AGENT_CONFIG, DEFAULT_FCA_SUMMARISER_WORKER_PROMPT, DEFAULT_HSR_CREATOR_WORKER_PROMPT, DEFAULT_HSR_SUMMARISER_WORKER_PROMPT, DEFAULT_REPORTING_AGENT_CONFIG, DEFAULT_SCRIBE_AGENT_CONFIG, FCA_SUMMARY_STYLE, getReportTypeLabel, REPORTING_COMPARATIVE_OPTIONS, USE_COLORED_AGENT_CARD_BACKGROUNDS } from './patientPageConfig'
+import { AGENT_CARD_STYLES, ASSESSMENT_AGENT_DEFINITIONS, DEFAULT_ANALYST_AGENT_CONFIG, DEFAULT_BILLING_AGENT_CONFIG, DEFAULT_FCA_SUMMARISER_WORKER_PROMPT, DEFAULT_HSR_CREATOR_WORKER_PROMPT, DEFAULT_HSR_SUMMARISER_WORKER_PROMPT, DEFAULT_REPORTING_AGENT_CONFIG, DEFAULT_SCRIBE_AGENT_CONFIG, FCA_SUMMARY_STYLE, getReportTypeLabel, REPORTING_COMPARATIVE_OPTIONS, USE_COLORED_AGENT_CARD_BACKGROUNDS } from './patientPageConfig'
 import { AnalysisEvidenceDocumentsPanel } from './PatientPageParts'
 import { normalizeStringArray } from './patientUtils'
 import { getPrivateDomainAgentCardArtwork, hasPrivateDomainTrait } from '@/lib/domainExtension'
@@ -89,6 +89,7 @@ export default function PatientOverviewTab({
     scribeConfig,
     scribeJobLoading,
     scribeJobStatus,
+    scribeSummaries,
     setActiveTab,
     setOpenAgentSettingsKey,
     setSelectedSummaryStyle,
@@ -244,11 +245,17 @@ export default function PatientOverviewTab({
                                         const isAssessmentBuilder = agent.key === 'cansBuilder'
                                             || agent.key === 'fimBuilder'
                                             || agent.key === 'whodasBuilder'
+                                        const assessmentSummaryExists = isAssessmentBuilder
+                                            && (Array.isArray(scribeSummaries) ? scribeSummaries : []).some(
+                                                (item) => item?.summaryStyle === ASSESSMENT_AGENT_DEFINITIONS[agent.key]?.style
+                                            )
                                         const workerStatus = agent.key === 'reporting' || agent.key === 'hsrCreator'
                                             ? reportJobStatus
                                             : agent.key === 'equipmentSourcer'
                                                 ? equipmentSourcing
-                                                : agent.key === 'quoteWriter' || isAssessmentBuilder
+                                                : isAssessmentBuilder
+                                                    ? (assessmentSummaryExists ? { statusLabel: 'Ready' } : null)
+                                                    : agent.key === 'quoteWriter'
                                                     ? null
                                                     : agent.key === 'analyst'
                                                         ? analysisJobStatus
@@ -309,7 +316,7 @@ export default function PatientOverviewTab({
                                         const showOpenAnalysisLink = agent.key === 'analyst' && workerStatusLabel === 'Ready'
                                         const showOpenEquipmentLink = agent.key === 'equipmentSourcer' && workerStatusLabel === 'Ready'
                                         const showOpenQuoteLink = agent.key === 'quoteWriter' && enabled
-                                        const showOpenSummaryLink = (agent.key === 'scribe' || agent.key === 'hsrSummariser' || agent.key === 'fcaSummariser') && workerStatusLabel === 'Ready'
+                                        const showOpenSummaryLink = (agent.key === 'scribe' || agent.key === 'hsrSummariser' || agent.key === 'fcaSummariser' || isAssessmentBuilder) && workerStatusLabel === 'Ready'
                                         const isGeneralHelperStyle = (agent.style || 'general') === 'general'
                                         const styleKey = (activeDomain === DEFAULT_DOMAIN_KEY || hasPrivateDomainTrait(activeDomain, 'platformAgentCardStyle')) && isGeneralHelperStyle
                                             ? 'platformGeneral'
@@ -396,7 +403,7 @@ export default function PatientOverviewTab({
                                                                 ? 'otf10-home-services'
                                                                 : agent.key === 'fcaSummariser'
                                                                     ? FCA_SUMMARY_STYLE
-                                                                    : '')
+                                                                    : ASSESSMENT_AGENT_DEFINITIONS[agent.key]?.style || '')
                                                             setSelectedSummaryTranscriptId(null)
                                                             setActiveTab('transcripts')
                                                         }}
