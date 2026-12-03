@@ -5,7 +5,7 @@ import { ChevronRight } from 'lucide-react'
 import AssistantAvatar from '@/admin-ui/components/AssistantAvatar'
 import InfoTooltip from '@/components/InfoTooltip'
 import { NDIS_PRICING_REGIONS, normalizeNdisPricingRegion } from '@/lib/ndisSupportCatalogue'
-import { AGENT_CARD_STYLES, DEFAULT_ANALYST_AGENT_CONFIG, DEFAULT_BILLING_AGENT_CONFIG, DEFAULT_HSR_CREATOR_WORKER_PROMPT, DEFAULT_HSR_SUMMARISER_WORKER_PROMPT, DEFAULT_REPORTING_AGENT_CONFIG, DEFAULT_SCRIBE_AGENT_CONFIG, getReportTypeLabel, REPORTING_COMPARATIVE_OPTIONS, USE_COLORED_AGENT_CARD_BACKGROUNDS } from './patientPageConfig'
+import { AGENT_CARD_STYLES, DEFAULT_ANALYST_AGENT_CONFIG, DEFAULT_BILLING_AGENT_CONFIG, DEFAULT_FCA_SUMMARISER_WORKER_PROMPT, DEFAULT_HSR_CREATOR_WORKER_PROMPT, DEFAULT_HSR_SUMMARISER_WORKER_PROMPT, DEFAULT_REPORTING_AGENT_CONFIG, DEFAULT_SCRIBE_AGENT_CONFIG, FCA_SUMMARY_STYLE, getReportTypeLabel, REPORTING_COMPARATIVE_OPTIONS, USE_COLORED_AGENT_CARD_BACKGROUNDS } from './patientPageConfig'
 import { AnalysisEvidenceDocumentsPanel } from './PatientPageParts'
 import { normalizeStringArray } from './patientUtils'
 import { getPrivateDomainAgentCardArtwork, hasPrivateDomainTrait } from '@/lib/domainExtension'
@@ -36,6 +36,8 @@ export default function PatientOverviewTab({
     equipmentSourcingLoading,
     fcaBuilderHeroCard,
     fcaBuilderHeroVisible,
+    fcaSummariserConfig,
+    fcaSummariserStatus,
     firstInactiveAgentKey,
     firstWorkerHeroKey,
     handleBuildFca,
@@ -212,7 +214,9 @@ export default function PatientOverviewTab({
                                                         ? analysisJobStatus
                                                         : agent.key === 'scribe' || agent.key === 'hsrSummariser'
                                                             ? scribeJobStatus
-                                                            : billingJobStatus
+                                                            : agent.key === 'fcaSummariser'
+                                                                ? fcaSummariserStatus
+                                                                : billingJobStatus
                                         const workerLoading = agent.key === 'reporting' || agent.key === 'hsrCreator'
                                             ? reportJobLoading
                                             : agent.key === 'equipmentSourcer'
@@ -223,20 +227,24 @@ export default function PatientOverviewTab({
                                                         ? analysisJobLoading
                                                         : agent.key === 'scribe' || agent.key === 'hsrSummariser'
                                                             ? scribeJobLoading
-                                                            : billingJobLoading
+                                                            : agent.key === 'fcaSummariser'
+                                                                ? false
+                                                                : billingJobLoading
                                         const settings = agent.key === 'reporting'
                                             ? reportingConfig
                                             : agent.key === 'hsrCreator'
                                                 ? hsrCreatorConfig
                                                 : agent.key === 'hsrSummariser'
                                                     ? hsrSummariserConfig
-                                                    : agent.key === 'quoteWriter'
-                                                        ? quoteWriterConfig
-                                                        : agent.key === 'analyst'
-                                                            ? analysisConfig
-                                                            : agent.key === 'scribe'
-                                                                ? scribeConfig
-                                                                : billingConfig
+                                                    : agent.key === 'fcaSummariser'
+                                                        ? fcaSummariserConfig
+                                                        : agent.key === 'quoteWriter'
+                                                            ? quoteWriterConfig
+                                                            : agent.key === 'analyst'
+                                                                ? analysisConfig
+                                                                : agent.key === 'scribe'
+                                                                    ? scribeConfig
+                                                                    : billingConfig
                                         const statusOverride = (agent.key === 'reporting' || agent.key === 'hsrCreator') && hasUnsavedChanges && !saving
                                             ? String(reportSaveImpact?.statusOverride || '').trim()
                                             : ''
@@ -254,14 +262,14 @@ export default function PatientOverviewTab({
                                             ? 'Not configured'
                                             : enabled
                                                 ? (resolvedStatusLabel === 'Waiting' || resolvedStatusLabel === 'waiting'
-                                                    ? (agent.key === 'reporting' ? 'Working' : 'Working')
+                                                    ? (agent.key === 'fcaSummariser' ? 'Waiting' : 'Working')
                                                     : resolvedStatusLabel)
                                                 : 'Inactive'
                                         const showOpenReportLink = (agent.key === 'reporting' || agent.key === 'hsrCreator') && hasFormalReport && workerStatusLabel === 'Ready'
                                         const showOpenAnalysisLink = agent.key === 'analyst' && workerStatusLabel === 'Ready'
                                         const showOpenEquipmentLink = agent.key === 'equipmentSourcer' && workerStatusLabel === 'Ready'
                                         const showOpenQuoteLink = agent.key === 'quoteWriter' && enabled
-                                        const showOpenSummaryLink = (agent.key === 'scribe' || agent.key === 'hsrSummariser') && workerStatusLabel === 'Ready'
+                                        const showOpenSummaryLink = (agent.key === 'scribe' || agent.key === 'hsrSummariser' || agent.key === 'fcaSummariser') && workerStatusLabel === 'Ready'
                                         const isGeneralHelperStyle = (agent.style || 'general') === 'general'
                                         const styleKey = (activeDomain === DEFAULT_DOMAIN_KEY || hasPrivateDomainTrait(activeDomain, 'platformAgentCardStyle')) && isGeneralHelperStyle
                                             ? 'platformGeneral'
@@ -340,11 +348,15 @@ export default function PatientOverviewTab({
                                                     <button
                                                         type="button"
                                                         onClick={() => {
-                                                            // Only the HSR Summariser card names its own style; every other
-                                                            // card opens the patient's primary summary view (the FCA summary
-                                                            // when they have one, otherwise the generic style). Summaries
-                                                            // renders inside the Transcripts pane, so open that pane.
-                                                            setSelectedSummaryStyle(agent.key === 'hsrSummariser' ? 'otf10-home-services' : '')
+                                                            // Each summariser card names its own style; every other card opens
+                                                            // the patient's primary summary view (the FCA summary when they have
+                                                            // one, otherwise the generic style). Summaries render inside the
+                                                            // Transcripts pane, so open that pane.
+                                                            setSelectedSummaryStyle(agent.key === 'hsrSummariser'
+                                                                ? 'otf10-home-services'
+                                                                : agent.key === 'fcaSummariser'
+                                                                    ? FCA_SUMMARY_STYLE
+                                                                    : '')
                                                             setSelectedSummaryTranscriptId(null)
                                                             setActiveTab('transcripts')
                                                         }}
@@ -422,13 +434,15 @@ export default function PatientOverviewTab({
                                                                         ? `TAC Home Services Review · ${settings.includeTranscripts !== false ? 'transcripts included' : 'notes only'}`
                                                                         : agent.key === 'hsrSummariser'
                                                                             ? `otf10-home-services · ${settings.includeActionItems !== false ? 'action items on' : 'action items off'}`
-                                                                            : agent.key === 'analyst'
-                                                                                ? `${settings.focus || DEFAULT_ANALYST_AGENT_CONFIG.focus} · ${settings.includeTranscripts !== false ? 'transcripts included' : 'notes only'} · ${Number(settings.minRecommendedInterventions || DEFAULT_ANALYST_AGENT_CONFIG.minRecommendedInterventions)}-${Number(settings.maxRecommendedInterventions || DEFAULT_ANALYST_AGENT_CONFIG.maxRecommendedInterventions)} recommendations`
-                                                                                : agent.key === 'scribe'
-                                                                                    ? `${settings.summaryStyle || DEFAULT_SCRIBE_AGENT_CONFIG.summaryStyle} · ${settings.includeActionItems !== false ? 'action items on' : 'action items off'} · 5 minute delay`
-                                                                                    : agent.key === 'quoteWriter'
-                                                                                        ? `NDIS ${NDIS_PRICING_REGIONS.find((region) => region.value === normalizeNdisPricingRegion(settings.pricingRegion))?.label || 'National'} price limits · ${settings.includeTranscripts !== false ? 'transcripts included' : 'notes only'}`
-                                                                                        : `${settings.invoiceScope || DEFAULT_BILLING_AGENT_CONFIG.invoiceScope} · ${Number(settings.lookbackDays || DEFAULT_BILLING_AGENT_CONFIG.lookbackDays)} days · ${(settings.rounding || DEFAULT_BILLING_AGENT_CONFIG.rounding)}`)}
+                                                                            : agent.key === 'fcaSummariser'
+                                                                                ? `${FCA_SUMMARY_STYLE} · ${settings.includeActionItems !== false ? 'action items on' : 'action items off'}`
+                                                                                : agent.key === 'analyst'
+                                                                                    ? `${settings.focus || DEFAULT_ANALYST_AGENT_CONFIG.focus} · ${settings.includeTranscripts !== false ? 'transcripts included' : 'notes only'} · ${Number(settings.minRecommendedInterventions || DEFAULT_ANALYST_AGENT_CONFIG.minRecommendedInterventions)}-${Number(settings.maxRecommendedInterventions || DEFAULT_ANALYST_AGENT_CONFIG.maxRecommendedInterventions)} recommendations`
+                                                                                    : agent.key === 'scribe'
+                                                                                        ? `${settings.summaryStyle || DEFAULT_SCRIBE_AGENT_CONFIG.summaryStyle} · ${settings.includeActionItems !== false ? 'action items on' : 'action items off'} · 5 minute delay`
+                                                                                        : agent.key === 'quoteWriter'
+                                                                                            ? `NDIS ${NDIS_PRICING_REGIONS.find((region) => region.value === normalizeNdisPricingRegion(settings.pricingRegion))?.label || 'National'} price limits · ${settings.includeTranscripts !== false ? 'transcripts included' : 'notes only'}`
+                                                                                            : `${settings.invoiceScope || DEFAULT_BILLING_AGENT_CONFIG.invoiceScope} · ${Number(settings.lookbackDays || DEFAULT_BILLING_AGENT_CONFIG.lookbackDays)} days · ${(settings.rounding || DEFAULT_BILLING_AGENT_CONFIG.rounding)}`)}
                                                             </span>
                                                         )}
                                                     </div>
@@ -506,7 +520,7 @@ export default function PatientOverviewTab({
                                         className="fixed inset-0 z-[70] flex items-center justify-center bg-gray-900/50 p-4"
                                         role="dialog"
                                         aria-modal="true"
-                                        aria-label={`${activeAgentSettingsKey === 'reporting' ? 'Reporting' : activeAgentSettingsKey === 'hsrCreator' ? 'HSR Writer' : activeAgentSettingsKey === 'hsrSummariser' ? 'HSR Summariser' : activeAgentSettingsKey === 'analyst' ? 'FCA Analyst' : activeAgentSettingsKey === 'scribe' ? 'Transcript Summariser' : activeAgentSettingsKey === 'quoteWriter' ? 'Quote Writer' : 'Billing'} settings`}
+                                        aria-label={`${activeAgentSettingsKey === 'reporting' ? 'Reporting' : activeAgentSettingsKey === 'hsrCreator' ? 'HSR Writer' : activeAgentSettingsKey === 'hsrSummariser' ? 'HSR Summariser' : activeAgentSettingsKey === 'fcaSummariser' ? 'FCA Summariser' : activeAgentSettingsKey === 'analyst' ? 'FCA Analyst' : activeAgentSettingsKey === 'scribe' ? 'Transcript Summariser' : activeAgentSettingsKey === 'quoteWriter' ? 'Quote Writer' : 'Billing'} settings`}
                                         onClick={() => setOpenAgentSettingsKey('')}
                                     >
                                         <div
@@ -514,7 +528,7 @@ export default function PatientOverviewTab({
                                             onClick={(event) => event.stopPropagation()}
                                         >
                                             <div className="flex items-center justify-between border-b border-gray-200 px-4 py-3">
-                                                <span className="text-sm font-semibold text-gray-900">{activeAgentSettingsKey === 'reporting' ? 'Reporting' : activeAgentSettingsKey === 'hsrCreator' ? 'HSR Writer' : activeAgentSettingsKey === 'hsrSummariser' ? 'HSR Summariser' : activeAgentSettingsKey === 'analyst' ? 'FCA Analyst' : activeAgentSettingsKey === 'scribe' ? 'Transcript Summariser' : activeAgentSettingsKey === 'quoteWriter' ? 'Quote Writer' : 'Billing'} settings</span>
+                                                <span className="text-sm font-semibold text-gray-900">{activeAgentSettingsKey === 'reporting' ? 'Reporting' : activeAgentSettingsKey === 'hsrCreator' ? 'HSR Writer' : activeAgentSettingsKey === 'hsrSummariser' ? 'HSR Summariser' : activeAgentSettingsKey === 'fcaSummariser' ? 'FCA Summariser' : activeAgentSettingsKey === 'analyst' ? 'FCA Analyst' : activeAgentSettingsKey === 'scribe' ? 'Transcript Summariser' : activeAgentSettingsKey === 'quoteWriter' ? 'Quote Writer' : 'Billing'} settings</span>
                                                 <button
                                                     type="button"
                                                     onClick={() => setOpenAgentSettingsKey('')}
@@ -965,6 +979,41 @@ export default function PatientOverviewTab({
                                                                 onChange={(event) => onChangeAgentConfig('hsrSummariser', 'additionalInstructions', event.target.value)}
                                                                 className="mt-1 min-h-[84px] w-full rounded-md border border-gray-300 px-3 py-2 text-sm"
                                                                 placeholder="Optional additional guidance for OTF10 transcript summaries"
+                                                            />
+                                                        </label>
+                                                    </>
+                                                )}
+
+                                                {activeAgentSettingsKey === 'fcaSummariser' && (
+                                                    <>
+                                                        <p className="text-xs text-gray-600">Generates transcript summaries using the fixed <span className="font-mono">fca-functional-capacity</span> style.</p>
+
+                                                        <label className="inline-flex items-center gap-2 text-sm text-gray-700">
+                                                            <input
+                                                                type="checkbox"
+                                                                checked={activeAgentSettings.includeActionItems !== false}
+                                                                onChange={(event) => onChangeAgentConfig('fcaSummariser', 'includeActionItems', event.target.checked)}
+                                                                className="h-4 w-4 rounded border-gray-300 text-gray-900"
+                                                            />
+                                                            Include agreed follow-up actions
+                                                        </label>
+
+                                                        <label className="block">
+                                                            <span className="text-xs font-medium text-gray-700">Worker prompt</span>
+                                                            <textarea
+                                                                value={activeAgentSettings.workerPrompt || DEFAULT_FCA_SUMMARISER_WORKER_PROMPT}
+                                                                onChange={(event) => onChangeAgentConfig('fcaSummariser', 'workerPrompt', event.target.value)}
+                                                                className="mt-1 min-h-[160px] w-full rounded-md border border-gray-300 px-3 py-2 text-sm font-mono"
+                                                            />
+                                                        </label>
+
+                                                        <label className="block">
+                                                            <span className="text-xs font-medium text-gray-700">Extra FCA summary context</span>
+                                                            <textarea
+                                                                value={activeAgentSettings.additionalInstructions || ''}
+                                                                onChange={(event) => onChangeAgentConfig('fcaSummariser', 'additionalInstructions', event.target.value)}
+                                                                className="mt-1 min-h-[84px] w-full rounded-md border border-gray-300 px-3 py-2 text-sm"
+                                                                placeholder="Optional additional guidance for FCA evidence summaries"
                                                             />
                                                         </label>
                                                     </>

@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 
-import { normalizeFeedbackSubmission } from '../src/lib/userFeedback.js'
+import { normalizeFeedbackNote, normalizeFeedbackSubmission } from '../src/lib/userFeedback.js'
 
 test('an empty attachments list binds as JSON, not a PostgreSQL array literal', () => {
     const submission = normalizeFeedbackSubmission({ body: 'Something is wrong' })
@@ -59,4 +59,12 @@ test('rejects empty bodies, unknown categories and unknown selection targets', (
         }).status,
         400
     )
+})
+
+test('a note is trimmed, and an empty or oversized one is refused', () => {
+    assert.equal(normalizeFeedbackNote({ body: '  Looking into this now  ' }).body, 'Looking into this now')
+    assert.equal(normalizeFeedbackNote({ body: '   ' }).status, 400)
+    assert.equal(normalizeFeedbackNote({}).status, 400)
+    assert.equal(normalizeFeedbackNote({ body: 'x'.repeat(5001) }).status, 400)
+    assert.equal(normalizeFeedbackNote({ body: 'x'.repeat(5000) }).body.length, 5000)
 })

@@ -11,6 +11,7 @@ export const WORKER_DEFINITIONS = [
     { key: 'equipmentSourcer', label: 'Equipment Sourcer' },
     { key: 'hsrCreator', label: 'HSR Writer' },
     { key: 'hsrSummariser', label: 'HSR Summariser' },
+    { key: 'fcaSummariser', label: 'FCA Summariser' },
     { key: 'billing', label: 'Billing' },
     { key: 'quoteWriter', label: 'Quote Writer' },
     { key: 'analyst', label: 'FCA Analyst' },

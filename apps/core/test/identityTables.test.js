@@ -33,11 +33,11 @@ test('a provisioned database issues no DDL', async () => {
     assert.equal(ddlCount(connection), 0)
 })
 
-test('creates every table, index and RLS switch when the model is missing', async () => {
+test('creates every table, index, RLS switch and policy when the model is missing', async () => {
     const connection = fakeConnection({ present: false })
 
     assert.deepEqual(await ensureIdentityTables(connection), IDENTITY_TABLES)
-    assert.equal(ddlCount(connection), IDENTITY_TABLES.length + 4 + IDENTITY_TABLES.length)
+    assert.equal(ddlCount(connection), IDENTITY_TABLES.length + 4 + IDENTITY_TABLES.length + 4 * IDENTITY_TABLES.length)
 
     // RLS is switched on explicitly, so the runtime and `db:prepare` agree even
     // though the wrapped client would have enabled it as a side effect.
@@ -45,6 +45,12 @@ test('creates every table, index and RLS switch when the model is missing', asyn
         assert.ok(
             connection.statements.includes(`ALTER TABLE public.${table} ENABLE ROW LEVEL SECURITY`),
             `${table} is switched to fail closed`
+        )
+        assert.ok(
+            connection.statements.some(
+                (sql) => sql.startsWith(`CREATE POLICY "${table}_service_policy"`)
+            ),
+            `${table} is available only to the backend runtime role`
         )
     }
 })

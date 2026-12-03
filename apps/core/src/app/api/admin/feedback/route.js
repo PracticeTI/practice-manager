@@ -64,7 +64,17 @@ export async function GET(request) {
             const result = await connection.query(
                 `SELECT f.id, f.category, f.status, f.body, f.username, f.external_ref,
                         f.created_at, f.updated_at, f.resolved_at,
-                        (SELECT count(*)::int FROM user_feedback_selections s WHERE s.feedback_id = f.id) AS selection_count
+                        (SELECT count(*)::int FROM user_feedback_selections s WHERE s.feedback_id = f.id) AS selection_count,
+                        COALESCE((
+                            SELECT json_agg(json_build_object(
+                                'id', n.id,
+                                'authorUsername', n.author_username,
+                                'body', n.body,
+                                'createdAt', n.created_at
+                            ) ORDER BY n.created_at, n.id)
+                            FROM user_feedback_notes n
+                            WHERE n.feedback_id = f.id
+                        ), '[]'::json) AS notes
                  FROM user_feedback f
                  WHERE f.domain = $1 AND f.deleted_at IS NULL
                  ORDER BY f.created_at DESC
@@ -87,6 +97,9 @@ export async function GET(request) {
                     createdAt: row.created_at,
                     updatedAt: row.updated_at,
                     resolvedAt: row.resolved_at,
+                    // Read-only here: notes are written by superadmins only, which the
+                    // table's policy also enforces (see lib/rlsPolicies.js).
+                    notes: Array.isArray(row.notes) ? row.notes : [],
                 })),
             })
         } finally {

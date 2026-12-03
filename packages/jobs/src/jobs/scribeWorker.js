@@ -922,7 +922,9 @@ function resolveScribeWorkerPrompt({ payload, scribeConfig }) {
 
 function isScribeAgentEnabled(metadata, summaryStyle = DEFAULT_SCRIBE_SUMMARY_STYLE) {
     if (!metadata || typeof metadata !== 'object' || Array.isArray(metadata)) return false
-    const isOtf10 = String(summaryStyle || '').trim().toLowerCase() === OTF10_SCRIBE_SUMMARY_STYLE
+    const style = String(summaryStyle || '').trim().toLowerCase()
+    const isOtf10 = style === OTF10_SCRIBE_SUMMARY_STYLE
+    const isFca = style === FCA_SCRIBE_SUMMARY_STYLE
     const patientAgents = metadata.patientAgents
     if (patientAgents && typeof patientAgents === 'object' && !Array.isArray(patientAgents)) {
         if (isOtf10) {
@@ -930,6 +932,13 @@ function isScribeAgentEnabled(metadata, summaryStyle = DEFAULT_SCRIBE_SUMMARY_ST
                 || patientAgents.hsr_summariser === true
                 || patientAgents.hsrCreator === true
                 || patientAgents.hsr_creator === true
+        }
+        // FCA summaries stay part of the report-build prerequisite flow, so the Transcript
+        // Summariser keeps producing them for patients who enabled it before the FCA card existed.
+        if (isFca) {
+            return patientAgents.fcaSummariser === true
+                || patientAgents.fca_summariser === true
+                || patientAgents.scribe === true
         }
         return patientAgents.scribe === true
     }
@@ -941,6 +950,11 @@ function isScribeAgentEnabled(metadata, summaryStyle = DEFAULT_SCRIBE_SUMMARY_ST
                 || legacyAgents.hsr_summariser === true
                 || legacyAgents.hsrCreator === true
                 || legacyAgents.hsr_creator === true
+        }
+        if (isFca) {
+            return legacyAgents.fcaSummariser === true
+                || legacyAgents.fca_summariser === true
+                || legacyAgents.scribe === true
         }
         return legacyAgents.scribe === true
     }
@@ -1561,7 +1575,7 @@ async function processScribeJobLocally(connection, dbType, summariesTable, row, 
     const scribeConfig = getScribeConfig(payload, patientMetadata)
     const enabled = isScribeAgentEnabled(patientMetadata, scribeConfig.summaryStyle)
     if (!enabled) {
-        return { skipped: true, reason: scribeConfig.summaryStyle === OTF10_SCRIBE_SUMMARY_STYLE ? 'hsr-summariser-disabled' : 'scribe-disabled' }
+        return { skipped: true, reason: scribeConfig.summaryStyle === OTF10_SCRIBE_SUMMARY_STYLE ? 'hsr-summariser-disabled' : isFcaSummaryStyle(scribeConfig.summaryStyle) ? 'fca-summariser-disabled' : 'scribe-disabled' }
     }
 
     const generationFingerprint = buildSummaryGenerationFingerprint({

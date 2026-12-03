@@ -83,6 +83,7 @@ test('new domains and the unconfigured default domain use the default feature se
             equipmentSourcer: true,
             hsrCreator: true,
             hsrSummariser: true,
+            fcaSummariser: true,
             billing: true,
             quoteWriter: true,
             analyst: true,

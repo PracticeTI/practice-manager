@@ -169,9 +169,13 @@ test('the explicit per-job style beats the participant saved default', () => {
     assert.equal(config.summaryStyle, FCA_STYLE)
 })
 
-test('the FCA style is gated by the scribe agent, not the HSR summariser', () => {
-    assert.equal(__testOnly.isScribeAgentEnabled({ patientAgents: { scribe: true } }, FCA_STYLE), true)
+test('the FCA style is gated by the FCA Summariser, not the HSR summariser', () => {
+    assert.equal(__testOnly.isScribeAgentEnabled({ patientAgents: { fcaSummariser: true } }, FCA_STYLE), true)
     assert.equal(__testOnly.isScribeAgentEnabled({ patientAgents: { hsrSummariser: true } }, FCA_STYLE), false)
+    // Report builds still create the prerequisite summaries for patients who only enabled the
+    // Transcript Summariser, so that path stays open.
+    assert.equal(__testOnly.isScribeAgentEnabled({ patientAgents: { scribe: true } }, FCA_STYLE), true)
+    assert.equal(__testOnly.isScribeAgentEnabled({ patientAgents: { fcaSummariser: true } }, 'topic-bullets-third-person'), false)
 })
 
 test('the summary fingerprint separates the FCA style from the generic style', () => {

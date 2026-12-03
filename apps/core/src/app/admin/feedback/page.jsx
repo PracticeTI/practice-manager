@@ -7,6 +7,7 @@ import AdminHeader from '@/admin-ui/components/AdminHeader'
 import { getCurrentUser, getOrCreateAdminTokenForLocalhost } from '@/lib/clientAdminAuth'
 import { DEFAULT_DOMAIN_MODE, getEffectiveDomainMode } from '@/lib/domainMode'
 import { isFeedbackPageFeatureEnabled } from '@/lib/domainFeatureFlags'
+import { FEEDBACK_CATEGORY_LABELS, FEEDBACK_STATUS_LABELS } from '@/lib/userFeedback'
 import { readStoredDefaultDomain } from '@/lib/defaultDomainPreference'
 
 const FEEDBACK_CATEGORIES = [
@@ -17,16 +18,9 @@ const FEEDBACK_CATEGORIES = [
     { value: 'content', label: 'Content' },
 ]
 
-const CATEGORY_LABELS = new Map(FEEDBACK_CATEGORIES.map((category) => [category.value, category.label]))
-
-const STATUS_LABELS = {
-    new: 'New',
-    triaged: 'Triaged',
-    planned: 'Planned',
-    in_progress: 'In progress',
-    resolved: 'Resolved',
-    closed: 'Closed',
-}
+const CATEGORY_LABELS = new Map(
+    FEEDBACK_CATEGORIES.map((category) => [category.value, FEEDBACK_CATEGORY_LABELS[category.value] || category.label])
+)
 
 const MAX_BODY_LENGTH = 10000
 
@@ -329,7 +323,7 @@ export default function FeedbackAdminPage() {
                                             {CATEGORY_LABELS.get(entry.category) || entry.category}
                                         </span>
                                         <span className="rounded-full bg-amber-50 px-2 py-0.5 font-medium text-amber-700">
-                                            {STATUS_LABELS[entry.status] || entry.status}
+                                            {FEEDBACK_STATUS_LABELS[entry.status] || entry.status}
                                         </span>
                                         <span>{formatSentAt(entry.createdAt, refreshTicker)}</span>
                                         <span aria-hidden="true">•</span>
@@ -344,6 +338,23 @@ export default function FeedbackAdminPage() {
                                         )}
                                     </div>
                                     <p className="mt-1.5 whitespace-pre-wrap text-sm text-gray-800">{entry.body}</p>
+                                    {Array.isArray(entry.notes) && entry.notes.length > 0 && (
+                                        <div className="mt-2 border-l-2 border-sky-200 pl-3">
+                                            <p className="text-[11px] font-semibold uppercase tracking-wide text-sky-700">
+                                                Notes from the team
+                                            </p>
+                                            <ul className="mt-1 space-y-1.5">
+                                                {entry.notes.map((note) => (
+                                                    <li key={note.id}>
+                                                        <p className="whitespace-pre-wrap text-sm text-gray-800">{note.body}</p>
+                                                        <p className="text-[11px] text-gray-500">
+                                                            {note.authorUsername} · {formatSentAt(note.createdAt, refreshTicker)}
+                                                        </p>
+                                                    </li>
+                                                ))}
+                                            </ul>
+                                        </div>
+                                    )}
                                 </li>
                             ))}
                         </ul>
