@@ -10,6 +10,22 @@ import { AnalysisEvidenceDocumentsPanel } from './PatientPageParts'
 import { normalizeStringArray } from './patientUtils'
 import { getPrivateDomainAgentCardArtwork, hasPrivateDomainTrait } from '@/lib/domainExtension'
 import { DEFAULT_DOMAIN_KEY } from '@/lib/domainMode'
+
+const ASSESSMENT_AGENTS = {
+    cansBuilder: {
+        label: 'CANS Drafter',
+        description: 'Assemble a Care and Needs Scale from a linked transcript and domain template for clinician review.',
+    },
+    fimBuilder: {
+        label: 'FIM Drafter',
+        description: 'Assemble a Functional Independence Measure from a linked transcript and domain template for clinician review.',
+    },
+    whodasBuilder: {
+        label: 'WHODAS Drafter',
+        description: 'Assemble a WHODAS 2.0 assessment from a linked transcript and domain template for clinician review.',
+    },
+}
+
 export default function PatientOverviewTab({
     activeAgentSettings,
     activeAgentSettingsKey,
@@ -63,6 +79,8 @@ export default function PatientOverviewTab({
     patientFiles,
     patientFilesLoading,
     quoteWriterConfig,
+    reportTemplates,
+    reportTemplatesError,
     reportJobLoading,
     reportJobStatus,
     reportSaveImpact,
@@ -76,10 +94,29 @@ export default function PatientOverviewTab({
     setSelectedSummaryStyle,
     setSelectedSummaryTranscriptId,
     setUnavailableAgentActionKey,
+    transcriptionRecords,
     unavailableAgentActionKey,
     workerReviewItems,
     workerReviewSummary,
 }) {
+    const assessmentAgent = ASSESSMENT_AGENTS[activeAgentSettingsKey] || null
+    const settingsLabel = assessmentAgent?.label
+        || (activeAgentSettingsKey === 'reporting'
+            ? 'Reporting'
+            : activeAgentSettingsKey === 'hsrCreator'
+                ? 'HSR Writer'
+                : activeAgentSettingsKey === 'hsrSummariser'
+                    ? 'HSR Summariser'
+                    : activeAgentSettingsKey === 'fcaSummariser'
+                        ? 'FCA Summariser'
+                        : activeAgentSettingsKey === 'analyst'
+                            ? 'FCA Analyst'
+                            : activeAgentSettingsKey === 'scribe'
+                                ? 'Transcript Summariser'
+                                : activeAgentSettingsKey === 'quoteWriter'
+                                    ? 'Quote Writer'
+                                    : 'Billing')
+
     return (
         <>
 <div className="space-y-4">
@@ -523,7 +560,7 @@ export default function PatientOverviewTab({
                                         className="fixed inset-0 z-[70] flex items-center justify-center bg-gray-900/50 p-4"
                                         role="dialog"
                                         aria-modal="true"
-                                        aria-label={`${activeAgentSettingsKey === 'reporting' ? 'Reporting' : activeAgentSettingsKey === 'hsrCreator' ? 'HSR Writer' : activeAgentSettingsKey === 'hsrSummariser' ? 'HSR Summariser' : activeAgentSettingsKey === 'fcaSummariser' ? 'FCA Summariser' : activeAgentSettingsKey === 'analyst' ? 'FCA Analyst' : activeAgentSettingsKey === 'scribe' ? 'Transcript Summariser' : activeAgentSettingsKey === 'quoteWriter' ? 'Quote Writer' : 'Billing'} settings`}
+                                        aria-label={`${settingsLabel} settings`}
                                         onClick={() => setOpenAgentSettingsKey('')}
                                     >
                                         <div
@@ -531,7 +568,7 @@ export default function PatientOverviewTab({
                                             onClick={(event) => event.stopPropagation()}
                                         >
                                             <div className="flex items-center justify-between border-b border-gray-200 px-4 py-3">
-                                                <span className="text-sm font-semibold text-gray-900">{activeAgentSettingsKey === 'reporting' ? 'Reporting' : activeAgentSettingsKey === 'hsrCreator' ? 'HSR Writer' : activeAgentSettingsKey === 'hsrSummariser' ? 'HSR Summariser' : activeAgentSettingsKey === 'fcaSummariser' ? 'FCA Summariser' : activeAgentSettingsKey === 'analyst' ? 'FCA Analyst' : activeAgentSettingsKey === 'scribe' ? 'Transcript Summariser' : activeAgentSettingsKey === 'quoteWriter' ? 'Quote Writer' : 'Billing'} settings</span>
+                                                <span className="text-sm font-semibold text-gray-900">{settingsLabel} settings</span>
                                                 <button
                                                     type="button"
                                                     onClick={() => setOpenAgentSettingsKey('')}
@@ -542,6 +579,52 @@ export default function PatientOverviewTab({
                                             </div>
 
                                             <div className="max-h-[72vh] space-y-3 overflow-y-auto p-4">
+                                                {assessmentAgent && (
+                                                    <section className="space-y-3 rounded-md border border-gray-200 bg-gray-50 p-3">
+                                                        <p className="text-sm text-gray-700">{assessmentAgent.description}</p>
+                                                        <label className="block">
+                                                            <span className="text-xs font-medium text-gray-700">Linked transcript</span>
+                                                            <select
+                                                                value={activeAgentSettings.transcriptId || ''}
+                                                                onChange={(event) => onChangeAgentConfig(activeAgentSettingsKey, 'transcriptId', event.target.value)}
+                                                                className="mt-1 w-full rounded-md border border-gray-300 bg-white px-3 py-2 text-sm"
+                                                            >
+                                                                <option value="">Select a patient transcript</option>
+                                                                {transcriptionRecords.map((record) => {
+                                                                    const id = String(record?.id || '').trim()
+                                                                    const createdAt = String(record?.created_at || '').trim()
+                                                                    const dateLabel = createdAt ? new Date(createdAt).toLocaleDateString() : ''
+                                                                    return (
+                                                                        <option key={id} value={id}>
+                                                                            Transcript #{id}{dateLabel ? ` · ${dateLabel}` : ''}
+                                                                        </option>
+                                                                    )
+                                                                })}
+                                                            </select>
+                                                        </label>
+                                                        <label className="block">
+                                                            <span className="text-xs font-medium text-gray-700">Linked Template Library item</span>
+                                                            <select
+                                                                value={activeAgentSettings.templateId || ''}
+                                                                onChange={(event) => onChangeAgentConfig(activeAgentSettingsKey, 'templateId', event.target.value)}
+                                                                className="mt-1 w-full rounded-md border border-gray-300 bg-white px-3 py-2 text-sm"
+                                                            >
+                                                                <option value="">Select from the domain Template Library</option>
+                                                                {reportTemplates.map((template) => (
+                                                                    <option key={template.id} value={template.id}>
+                                                                        {template.name || `Template ${template.id}`}
+                                                                    </option>
+                                                                ))}
+                                                            </select>
+                                                            {reportTemplates.length === 0 && (
+                                                                <p className={`mt-1 text-xs ${reportTemplatesError ? 'text-red-700' : 'text-gray-500'}`}>
+                                                                    {reportTemplatesError || 'No templates are available in the domain Template Library.'}
+                                                                </p>
+                                                            )}
+                                                        </label>
+                                                    </section>
+                                                )}
+
                                                 {activeAgentSettingsKey === 'reporting' && reportSaveImpact?.text && (
                                                     <p className={`rounded-md border px-2.5 py-2 text-xs ${reportSaveImpact.tone === 'info' ? 'border-blue-200 bg-blue-50 text-blue-800' : 'border-gray-200 bg-gray-50 text-gray-700'}`}>
                                                         {reportSaveImpact.text}

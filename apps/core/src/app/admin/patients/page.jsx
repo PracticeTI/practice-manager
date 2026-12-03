@@ -28,7 +28,7 @@ import { DEFAULT_EXTERNAL_SOURCE, parsePatientCsv } from '@/lib/patients'
 import { groupEvidenceFactsByDomain, isStructuredSummaryStyle, normalizeStructuredEvidenceFacts, splitScribeSummaryText } from '@/lib/scribeSummaryDisplay'
 import { encodeWavFromFloat32, getAudioExtensionFromMimeType, maybeConvertAudioBlobToWav, mergeFloat32Chunks, splitTranscriptIntoUtterances } from './patientMedia'
 import { buildPatientMetadata, createDraftSnapshot, derivePatientName, getOverviewDobValue, getOverviewNameValue, getOverviewSuburbValue, normalizeAddressValue, resolveDobField, resolvePatientNameField, resolveSuburbField, toPatientDraft } from './patientMetadata'
-import { AGENT_CARD_STYLES, buildDerivedScribeWorkerPrompt, DEFAULT_ANALYST_AGENT_CONFIG, DEFAULT_BILLING_AGENT_CONFIG, DEFAULT_FCA_SUMMARISER_AGENT_CONFIG, DEFAULT_HSR_CREATOR_AGENT_CONFIG, DEFAULT_HSR_SUMMARISER_AGENT_CONFIG, DEFAULT_PATIENT_BILLING_FORM, DEFAULT_REPORTING_AGENT_CONFIG, DEFAULT_SCRIBE_AGENT_CONFIG, DEFAULT_SPLPOSE_FIELDS, DEFAULT_SUMMARY_STYLE, describeSummaryStyleLabel, FCA_SUMMARY_STYLE, findBySummaryStyle, isAgentActiveForPatient, normalizePatientAgents, normalizeSummaryStyleKey, PATIENT_MODAL_TABS, PRIMARY_SUMMARY_STYLE_ORDER, REPORTING_COMPARATIVE_OPTIONS, resolveSummaryStyleRank, shortenScribeActionItemWording, shortenScribeSummaryWording, SUMMARY_STYLE_ORDER } from './patientPageConfig'
+import { AGENT_CARD_STYLES, buildDerivedScribeWorkerPrompt, DEFAULT_ANALYST_AGENT_CONFIG, DEFAULT_ASSESSMENT_AGENT_CONFIG, DEFAULT_BILLING_AGENT_CONFIG, DEFAULT_FCA_SUMMARISER_AGENT_CONFIG, DEFAULT_HSR_CREATOR_AGENT_CONFIG, DEFAULT_HSR_SUMMARISER_AGENT_CONFIG, DEFAULT_PATIENT_BILLING_FORM, DEFAULT_REPORTING_AGENT_CONFIG, DEFAULT_SCRIBE_AGENT_CONFIG, DEFAULT_SPLPOSE_FIELDS, DEFAULT_SUMMARY_STYLE, describeSummaryStyleLabel, FCA_SUMMARY_STYLE, findBySummaryStyle, isAgentActiveForPatient, normalizePatientAgents, normalizeSummaryStyleKey, PATIENT_MODAL_TABS, PRIMARY_SUMMARY_STYLE_ORDER, REPORTING_COMPARATIVE_OPTIONS, resolveSummaryStyleRank, shortenScribeActionItemWording, shortenScribeSummaryWording, SUMMARY_STYLE_ORDER } from './patientPageConfig'
 import { PatientTabButton } from './PatientPageParts'
 import { fetchWithTimeout, getReportTypeKey, getReportTypeLabelForReport, isGeneratedReportDraft, isInProgressReport, isWorkingReportDraft, resolveReportEnqueueMethodInfo, resolveReportingSaveImpact } from './patientReporting'
 import { formatDraftTimestamp, safeMetadata, sanitizeModalErrorMessage, toIsoOrNull, toLocalDatetimeInput } from './patientUtils'
@@ -156,6 +156,8 @@ function PatientModal({
     onAddBillingRecord,
     onDeleteBillingRecord,
     transcriptionRecords,
+    reportTemplates,
+    reportTemplatesError,
     transcriptionLoading,
     transcriptionDeletingId,
     transcriptionError,
@@ -489,7 +491,7 @@ function PatientModal({
     }, [focusedTranscriptionId, isOpen, transcriptionRecords])
 
     useEffect(() => {
-        if ((openAgentSettingsKey !== 'reporting' && openAgentSettingsKey !== 'billing' && openAgentSettingsKey !== 'analyst' && openAgentSettingsKey !== 'scribe' && openAgentSettingsKey !== 'hsrCreator' && openAgentSettingsKey !== 'quoteWriter') || typeof window === 'undefined') return
+        if (!openAgentSettingsKey || typeof window === 'undefined') return
 
         const handleKeyDown = (event) => {
             if (event.key === 'Escape') {
@@ -1370,27 +1372,18 @@ function PatientModal({
             },
             {
                 key: 'cansBuilder',
-                label: 'CANS Builder',
-                description: 'Assemble a Care and Needs Scale from a linked transcript and template for clinician review.',
-                summary: 'Transcript + CANS template',
-                style: 'ndis',
-                configurable: false,
+                label: 'CANS Drafter',
+                style: 'ndisHelper',
             },
             {
                 key: 'fimBuilder',
-                label: 'FIM Builder',
-                description: 'Assemble a Functional Independence Measure from a linked transcript and template for clinician review.',
-                summary: 'Transcript + FIM template',
-                style: 'ndis',
-                configurable: false,
+                label: 'FIM Drafter',
+                style: 'ndisHelper',
             },
             {
                 key: 'whodasBuilder',
-                label: 'WHODAS Builder',
-                description: 'Assemble a WHODAS 2.0 assessment from a linked transcript and template for clinician review.',
-                summary: 'Transcript + WHODAS 2.0 template',
-                style: 'ndis',
-                configurable: false,
+                label: 'WHODAS Drafter',
+                style: 'ndisHelper',
             },
             {
                 key: 'billing',
@@ -1580,6 +1573,9 @@ function PatientModal({
     const fcaSummariserConfig = overviewAgents.fcaSummariserConfig || DEFAULT_FCA_SUMMARISER_AGENT_CONFIG
     const hsrCreatorConfig = overviewAgents.hsrCreatorConfig || DEFAULT_HSR_CREATOR_AGENT_CONFIG
     const quoteWriterConfig = overviewAgents.quoteWriterConfig || DEFAULT_QUOTE_WRITER_AGENT_CONFIG
+    const cansBuilderConfig = overviewAgents.cansBuilderConfig || DEFAULT_ASSESSMENT_AGENT_CONFIG
+    const fimBuilderConfig = overviewAgents.fimBuilderConfig || DEFAULT_ASSESSMENT_AGENT_CONFIG
+    const whodasBuilderConfig = overviewAgents.whodasBuilderConfig || DEFAULT_ASSESSMENT_AGENT_CONFIG
     const activeAgentSettingsKey = openAgentSettingsKey === 'billing'
         ? 'billing'
         : openAgentSettingsKey === 'reporting'
@@ -1596,7 +1592,13 @@ function PatientModal({
                                 ? 'scribe'
                                 : openAgentSettingsKey === 'quoteWriter'
                                     ? 'quoteWriter'
-                                    : ''
+                                    : openAgentSettingsKey === 'cansBuilder'
+                                        ? 'cansBuilder'
+                                        : openAgentSettingsKey === 'fimBuilder'
+                                            ? 'fimBuilder'
+                                            : openAgentSettingsKey === 'whodasBuilder'
+                                                ? 'whodasBuilder'
+                                                : ''
     const activeAgentSettings = activeAgentSettingsKey === 'billing'
         ? billingConfig
         : activeAgentSettingsKey === 'hsrCreator'
@@ -1611,7 +1613,13 @@ function PatientModal({
                             ? scribeConfig
                             : activeAgentSettingsKey === 'quoteWriter'
                                 ? quoteWriterConfig
-                                : reportingConfig
+                                : activeAgentSettingsKey === 'cansBuilder'
+                                    ? cansBuilderConfig
+                                    : activeAgentSettingsKey === 'fimBuilder'
+                                        ? fimBuilderConfig
+                                        : activeAgentSettingsKey === 'whodasBuilder'
+                                            ? whodasBuilderConfig
+                                            : reportingConfig
     const hasFormalReport = Boolean(
         formalReport
         && (
@@ -2287,10 +2295,13 @@ function PatientModal({
                             patientFiles={patientFiles}
                             patientFilesLoading={patientFilesLoading}
                             quoteWriterConfig={quoteWriterConfig}
+                            reportTemplates={reportTemplates}
+                            reportTemplatesError={reportTemplatesError}
                             reportJobLoading={reportJobLoading}
                             reportJobStatus={reportJobStatus}
                             reportSaveImpact={reportSaveImpact}
                             reportingConfig={reportingConfig}
+                            transcriptionRecords={transcriptionRecords}
                             saving={saving}
                             scribeConfig={scribeConfig}
                             scribeJobLoading={scribeJobLoading}
@@ -2868,6 +2879,8 @@ function PatientsPageContent() {
     const [patientAnalysis, setPatientAnalysis] = useState(null)
     const [patientAnalysisLoading, setPatientAnalysisLoading] = useState(false)
     const [patientAnalysisError, setPatientAnalysisError] = useState('')
+    const [reportTemplates, setReportTemplates] = useState([])
+    const [reportTemplatesError, setReportTemplatesError] = useState('')
     const [analysisDeleting, setAnalysisDeleting] = useState(false)
     const [analysisRerunning, setAnalysisRerunning] = useState(false)
     const [transcriptionRecords, setTranscriptionRecords] = useState([])
@@ -3182,6 +3195,30 @@ function PatientsPageContent() {
         }
     }, [])
 
+    const loadReportTemplates = useCallback(async (token, domain) => {
+        if (!token || !domain) {
+            setReportTemplates([])
+            setReportTemplatesError('')
+            return
+        }
+
+        setReportTemplatesError('')
+        try {
+            const response = await fetchWithTimeout(`/api/settings/reports/template-library?domain=${encodeURIComponent(domain)}`, {
+                headers: { Authorization: `Bearer ${token}` },
+                cache: 'no-store',
+            })
+            const data = await response.json().catch(() => ({}))
+            if (!response.ok) {
+                throw new Error(data?.error || 'Failed to load assessment templates')
+            }
+            setReportTemplates(Array.isArray(data?.files) ? data.files : [])
+        } catch (error) {
+            setReportTemplates([])
+            setReportTemplatesError(error?.message || 'Failed to load assessment templates')
+        }
+    }, [])
+
     useEffect(() => {
         let cancelled = false
 
@@ -3223,7 +3260,11 @@ function PatientsPageContent() {
                 setWorkerVisibility(featureState.workerVisibility)
                 setIsAuthenticated(true)
 
-                await Promise.all([loadSchema(), refreshPatients(effectiveDomain)])
+                await Promise.all([
+                    loadSchema(),
+                    refreshPatients(effectiveDomain),
+                    loadReportTemplates(token, effectiveDomain),
+                ])
             } catch (error) {
                 if (cancelled) return
                 setStatusMessage(error?.message || 'Failed to initialize patients view')
@@ -3237,7 +3278,7 @@ function PatientsPageContent() {
 
         bootstrap()
         return () => { cancelled = true }
-    }, [router, loadDomainFeatureState, loadSchema, refreshPatients])
+    }, [router, loadDomainFeatureState, loadSchema, loadReportTemplates, refreshPatients])
 
     useEffect(() => {
         if (!isAuthenticated || !patientsEnabled) return
@@ -5378,7 +5419,7 @@ function PatientsPageContent() {
 
     const updateDraftAgentConfig = (agentKey, configKey, value) => {
         const key = String(agentKey || '').trim().toLowerCase()
-        if (key !== 'reporting' && key !== 'billing' && key !== 'analyst' && key !== 'scribe' && key !== 'hsrcreator' && key !== 'hsrsummariser' && key !== 'fcasummariser') return
+        if (key !== 'reporting' && key !== 'billing' && key !== 'analyst' && key !== 'scribe' && key !== 'hsrcreator' && key !== 'hsrsummariser' && key !== 'fcasummariser' && key !== 'cansbuilder' && key !== 'fimbuilder' && key !== 'whodasbuilder') return
 
         const configField = String(configKey || '').trim()
         if (!configField) return
@@ -5397,9 +5438,15 @@ function PatientsPageContent() {
                             ? 'hsrSummariserConfig'
                             : key === 'fcasummariser'
                                 ? 'fcaSummariserConfig'
-                                : key === 'hsrcreator'
-                                    ? 'hsrCreatorConfig'
-                                    : 'billingConfig'
+                                : key === 'cansbuilder'
+                                    ? 'cansBuilderConfig'
+                                    : key === 'fimbuilder'
+                                        ? 'fimBuilderConfig'
+                                        : key === 'whodasbuilder'
+                                            ? 'whodasBuilderConfig'
+                                            : key === 'hsrcreator'
+                                                ? 'hsrCreatorConfig'
+                                                : 'billingConfig'
             const currentConfig = normalized[configKeyName] && typeof normalized[configKeyName] === 'object'
                 ? normalized[configKeyName]
                 : key === 'reporting'
@@ -5412,9 +5459,11 @@ function PatientsPageContent() {
                                 ? DEFAULT_HSR_SUMMARISER_AGENT_CONFIG
                                 : key === 'fcasummariser'
                                     ? DEFAULT_FCA_SUMMARISER_AGENT_CONFIG
-                                    : key === 'hsrcreator'
-                                        ? DEFAULT_HSR_CREATOR_AGENT_CONFIG
-                                        : DEFAULT_BILLING_AGENT_CONFIG
+                                    : key === 'cansbuilder' || key === 'fimbuilder' || key === 'whodasbuilder'
+                                        ? DEFAULT_ASSESSMENT_AGENT_CONFIG
+                                        : key === 'hsrcreator'
+                                            ? DEFAULT_HSR_CREATOR_AGENT_CONFIG
+                                            : DEFAULT_BILLING_AGENT_CONFIG
 
             return {
                 ...prev,
@@ -6223,6 +6272,8 @@ function PatientsPageContent() {
                 onAddBillingRecord={handleAddBillingRecord}
                 onDeleteBillingRecord={handleDeleteBillingRecord}
                 transcriptionRecords={transcriptionRecords}
+                reportTemplates={reportTemplates}
+                reportTemplatesError={reportTemplatesError}
                 transcriptionLoading={transcriptionLoading}
                 transcriptionDeletingId={transcriptionDeletingId}
                 transcriptionError={transcriptionError}

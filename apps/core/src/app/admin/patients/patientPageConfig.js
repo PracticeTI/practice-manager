@@ -42,6 +42,11 @@ export const  DEFAULT_PATIENT_AGENTS = {
 
 export const  PATIENT_AGENT_SORT_DELAY_MS = 5000
 
+export const DEFAULT_ASSESSMENT_AGENT_CONFIG = {
+    transcriptId: '',
+    templateId: '',
+}
+
 export const  AGENT_CARD_STYLES = {
     general: {
         badge: 'General',
@@ -409,6 +414,15 @@ export function  normalizePatientAgents(value) {
     const fcaSummariserConfigSource = source.fcaSummariserConfig && typeof source.fcaSummariserConfig === 'object' && !Array.isArray(source.fcaSummariserConfig)
         ? source.fcaSummariserConfig
         : {}
+    const cansBuilderConfigSource = source.cansBuilderConfig && typeof source.cansBuilderConfig === 'object' && !Array.isArray(source.cansBuilderConfig)
+        ? source.cansBuilderConfig
+        : {}
+    const fimBuilderConfigSource = source.fimBuilderConfig && typeof source.fimBuilderConfig === 'object' && !Array.isArray(source.fimBuilderConfig)
+        ? source.fimBuilderConfig
+        : {}
+    const whodasBuilderConfigSource = source.whodasBuilderConfig && typeof source.whodasBuilderConfig === 'object' && !Array.isArray(source.whodasBuilderConfig)
+        ? source.whodasBuilderConfig
+        : {}
     const hsrCreatorConfigSource = source.hsrCreatorConfig && typeof source.hsrCreatorConfig === 'object' && !Array.isArray(source.hsrCreatorConfig)
         ? source.hsrCreatorConfig
         : {}
@@ -495,6 +509,21 @@ export function  normalizePatientAgents(value) {
         // The worker's own normaliser owns the defaults and the region fallback, so
         // the card and the API always agree on what "unset" means.
         quoteWriterConfig: normalizeQuoteWriterConfig(source.quoteWriterConfig),
+        cansBuilderConfig: {
+            ...DEFAULT_ASSESSMENT_AGENT_CONFIG,
+            transcriptId: normalizeOptionalStringId(cansBuilderConfigSource.transcriptId),
+            templateId: normalizeOptionalStringId(cansBuilderConfigSource.templateId),
+        },
+        fimBuilderConfig: {
+            ...DEFAULT_ASSESSMENT_AGENT_CONFIG,
+            transcriptId: normalizeOptionalStringId(fimBuilderConfigSource.transcriptId),
+            templateId: normalizeOptionalStringId(fimBuilderConfigSource.templateId),
+        },
+        whodasBuilderConfig: {
+            ...DEFAULT_ASSESSMENT_AGENT_CONFIG,
+            transcriptId: normalizeOptionalStringId(whodasBuilderConfigSource.transcriptId),
+            templateId: normalizeOptionalStringId(whodasBuilderConfigSource.templateId),
+        },
     }
 }
 
