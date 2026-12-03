@@ -29,6 +29,7 @@ export const PARTICIPANT_SOURCE_SENSITIVITY = {
 export const PARTICIPANT_SOURCE_PROVENANCE = {
     INTAKE: 'Intake form',
     PATIENT: 'Patient record',
+    CLINICAL_PROFILE: 'Clinical profile',
 }
 
 /**
@@ -268,6 +269,14 @@ function normalizeAnswerKey(value) {
         .trim()
 }
 
+function clinicalProfileValues(metadata, acceptedLabels) {
+    const labels = new Set(acceptedLabels.map((label) => normalizeAnswerKey(label)))
+    return (Array.isArray(metadata?.clinicalProfile) ? metadata.clinicalProfile : [])
+        .filter((entry) => labels.has(normalizeAnswerKey(entry?.label)))
+        .map((entry) => formatAnswerValue(entry?.value))
+        .filter(Boolean)
+}
+
 /**
  * Resolve every stored participant source that actually has a value.
  *
@@ -287,9 +296,21 @@ export function buildParticipantSources(patient) {
     const rows = []
     for (const def of SOURCE_DEFS) {
         let values = []
+        let provenance = PARTICIPANT_SOURCE_PROVENANCE.INTAKE
 
         if (def.special === 'goals') {
             values = extractIntakeGoals(source)
+            if (clinicalProfileValues(metadata, ['NDIS objective', 'NDIS goal', 'NDIS goals']).length > 0) {
+                provenance = PARTICIPANT_SOURCE_PROVENANCE.CLINICAL_PROFILE
+            }
+        } else if (def.id === 'diagnosis_note') {
+            values = clinicalProfileValues(metadata, ['Diagnosis', 'Diagnoses'])
+            if (values.length > 0) {
+                provenance = PARTICIPANT_SOURCE_PROVENANCE.CLINICAL_PROFILE
+            } else {
+                const value = readAnswer(context, def.keys, def.labels)
+                values = value ? [value] : []
+            }
         } else if (def.combine) {
             values = def.keys
                 .map((key, index) => readAnswer(context, [key], [def.labels?.[index]].filter(Boolean)))
@@ -306,9 +327,11 @@ export function buildParticipantSources(patient) {
             id: def.id,
             step: def.step,
             field: def.field || null,
-            label: def.label,
+            label: def.id === 'diagnosis_note' && provenance === PARTICIPANT_SOURCE_PROVENANCE.CLINICAL_PROFILE
+                ? 'Diagnosis'
+                : def.label,
             sensitivity: def.sensitivity,
-            provenance: PARTICIPANT_SOURCE_PROVENANCE.INTAKE,
+            provenance,
             text,
             values,
         })
