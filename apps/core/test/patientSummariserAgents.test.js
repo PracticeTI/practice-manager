@@ -6,6 +6,11 @@ import {
     isAgentActiveForPatient,
     normalizePatientAgents,
 } from '../src/app/admin/patients/patientPageConfig.js'
+import {
+    DEFAULT_WORKER_VISIBILITY,
+    normalizeWorkerVisibility,
+    WORKER_DEFINITIONS,
+} from '../src/lib/aiWorkers.js'
 
 const FCA_AGENT = { key: 'fcaSummariser' }
 
@@ -42,4 +47,31 @@ test('FCA Summariser settings default to the FCA worker prompt and style', () =>
     assert.equal(agents.fcaSummariserConfig.includeActionItems, false)
     assert.equal(agents.fcaSummariserConfig.summaryStyle, DEFAULT_FCA_SUMMARISER_AGENT_CONFIG.summaryStyle)
     assert.equal(agents.fcaSummariserConfig.workerPrompt, DEFAULT_FCA_SUMMARISER_WORKER_PROMPT)
+})
+
+test('assessment builders persist camelCase and legacy snake_case enablement', () => {
+    const agents = normalizePatientAgents({
+        cansBuilder: true,
+        fim_builder: true,
+        whodas_builder: true,
+    })
+
+    assert.equal(agents.cansBuilder, true)
+    assert.equal(agents.fimBuilder, true)
+    assert.equal(agents.whodasBuilder, true)
+})
+
+test('assessment builders are available to every domain unless hidden explicitly', () => {
+    const builderKeys = ['cansBuilder', 'fimBuilder', 'whodasBuilder']
+
+    assert.deepEqual(
+        WORKER_DEFINITIONS.filter((worker) => builderKeys.includes(worker.key)).map((worker) => worker.label),
+        ['CANS Builder', 'FIM Builder', 'WHODAS Builder']
+    )
+    for (const key of builderKeys) {
+        assert.equal(DEFAULT_WORKER_VISIBILITY[key], true)
+    }
+
+    const visibility = normalizeWorkerVisibility({ cansBuilder: false, fimBuilder: false, whodasBuilder: false })
+    for (const key of builderKeys) assert.equal(visibility[key], false)
 })

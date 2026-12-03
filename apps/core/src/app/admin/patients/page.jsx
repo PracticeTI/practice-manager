@@ -1366,6 +1366,30 @@ function PatientModal({
                 style: 'ndisHelper',
             },
             {
+                key: 'cansBuilder',
+                label: 'CANS Builder',
+                description: 'Assemble a Care and Needs Scale from a linked transcript and template for clinician review.',
+                summary: 'Transcript + CANS template',
+                style: 'ndis',
+                configurable: false,
+            },
+            {
+                key: 'fimBuilder',
+                label: 'FIM Builder',
+                description: 'Assemble a Functional Independence Measure from a linked transcript and template for clinician review.',
+                summary: 'Transcript + FIM template',
+                style: 'ndis',
+                configurable: false,
+            },
+            {
+                key: 'whodasBuilder',
+                label: 'WHODAS Builder',
+                description: 'Assemble a WHODAS 2.0 assessment from a linked transcript and template for clinician review.',
+                summary: 'Transcript + WHODAS 2.0 template',
+                style: 'ndis',
+                configurable: false,
+            },
+            {
                 key: 'billing',
                 label: 'Billing',
                 description: 'Create draft invoices for recent consultations and related activities.',
@@ -5092,8 +5116,8 @@ function PatientsPageContent() {
 
     const updateDraftAgentToggle = async (agentKey, enabled) => {
         const key = String(agentKey || '').trim().toLowerCase()
-        if (key !== 'reporting' && key !== 'equipmentsourcer' && key !== 'hsrcreator' && key !== 'hsrsummariser' && key !== 'fcasummariser' && key !== 'billing' && key !== 'analyst' && key !== 'scribe') return
-        const normalizedKey = key === 'equipmentsourcer' ? 'equipmentSourcer' : key === 'hsrcreator' ? 'hsrCreator' : key === 'hsrsummariser' ? 'hsrSummariser' : key === 'fcasummariser' ? 'fcaSummariser' : key
+        if (key !== 'reporting' && key !== 'equipmentsourcer' && key !== 'hsrcreator' && key !== 'hsrsummariser' && key !== 'fcasummariser' && key !== 'cansbuilder' && key !== 'fimbuilder' && key !== 'whodasbuilder' && key !== 'billing' && key !== 'analyst' && key !== 'scribe') return
+        const normalizedKey = key === 'equipmentsourcer' ? 'equipmentSourcer' : key === 'hsrcreator' ? 'hsrCreator' : key === 'hsrsummariser' ? 'hsrSummariser' : key === 'fcasummariser' ? 'fcaSummariser' : key === 'cansbuilder' ? 'cansBuilder' : key === 'fimbuilder' ? 'fimBuilder' : key === 'whodasbuilder' ? 'whodasBuilder' : key
         const enablesHsrSummariser = normalizedKey === 'hsrCreator' && enabled === true
 
         const previousAgents = normalizePatientAgents(draft?.agents)

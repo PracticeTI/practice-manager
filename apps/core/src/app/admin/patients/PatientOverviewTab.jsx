@@ -204,11 +204,14 @@ export default function PatientOverviewTab({
                                         const hsrPairSaving = (agent.key === 'hsrCreator' || agent.key === 'hsrSummariser')
                                             && (agentSavingKey === 'hsrCreator' || agentSavingKey === 'hsrSummariser')
                                         const savingCurrent = agentSavingKey === agent.key || hsrPairSaving
+                                        const isAssessmentBuilder = agent.key === 'cansBuilder'
+                                            || agent.key === 'fimBuilder'
+                                            || agent.key === 'whodasBuilder'
                                         const workerStatus = agent.key === 'reporting' || agent.key === 'hsrCreator'
                                             ? reportJobStatus
                                             : agent.key === 'equipmentSourcer'
                                                 ? equipmentSourcing
-                                                : agent.key === 'quoteWriter'
+                                                : agent.key === 'quoteWriter' || isAssessmentBuilder
                                                     ? null
                                                     : agent.key === 'analyst'
                                                         ? analysisJobStatus
@@ -221,7 +224,7 @@ export default function PatientOverviewTab({
                                             ? reportJobLoading
                                             : agent.key === 'equipmentSourcer'
                                                 ? equipmentSourcingLoading
-                                                : agent.key === 'quoteWriter'
+                                                : agent.key === 'quoteWriter' || isAssessmentBuilder
                                                     ? false
                                                     : agent.key === 'analyst'
                                                         ? analysisJobLoading
