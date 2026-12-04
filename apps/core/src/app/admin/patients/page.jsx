@@ -2,7 +2,7 @@
 
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
-import { ChevronLeft, ChevronRight, MoreVertical, Plus } from 'lucide-react'
+import { ChevronDown, ChevronLeft, ChevronRight, MoreVertical, Plus } from 'lucide-react'
 import AdminHeader from '@/admin-ui/components/AdminHeader'
 import ReportViewerPanel from '@/admin-ui/components/ReportViewerPanel'
 import PatientCasesPanel from '@/admin-ui/components/PatientCasesPanel'
@@ -28,7 +28,7 @@ import { DEFAULT_EXTERNAL_SOURCE, parsePatientCsv } from '@/lib/patients'
 import { groupEvidenceFactsByDomain, isStructuredSummaryStyle, normalizeStructuredEvidenceFacts, splitScribeSummaryText } from '@/lib/scribeSummaryDisplay'
 import { encodeWavFromFloat32, getAudioExtensionFromMimeType, maybeConvertAudioBlobToWav, mergeFloat32Chunks, splitTranscriptIntoUtterances } from './patientMedia'
 import { buildPatientMetadata, createDraftSnapshot, derivePatientName, getOverviewDobValue, getOverviewNameValue, getOverviewSuburbValue, normalizeAddressValue, resolveDobField, resolvePatientNameField, resolveSuburbField, toPatientDraft } from './patientMetadata'
-import { AGENT_CARD_STYLES, buildDerivedScribeWorkerPrompt, DEFAULT_ANALYST_AGENT_CONFIG, DEFAULT_BILLING_AGENT_CONFIG, DEFAULT_FCA_SUMMARISER_AGENT_CONFIG, DEFAULT_HSR_CREATOR_AGENT_CONFIG, DEFAULT_HSR_SUMMARISER_AGENT_CONFIG, DEFAULT_PATIENT_BILLING_FORM, DEFAULT_REPORTING_AGENT_CONFIG, DEFAULT_SCRIBE_AGENT_CONFIG, DEFAULT_SPLPOSE_FIELDS, DEFAULT_SUMMARY_STYLE, describeSummaryStyleLabel, FCA_SUMMARY_STYLE, findBySummaryStyle, isAgentActiveForPatient, normalizePatientAgents, normalizeSummaryStyleKey, PATIENT_MODAL_TABS, PRIMARY_SUMMARY_STYLE_ORDER, REPORTING_COMPARATIVE_OPTIONS, resolveSummaryStyleRank, shortenScribeActionItemWording, shortenScribeSummaryWording, SUMMARY_STYLE_ORDER } from './patientPageConfig'
+import { AGENT_CARD_STYLES, buildDerivedScribeWorkerPrompt, compareInactiveAgentCardsByFunder, DEFAULT_ANALYST_AGENT_CONFIG, DEFAULT_ASSESSMENT_AGENT_CONFIG, DEFAULT_BILLING_AGENT_CONFIG, DEFAULT_FCA_SUMMARISER_AGENT_CONFIG, DEFAULT_HSR_CREATOR_AGENT_CONFIG, DEFAULT_HSR_SUMMARISER_AGENT_CONFIG, DEFAULT_PATIENT_BILLING_FORM, DEFAULT_REPORTING_AGENT_CONFIG, DEFAULT_SCRIBE_AGENT_CONFIG, DEFAULT_SPLPOSE_FIELDS, DEFAULT_SUMMARY_STYLE, describeSummaryStyleLabel, FCA_SUMMARY_STYLE, findBySummaryStyle, isAgentActiveForPatient, normalizePatientAgents, normalizeSummaryStyleKey, PATIENT_MODAL_TABS, PRIMARY_SUMMARY_STYLE_ORDER, REPORTING_COMPARATIVE_OPTIONS, resolveSummaryStyleRank, shortenScribeActionItemWording, shortenScribeSummaryWording, SUMMARY_STYLE_ORDER } from './patientPageConfig'
 import { PatientTabButton } from './PatientPageParts'
 import { fetchWithTimeout, getReportTypeKey, getReportTypeLabelForReport, isGeneratedReportDraft, isInProgressReport, isWorkingReportDraft, resolveReportEnqueueMethodInfo, resolveReportingSaveImpact } from './patientReporting'
 import { formatDraftTimestamp, safeMetadata, sanitizeModalErrorMessage, toIsoOrNull, toLocalDatetimeInput } from './patientUtils'
@@ -39,6 +39,8 @@ import PatientFilesTab from './PatientFilesTab'
 import PatientOverviewTab from './PatientOverviewTab'
 import PatientReportTab from './PatientReportTab'
 import PatientTranscriptsTab from './PatientTranscriptsTab'
+import ClinicalProfileSection from './ClinicalProfileSection'
+import { resolveFundingReferenceLabel } from './clinicalProfile'
 
 // The Transcript Summariser stores one summary per transcript per style, so the patient Summary
 // tab is a style-based reader: each stored style gets its own view and its own label. Keep the
@@ -85,6 +87,7 @@ function PatientModal({
     onSaveAndClose,
     onChangeField,
     onChangeAddressField,
+    onChangeClinicalProfile,
     onChangeOverviewName,
     onChangeOverviewSuburb,
     onChangeOverviewDob,
@@ -129,6 +132,7 @@ function PatientModal({
     onPreviewPatientFile,
     onDownloadPatientFile,
     onDeletePatientFile,
+    onLoadPatientFileObjectives,
     analysisEvidenceFileId,
     analysisEvidenceError,
     onToggleAnalysisEvidenceFile,
@@ -153,6 +157,8 @@ function PatientModal({
     onAddBillingRecord,
     onDeleteBillingRecord,
     transcriptionRecords,
+    reportTemplates,
+    reportTemplatesError,
     transcriptionLoading,
     transcriptionDeletingId,
     transcriptionError,
@@ -486,7 +492,7 @@ function PatientModal({
     }, [focusedTranscriptionId, isOpen, transcriptionRecords])
 
     useEffect(() => {
-        if ((openAgentSettingsKey !== 'reporting' && openAgentSettingsKey !== 'billing' && openAgentSettingsKey !== 'analyst' && openAgentSettingsKey !== 'scribe' && openAgentSettingsKey !== 'hsrCreator' && openAgentSettingsKey !== 'quoteWriter') || typeof window === 'undefined') return
+        if (!openAgentSettingsKey || typeof window === 'undefined') return
 
         const handleKeyDown = (event) => {
             if (event.key === 'Escape') {
@@ -1366,6 +1372,21 @@ function PatientModal({
                 style: 'ndisHelper',
             },
             {
+                key: 'cansBuilder',
+                label: 'CANS Drafter',
+                style: 'ndisHelper',
+            },
+            {
+                key: 'fimBuilder',
+                label: 'FIM Drafter',
+                style: 'ndisHelper',
+            },
+            {
+                key: 'whodasBuilder',
+                label: 'WHODAS Drafter',
+                style: 'ndisHelper',
+            },
+            {
                 key: 'billing',
                 label: 'Billing',
                 description: 'Create draft invoices for recent consultations and related activities.',
@@ -1407,7 +1428,6 @@ function PatientModal({
             return String(left.label || '').localeCompare(String(right.label || ''), undefined, { sensitivity: 'base' })
         })
     }, [overviewAgents, workerVisibility, isNdisFundedPatient, fcaSummaryExists, activeDomain])
-    const firstInactiveAgentKey = patientAgentCards.find((agent) => !isAgentActive(agent))?.key
     // Render active agents first, then the full-width HSR Writer card (the former
     // "HSR Writer v2" hero — now the canonical HSR Writer after the original duplicate
     // grid card was deprecated), then push the remaining inactive agents to the bottom
@@ -1420,7 +1440,10 @@ function PatientModal({
     const fcaBuilderHeroVisible = hasPrivateDomainTrait(activeDomain, 'fcaBuilderHero') && workerVisibility.reporting !== false
     const fcaBuilderArtwork = fcaBuilderHeroVisible ? getPrivateDomainFcaBuilderArtwork(activeDomain) : ''
     const activeAgentCards = patientAgentCards.filter((agent) => isAgentActive(agent))
-    const inactiveAgentCards = patientAgentCards.filter((agent) => !isAgentActive(agent))
+    const inactiveAgentCards = patientAgentCards
+        .filter((agent) => !isAgentActive(agent))
+        .sort((left, right) => compareInactiveAgentCardsByFunder(left, right, reportingFunder))
+    const firstInactiveAgentKey = inactiveAgentCards[0]?.key
     const agentCardOrder = [
         ...activeAgentCards,
         ...(fcaBuilderHeroVisible ? [{ key: '__fcaBuilderHero__' }] : []),
@@ -1448,7 +1471,7 @@ function PatientModal({
                 <select
                     value={String(value || '')}
                     onChange={(event) => onChangeField(field.id, event.target.value)}
-                    className="mt-1 w-full rounded-md border border-gray-300 px-3 py-2 text-sm"
+                    className="mt-1 h-[38px] w-full rounded-md border border-gray-300 px-3 py-2 text-sm"
                 >
                     <option value="">Select an option</option>
                     {Array.isArray(field.options) && field.options.map((option) => (
@@ -1553,6 +1576,9 @@ function PatientModal({
     const fcaSummariserConfig = overviewAgents.fcaSummariserConfig || DEFAULT_FCA_SUMMARISER_AGENT_CONFIG
     const hsrCreatorConfig = overviewAgents.hsrCreatorConfig || DEFAULT_HSR_CREATOR_AGENT_CONFIG
     const quoteWriterConfig = overviewAgents.quoteWriterConfig || DEFAULT_QUOTE_WRITER_AGENT_CONFIG
+    const cansBuilderConfig = overviewAgents.cansBuilderConfig || DEFAULT_ASSESSMENT_AGENT_CONFIG
+    const fimBuilderConfig = overviewAgents.fimBuilderConfig || DEFAULT_ASSESSMENT_AGENT_CONFIG
+    const whodasBuilderConfig = overviewAgents.whodasBuilderConfig || DEFAULT_ASSESSMENT_AGENT_CONFIG
     const activeAgentSettingsKey = openAgentSettingsKey === 'billing'
         ? 'billing'
         : openAgentSettingsKey === 'reporting'
@@ -1569,7 +1595,13 @@ function PatientModal({
                                 ? 'scribe'
                                 : openAgentSettingsKey === 'quoteWriter'
                                     ? 'quoteWriter'
-                                    : ''
+                                    : openAgentSettingsKey === 'cansBuilder'
+                                        ? 'cansBuilder'
+                                        : openAgentSettingsKey === 'fimBuilder'
+                                            ? 'fimBuilder'
+                                            : openAgentSettingsKey === 'whodasBuilder'
+                                                ? 'whodasBuilder'
+                                                : ''
     const activeAgentSettings = activeAgentSettingsKey === 'billing'
         ? billingConfig
         : activeAgentSettingsKey === 'hsrCreator'
@@ -1584,7 +1616,13 @@ function PatientModal({
                             ? scribeConfig
                             : activeAgentSettingsKey === 'quoteWriter'
                                 ? quoteWriterConfig
-                                : reportingConfig
+                                : activeAgentSettingsKey === 'cansBuilder'
+                                    ? cansBuilderConfig
+                                    : activeAgentSettingsKey === 'fimBuilder'
+                                        ? fimBuilderConfig
+                                        : activeAgentSettingsKey === 'whodasBuilder'
+                                            ? whodasBuilderConfig
+                                            : reportingConfig
     const hasFormalReport = Boolean(
         formalReport
         && (
@@ -2260,14 +2298,18 @@ function PatientModal({
                             patientFiles={patientFiles}
                             patientFilesLoading={patientFilesLoading}
                             quoteWriterConfig={quoteWriterConfig}
+                            reportTemplates={reportTemplates}
+                            reportTemplatesError={reportTemplatesError}
                             reportJobLoading={reportJobLoading}
                             reportJobStatus={reportJobStatus}
                             reportSaveImpact={reportSaveImpact}
                             reportingConfig={reportingConfig}
+                            transcriptionRecords={transcriptionRecords}
                             saving={saving}
                             scribeConfig={scribeConfig}
                             scribeJobLoading={scribeJobLoading}
                             scribeJobStatus={scribeJobStatus}
+                            scribeSummaries={scribeSummaries}
                             setActiveTab={setActiveTab}
                             setOpenAgentSettingsKey={setOpenAgentSettingsKey}
                             setSelectedSummaryStyle={setSelectedSummaryStyle}
@@ -2281,25 +2323,97 @@ function PatientModal({
 
                     {activeTab === 'intake' && (
                         <div className="space-y-6">
-                            {Object.entries(groupedFields).map(([sectionName, sectionFields]) => (
-                                <section key={sectionName}>
-                                    <h3 className="text-sm font-semibold text-gray-900">{sectionName}</h3>
-                                    <div className="mt-3 grid grid-cols-1 md:grid-cols-2 gap-4">
-                                        {sectionFields.map((field) => (
-                                            <label
-                                                key={field.id}
-                                                className={`block ${String(field.type || '').toLowerCase() === 'longtext' || String(field.type || '').toLowerCase() === 'address' ? 'md:col-span-2' : ''}`}
-                                            >
-                                                <span className="text-xs font-medium text-gray-700">
-                                                    {field.label}
-                                                    {field.required ? ' *' : ''}
-                                                </span>
-                                                {renderFieldInput(field)}
-                                            </label>
-                                        ))}
+                            {Object.entries(groupedFields).map(([sectionName, sectionFields]) => {
+                                const isPatientSection = sectionName.toLowerCase() === 'patient'
+                                const isReferralSection = sectionName.toLowerCase() === 'referral'
+                                const referenceField = sectionFields.find((field) => field.id === 'claim_or_reference_number')
+                                const visibleFields = isPatientSection
+                                    ? [...sectionFields.slice(0, 2), referenceField].filter(Boolean)
+                                    : sectionFields
+                                const collapsedFields = isPatientSection
+                                    ? sectionFields.filter((field) => (
+                                        !visibleFields.some((visibleField) => visibleField.id === field.id)
+                                    ))
+                                    : []
+                                const fundingSource = String(draft.answers.funding_source_or_referral_type || '').trim()
+                                const renderFields = (items, columnsClass = 'md:grid-cols-2') => (
+                                    <div className={`mt-3 grid grid-cols-1 gap-4 ${columnsClass}`}>
+                                        {items.map((field) => {
+                                            const fieldLabel = field.id === 'claim_or_reference_number'
+                                                ? resolveFundingReferenceLabel(fundingSource)
+                                                : field.label
+
+                                            return (
+                                                <label
+                                                    key={field.id}
+                                                    className={`block ${String(field.type || '').toLowerCase() === 'longtext' || String(field.type || '').toLowerCase() === 'address' ? 'md:col-span-2' : ''}`}
+                                                >
+                                                    <span className="text-xs font-medium text-gray-700">
+                                                        {fieldLabel}
+                                                        {field.required ? ' *' : ''}
+                                                    </span>
+                                                    {renderFieldInput({ ...field, label: fieldLabel })}
+                                                </label>
+                                            )
+                                        })}
                                     </div>
-                                </section>
-                            ))}
+                                )
+
+                                if (isReferralSection) {
+                                    return (
+                                        <details key={sectionName} className="group rounded-md border border-gray-200 p-4">
+                                            <summary className="cursor-pointer list-none text-sm font-semibold text-gray-900">
+                                                <span className="flex items-center gap-2">
+                                                    <ChevronDown
+                                                        className="h-4 w-4 text-gray-500 transition-transform group-open:rotate-180"
+                                                        aria-hidden="true"
+                                                    />
+                                                    <span>{sectionName}</span>
+                                                    <span className="text-xs font-normal text-gray-500">
+                                                        {sectionFields.length} fields
+                                                    </span>
+                                                </span>
+                                            </summary>
+                                            {renderFields(sectionFields)}
+                                        </details>
+                                    )
+                                }
+
+                                return (
+                                    <section key={sectionName}>
+                                        <h3 className="text-sm font-semibold text-gray-900">{sectionName}</h3>
+                                        {renderFields(
+                                            isPatientSection ? visibleFields : sectionFields,
+                                            isPatientSection ? 'md:grid-cols-3' : 'md:grid-cols-2'
+                                        )}
+                                        {collapsedFields.length > 0 && (
+                                            <details className="group mt-3 rounded-md border border-gray-200 bg-gray-50 px-4 py-3">
+                                                <summary className="cursor-pointer list-none text-xs font-medium text-gray-700">
+                                                    <span className="flex items-center gap-1.5">
+                                                        <ChevronDown
+                                                            className="h-3.5 w-3.5 text-gray-500 transition-transform group-open:rotate-180"
+                                                            aria-hidden="true"
+                                                        />
+                                                        Additional patient details
+                                                        <span className="font-normal text-gray-500">
+                                                            ({collapsedFields.length})
+                                                        </span>
+                                                    </span>
+                                                </summary>
+                                                {renderFields(collapsedFields)}
+                                            </details>
+                                        )}
+                                    </section>
+                                )
+                            })}
+
+                            <ClinicalProfileSection
+                                entries={draft.clinicalProfile}
+                                onChange={onChangeClinicalProfile}
+                                patientFiles={patientFiles}
+                                patientFilesLoading={patientFilesLoading}
+                                onLoadPatientFileObjectives={onLoadPatientFileObjectives}
+                            />
 
                             {/* Contacts linked to this patient, so the people around
                                 them are visible alongside their intake answers. */}
@@ -2772,6 +2886,8 @@ function PatientsPageContent() {
     const [patientAnalysis, setPatientAnalysis] = useState(null)
     const [patientAnalysisLoading, setPatientAnalysisLoading] = useState(false)
     const [patientAnalysisError, setPatientAnalysisError] = useState('')
+    const [reportTemplates, setReportTemplates] = useState([])
+    const [reportTemplatesError, setReportTemplatesError] = useState('')
     const [analysisDeleting, setAnalysisDeleting] = useState(false)
     const [analysisRerunning, setAnalysisRerunning] = useState(false)
     const [transcriptionRecords, setTranscriptionRecords] = useState([])
@@ -3086,6 +3202,30 @@ function PatientsPageContent() {
         }
     }, [])
 
+    const loadReportTemplates = useCallback(async (token, domain) => {
+        if (!token || !domain) {
+            setReportTemplates([])
+            setReportTemplatesError('')
+            return
+        }
+
+        setReportTemplatesError('')
+        try {
+            const response = await fetchWithTimeout(`/api/settings/reports/template-library?domain=${encodeURIComponent(domain)}`, {
+                headers: { Authorization: `Bearer ${token}` },
+                cache: 'no-store',
+            })
+            const data = await response.json().catch(() => ({}))
+            if (!response.ok) {
+                throw new Error(data?.error || 'Failed to load assessment templates')
+            }
+            setReportTemplates(Array.isArray(data?.files) ? data.files : [])
+        } catch (error) {
+            setReportTemplates([])
+            setReportTemplatesError(error?.message || 'Failed to load assessment templates')
+        }
+    }, [])
+
     useEffect(() => {
         let cancelled = false
 
@@ -3127,7 +3267,11 @@ function PatientsPageContent() {
                 setWorkerVisibility(featureState.workerVisibility)
                 setIsAuthenticated(true)
 
-                await Promise.all([loadSchema(), refreshPatients(effectiveDomain)])
+                await Promise.all([
+                    loadSchema(),
+                    refreshPatients(effectiveDomain),
+                    loadReportTemplates(token, effectiveDomain),
+                ])
             } catch (error) {
                 if (cancelled) return
                 setStatusMessage(error?.message || 'Failed to initialize patients view')
@@ -3141,7 +3285,7 @@ function PatientsPageContent() {
 
         bootstrap()
         return () => { cancelled = true }
-    }, [router, loadDomainFeatureState, loadSchema, refreshPatients])
+    }, [router, loadDomainFeatureState, loadSchema, loadReportTemplates, refreshPatients])
 
     useEffect(() => {
         if (!isAuthenticated || !patientsEnabled) return
@@ -4051,6 +4195,43 @@ function PatientsPageContent() {
             throw new Error(data?.error || 'Failed to load file')
         }
         return response.blob()
+    }, [activeDomain, getAdminAuthHeaders])
+
+    // Pull objectives out of a stored file for the Clinical Profile. The route de-identifies the
+    // document before it reaches the model and falls back to local parsing, so the only failures
+    // worth flagging are "unreadable file" and "nothing goal-shaped in it".
+    const loadPatientFileObjectives = useCallback(async (fileId) => {
+        const id = String(fileId || '').trim()
+        if (!id) throw new Error('Choose a patient file first')
+
+        const headers = await getAdminAuthHeaders()
+        let response
+        try {
+            response = await fetchWithTimeout(
+                `/api/database/patient-files/${encodeURIComponent(id)}/objectives`,
+                {
+                    method: 'POST',
+                    cache: 'no-store',
+                    headers: { ...headers, 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ domain: activeDomain }),
+                },
+                90000
+            )
+        } catch (error) {
+            throw new Error(
+                error?.name === 'AbortError'
+                    ? 'Reading the file took too long. Try again or add the information manually.'
+                    : error?.message || 'Failed to read the file contents'
+            )
+        }
+        const data = await response.json().catch(() => ({}))
+        if (!response.ok || data?.success === false) {
+            const error = new Error(data?.error || 'Failed to read objectives from the file')
+            error.unsupported = data?.unsupported === true
+            error.aiError = data?.aiError || ''
+            throw error
+        }
+        return data?.data || { objectives: [] }
     }, [activeDomain, getAdminAuthHeaders])
 
     const downloadPatientFile = useCallback(async (file) => {
@@ -5052,6 +5233,13 @@ function PatientsPageContent() {
         })
     }
 
+    const updateDraftClinicalProfile = (clinicalProfile) => {
+        setDraft((prev) => {
+            if (!prev) return prev
+            return { ...prev, clinicalProfile }
+        })
+    }
+
     const updateDraftOverviewName = (value) => {
         const nextName = String(value || '')
         const nameField = resolvePatientNameField(schemaFields)
@@ -5092,8 +5280,8 @@ function PatientsPageContent() {
 
     const updateDraftAgentToggle = async (agentKey, enabled) => {
         const key = String(agentKey || '').trim().toLowerCase()
-        if (key !== 'reporting' && key !== 'equipmentsourcer' && key !== 'hsrcreator' && key !== 'hsrsummariser' && key !== 'fcasummariser' && key !== 'billing' && key !== 'analyst' && key !== 'scribe') return
-        const normalizedKey = key === 'equipmentsourcer' ? 'equipmentSourcer' : key === 'hsrcreator' ? 'hsrCreator' : key === 'hsrsummariser' ? 'hsrSummariser' : key === 'fcasummariser' ? 'fcaSummariser' : key
+        if (key !== 'reporting' && key !== 'equipmentsourcer' && key !== 'hsrcreator' && key !== 'hsrsummariser' && key !== 'fcasummariser' && key !== 'cansbuilder' && key !== 'fimbuilder' && key !== 'whodasbuilder' && key !== 'billing' && key !== 'analyst' && key !== 'scribe') return
+        const normalizedKey = key === 'equipmentsourcer' ? 'equipmentSourcer' : key === 'hsrcreator' ? 'hsrCreator' : key === 'hsrsummariser' ? 'hsrSummariser' : key === 'fcasummariser' ? 'fcaSummariser' : key === 'cansbuilder' ? 'cansBuilder' : key === 'fimbuilder' ? 'fimBuilder' : key === 'whodasbuilder' ? 'whodasBuilder' : key
         const enablesHsrSummariser = normalizedKey === 'hsrCreator' && enabled === true
 
         const previousAgents = normalizePatientAgents(draft?.agents)
@@ -5275,7 +5463,7 @@ function PatientsPageContent() {
 
     const updateDraftAgentConfig = (agentKey, configKey, value) => {
         const key = String(agentKey || '').trim().toLowerCase()
-        if (key !== 'reporting' && key !== 'billing' && key !== 'analyst' && key !== 'scribe' && key !== 'hsrcreator' && key !== 'hsrsummariser' && key !== 'fcasummariser') return
+        if (key !== 'reporting' && key !== 'billing' && key !== 'analyst' && key !== 'scribe' && key !== 'hsrcreator' && key !== 'hsrsummariser' && key !== 'fcasummariser' && key !== 'cansbuilder' && key !== 'fimbuilder' && key !== 'whodasbuilder') return
 
         const configField = String(configKey || '').trim()
         if (!configField) return
@@ -5294,9 +5482,15 @@ function PatientsPageContent() {
                             ? 'hsrSummariserConfig'
                             : key === 'fcasummariser'
                                 ? 'fcaSummariserConfig'
-                                : key === 'hsrcreator'
-                                    ? 'hsrCreatorConfig'
-                                    : 'billingConfig'
+                                : key === 'cansbuilder'
+                                    ? 'cansBuilderConfig'
+                                    : key === 'fimbuilder'
+                                        ? 'fimBuilderConfig'
+                                        : key === 'whodasbuilder'
+                                            ? 'whodasBuilderConfig'
+                                            : key === 'hsrcreator'
+                                                ? 'hsrCreatorConfig'
+                                                : 'billingConfig'
             const currentConfig = normalized[configKeyName] && typeof normalized[configKeyName] === 'object'
                 ? normalized[configKeyName]
                 : key === 'reporting'
@@ -5309,9 +5503,11 @@ function PatientsPageContent() {
                                 ? DEFAULT_HSR_SUMMARISER_AGENT_CONFIG
                                 : key === 'fcasummariser'
                                     ? DEFAULT_FCA_SUMMARISER_AGENT_CONFIG
-                                    : key === 'hsrcreator'
-                                        ? DEFAULT_HSR_CREATOR_AGENT_CONFIG
-                                        : DEFAULT_BILLING_AGENT_CONFIG
+                                    : key === 'cansbuilder' || key === 'fimbuilder' || key === 'whodasbuilder'
+                                        ? DEFAULT_ASSESSMENT_AGENT_CONFIG
+                                        : key === 'hsrcreator'
+                                            ? DEFAULT_HSR_CREATOR_AGENT_CONFIG
+                                            : DEFAULT_BILLING_AGENT_CONFIG
 
             return {
                 ...prev,
@@ -6018,6 +6214,7 @@ function PatientsPageContent() {
                 onSaveAndClose={handleSavePatientAndClose}
                 onChangeField={updateDraftField}
                 onChangeAddressField={updateDraftAddressField}
+                onChangeClinicalProfile={updateDraftClinicalProfile}
                 onChangeOverviewName={updateDraftOverviewName}
                 onChangeOverviewSuburb={updateDraftOverviewSuburb}
                 onChangeOverviewDob={updateDraftOverviewDob}
@@ -6067,6 +6264,7 @@ function PatientsPageContent() {
                 onPreviewPatientFile={fetchPatientFileBlob}
                 onDownloadPatientFile={downloadPatientFile}
                 onDeletePatientFile={deletePatientFile}
+                onLoadPatientFileObjectives={loadPatientFileObjectives}
                 analysisEvidenceFileId={analysisEvidenceFileId}
                 analysisEvidenceError={analysisEvidenceError}
                 onToggleAnalysisEvidenceFile={toggleAnalysisEvidenceFile}
@@ -6119,6 +6317,8 @@ function PatientsPageContent() {
                 onAddBillingRecord={handleAddBillingRecord}
                 onDeleteBillingRecord={handleDeleteBillingRecord}
                 transcriptionRecords={transcriptionRecords}
+                reportTemplates={reportTemplates}
+                reportTemplatesError={reportTemplatesError}
                 transcriptionLoading={transcriptionLoading}
                 transcriptionDeletingId={transcriptionDeletingId}
                 transcriptionError={transcriptionError}

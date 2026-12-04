@@ -288,6 +288,10 @@ export const FCA_DEIDENTIFY_MAX_CHARS = 250000
  * attachments, transcript evidence, builder summary.
  */
 export const FCA_CORPUS_ANALYSIS_CHARS = 120000
+// Separate from the findings allowance: the support arrays are the practitioner's reviewed record,
+// and the analyst text is one source, so a findings-heavy analysis would otherwise spend this
+// source's whole allowance before the first support line was reached.
+export const FCA_CORPUS_ANALYSIS_SUPPORT_CHARS = 120000
 export const FCA_CORPUS_NOTES_CHARS = 120000
 // Matches the builder's MAX_ATTACHMENT_CONTEXT_CHARS: the whole attached-document block the
 // clinician built is what the worker scores, rather than a sliver of it.
@@ -296,11 +300,35 @@ export const FCA_CORPUS_TRANSCRIPT_CHARS = 120000
 export const FCA_CORPUS_BUILDER_CHARS = 25000
 
 /** Findings copied into the corpus text. The analyst itself caps a run at 80. */
-/** Total analyst lines copied into the corpus text (findings, then supports). */
 export const FCA_CORPUS_ANALYSIS_MAX_LINES = 80
+
+/**
+ * Support lines get their own budget rather than sharing the findings budget.
+ *
+ * The support arrays are the practitioner's reviewed record of what is addressed and what is
+ * recommended, and the funding section exists to justify them: a full set of findings (up to 80)
+ * must not push them out of the corpus. Sized to hold both practice caps at their maximum (50
+ * recommended + 50 addressed).
+ */
+export const FCA_CORPUS_ANALYSIS_SUPPORT_MAX_LINES = 100
 
 /** The section the analyst's support findings are evidence for. */
 const FCA_ANALYSIS_FUNDING_SECTION_ID = 'recommendations-funding'
+
+const FCA_SUPPORT_RECOMMENDED_LABEL = 'Support recommended'
+const FCA_SUPPORT_ADDRESSED_LABEL = 'Support already in place'
+
+/**
+ * Matches a support line as it reaches a section's evidence pool.
+ *
+ * Support lines are placed by their own rule (`collectEvidenceForSection`) so they never compete
+ * with findings for the style's evidence budget, so the test for one has to survive the
+ * `[Evidence source: ...]` prefix the corpus adds.
+ */
+const FCA_ANALYST_SUPPORT_LINE_PATTERN = new RegExp(
+    `^\\[Evidence source: structured analysis findings\\] \\[${FCA_ANALYSIS_FUNDING_SECTION_ID}\\] `
+    + `(?:${FCA_SUPPORT_RECOMMENDED_LABEL}|${FCA_SUPPORT_ADDRESSED_LABEL}):`
+)
 
 const FCA_OPENAI_SYSTEM_PROMPT_TEMPLATE_DEFAULT = [
     'You are an expert occupational therapist writing FCA report sections for NDIS plan review.',
@@ -685,24 +713,26 @@ export function collectAnalystEvidenceText(analysisPayload) {
     }
 
     // What is already in place comes after what is being asked for: the requested increase is what
-    // the funding section exists to justify. Supports already funded are also represented in the
-    // builder block (its `currentInterventions` field), so a truncated tail loses the least here.
+    // the funding section exists to justify.
     const supportGroups = [
-        { items: analysisPayload?.recommendedInterventions, label: 'Support recommended' },
-        { items: analysisPayload?.addressedInterventions, label: 'Support already in place' },
+        { items: analysisPayload?.recommendedInterventions, label: FCA_SUPPORT_RECOMMENDED_LABEL },
+        { items: analysisPayload?.addressedInterventions, label: FCA_SUPPORT_ADDRESSED_LABEL },
     ]
+    const supportLines = []
 
     for (const { items, label } of supportGroups) {
         for (const item of Array.isArray(items) ? items : []) {
             const line = describeAnalystSupport(item, label)
             if (!line) continue
 
-            lines.push(line)
-            if (lines.length >= FCA_CORPUS_ANALYSIS_MAX_LINES) break
+            supportLines.push(line)
+            if (supportLines.length >= FCA_CORPUS_ANALYSIS_SUPPORT_MAX_LINES) break
         }
     }
 
-    return uniqueLines(lines).join('\n')
+    // Supports are appended after the findings in the corpus text but budgeted separately, so a
+    // long list of findings cannot displace a single reviewed support.
+    return uniqueLines([...lines, ...supportLines]).join('\n')
 }
 
 function describeAnalystSupport(item, label) {
@@ -816,7 +846,7 @@ function buildCorpus({ notes, transcripts, additionalContext, builderFormData, p
     //
     const analystEvidenceText = collectAnalystEvidenceText(analysisEvidence)
     const analystText = deidentifyLlmText(
-        normalizeText(analystEvidenceText, FCA_CORPUS_ANALYSIS_CHARS),
+        normalizeText(analystEvidenceText, FCA_CORPUS_ANALYSIS_CHARS + FCA_CORPUS_ANALYSIS_SUPPORT_CHARS),
         { participantIdentity, patientName: participantIdentity?.participantName }
     )
     const analystSentencesByDomain = indexAnalystSentencesByDomain(analystText)
@@ -827,7 +857,7 @@ function buildCorpus({ notes, transcripts, additionalContext, builderFormData, p
     // documents and the builder fields entirely. Sources are now independent - a large notes table
     // cannot push the clinician's attachment out of the corpus.
     const deidentifiedSources = [
-        { label: 'structured analysis findings', text: normalizeText(analystEvidenceText, FCA_CORPUS_ANALYSIS_CHARS) },
+        { label: 'structured analysis findings', text: normalizeText(analystEvidenceText, FCA_CORPUS_ANALYSIS_CHARS + FCA_CORPUS_ANALYSIS_SUPPORT_CHARS) },
         { label: 'clinical notes', text: normalizeText(notes, FCA_CORPUS_NOTES_CHARS) },
         { label: 'attached documents', text: normalizeText(attachmentContext, FCA_CORPUS_ATTACHMENT_CHARS) },
         { label: 'consultation summaries', text: normalizeText(transcriptEvidenceText, FCA_CORPUS_TRANSCRIPT_CHARS) },
@@ -920,10 +950,17 @@ function collectEvidenceForSection(section, corpus, sentenceLimit = SENTENCE_LIM
     // that label rather than by keyword luck: scored by keywords alone it can score zero and be
     // dropped from the very section it was extracted for.
     const sectionFindings = corpus.analystSentencesByDomain?.get(section.id) || []
+    const availableFindings = sectionFindings.filter((sentence) => !excludedSentences.has(sentence))
+
+    // The analyst's support decisions are the practitioner-reviewed record of what is addressed and
+    // what is recommended, so every one is placed. They are exempt from the style's evidence budget:
+    // a funding section that listed only the first 7 (standard) or 12 (extended) of a reviewed
+    // record would make the report depend on the style the clinician happened to pick.
+    const supportFindings = availableFindings.filter((sentence) => FCA_ANALYST_SUPPORT_LINE_PATTERN.test(sentence))
+    const otherFindings = availableFindings.filter((sentence) => !FCA_ANALYST_SUPPORT_LINE_PATTERN.test(sentence))
+
     const findingLimit = Math.max(1, Math.floor(limit * FCA_ANALYST_FINDING_SHARE))
-    const findings = sectionFindings
-        .filter((sentence) => !excludedSentences.has(sentence))
-        .slice(0, findingLimit)
+    const findings = otherFindings.slice(0, findingLimit)
     const placedFindings = new Set(findings)
 
     // Every sentence of this section's findings is held out of the scored pool, not just the placed
@@ -945,7 +982,7 @@ function collectEvidenceForSection(section, corpus, sentenceLimit = SENTENCE_LIM
         .slice(0, Math.max(0, limit - findings.length))
         .map((item) => item.sentence)
 
-    return uniqueLines([...findings, ...remainingEvidence])
+    return uniqueLines([...supportFindings, ...findings, ...remainingEvidence])
 }
 
 function stripEvidenceSourceLabel(sentence) {

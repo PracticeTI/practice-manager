@@ -4,6 +4,7 @@ import { getDomainBoundConnection } from '@/lib/domainScopedConnection'
 import { verifyAdminToken } from '@/lib/auth'
 import { ensurePatientTranscriptionsTable } from '@/lib/patientTranscriptionsTable'
 import { enqueuePatientScribeJob, isScribeAgentEnabled } from '@/lib/patientScribeQueue'
+import { enqueueAssessmentSummaryJobs } from '@/lib/patientTranscriptSummaries'
 import { transcribeAudio } from '@/lib/ai/transcribe'
 import { AI_SERVICE_TRANSCRIPTION } from '@/lib/ai/services'
 import { readAiServiceSelection } from '@/lib/ai/serviceSettings'
@@ -320,6 +321,17 @@ export async function POST(request) {
                     scribeConfig: scribeConfig && typeof scribeConfig === 'object' ? scribeConfig : null,
                 })
             }
+            await enqueueAssessmentSummaryJobs({
+                connection,
+                dbType,
+                patientId,
+                patientName: String(patientContext?.patient_name || '').trim(),
+                domain: context.domain,
+                metadata: patientMetadata,
+                transcriptionId,
+                eventType: 'transcript_completed',
+                source: 'one:transcription-chunk',
+            })
         }
 
         return NextResponse.json({

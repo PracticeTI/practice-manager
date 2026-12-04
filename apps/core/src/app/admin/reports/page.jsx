@@ -1462,7 +1462,7 @@ export default function ReportsPage() {
         const patientId = String(newReportPatientId || '').trim()
         const queuedBuilderFormData = normalizeFcaBuilderFormDataForQueue(builderFormData)
 
-        // Step 8 reference-file text travels as queue context (the worker reads it
+        // Attachments step reference-file text travels as queue context (the worker reads it
         // as `additionalContext`), so it is not duplicated into the builder state.
         const { formData: builderFormDataForQueue, attachmentContext: attachmentContextBlock } =
             splitAttachmentContextFromBuilderFormData(queuedBuilderFormData)

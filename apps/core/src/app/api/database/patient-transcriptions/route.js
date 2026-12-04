@@ -4,6 +4,7 @@ import { getDomainBoundConnection } from '@/lib/domainScopedConnection'
 import { verifyAdminToken } from '@/lib/auth'
 import { ensurePatientTranscriptionsTable } from '@/lib/patientTranscriptionsTable'
 import { enqueuePatientScribeJob, isScribeAgentEnabled } from '@/lib/patientScribeQueue'
+import { enqueueAssessmentSummaryJobs } from '@/lib/patientTranscriptSummaries'
 import { activityActorFromAdminUser, loadActivityPatientName, recordActivity } from '@/lib/activities'
 
 const PENDING_DELETE_STATUS = 'pending delete'
@@ -262,6 +263,17 @@ export async function POST(request) {
                     scribeConfig: scribeConfig && typeof scribeConfig === 'object' ? scribeConfig : null,
                 })
             }
+            await enqueueAssessmentSummaryJobs({
+                connection,
+                dbType,
+                patientId,
+                patientName: String(patientContext?.patient_name || '').trim(),
+                domain: context.domain,
+                metadata: patientMetadata,
+                transcriptionId: Number(createdRecord?.id || 0) || null,
+                eventType: 'transcript_completed',
+                source: 'one:patient-transcriptions-post',
+            })
         }
 
         return NextResponse.json({ success: true, record: createdRecord })

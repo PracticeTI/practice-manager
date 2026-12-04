@@ -198,8 +198,8 @@ const ANALYSIS_DOCUMENT_RULES = [
 
 const ANALYSIS_INTERVENTION_RULES = [
     'Rules for interventions:',
-    '- recommendedInterventions: new or increased supports. Return {{MIN_RECOMMENDED}} to {{MAX_RECOMMENDED}} items, each with a non-empty intervention and a justification.',
-    '- addressedInterventions: supports already in place. Return up to {{MAX_ADDRESSED}} items, each with a non-empty intervention and a justification. Only include one the record shows is actually in place.',
+    '- recommendedInterventions: new or increased supports. Return every one the evidence supports, as between {{MIN_RECOMMENDED}} and {{MAX_RECOMMENDED}} items: one item per distinct support, never two supports in one entry, and none omitted. Each item needs a non-empty intervention and a justification.',
+    '- addressedInterventions: supports already in place. Return every one the record shows is actually in place, up to {{MAX_ADDRESSED}} items: one item per distinct support. Each item needs a non-empty intervention and a justification.',
     '- sources: the sources that state the support, one or more of "notes", "transcript", "document". Unlike a fact, a support can be evidenced by several sources at once - list every source that states it. Add "sourceNames" with the file names of the documents when "document" is included. Never list a source the support does not come from.',
     '- Do not emit any other recommendation or support list.',
     '- The justification must cite the functional finding that drives it, not restate the support.',

@@ -23,16 +23,6 @@ async function requestJson(url, options = {}) {
     return data
 }
 
-function MetricTile({ label, value, hint }) {
-    return (
-        <div className="rounded-md border border-gray-200 bg-white px-3 py-2">
-            <p className="text-[11px] font-semibold uppercase tracking-wide text-gray-500">{label}</p>
-            <p className="mt-0.5 text-lg font-bold text-gray-900">{value}</p>
-            {hint && <p className="text-[11px] text-gray-400">{hint}</p>}
-        </div>
-    )
-}
-
 /**
  * Patient record tab: the intake forms this patient has submitted.
  *
@@ -101,14 +91,9 @@ export default function PatientFormsPanel({
             const bTime = new Date(b?.submitted_at || 0).getTime()
             return (Number.isFinite(bTime) ? bTime : 0) - (Number.isFinite(aTime) ? aTime : 0)
         })
-        const mappedFields = sorted.reduce((total, row) => total + Object.keys(row?.answers || {}).length, 0)
 
         return {
             rows: sorted,
-            total: sorted.length,
-            answerCount: sorted.reduce((total, row) => total + countFormAnswers(row), 0),
-            mappedFields,
-            latest: sorted[0] || null,
         }
     }, [forms])
 
@@ -186,21 +171,6 @@ export default function PatientFormsPanel({
             {rowError && (
                 <p className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{rowError}</p>
             )}
-
-            <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-                <MetricTile label="Submissions" value={metrics.total} />
-                <MetricTile label="Answered questions" value={metrics.answerCount} />
-                <MetricTile
-                    label="Intake fields"
-                    value={metrics.mappedFields}
-                    hint="Matched to the intake schema"
-                />
-                <MetricTile
-                    label="Latest"
-                    value={metrics.latest ? formatFormDateTime(metrics.latest.submitted_at) || '—' : '—'}
-                    hint={metrics.latest?.title || ''}
-                />
-            </div>
 
             {!loading && metrics.rows.length === 0 && (
                 <div className="rounded-md border border-gray-200 bg-gray-50 px-3 py-4 text-sm text-gray-600">

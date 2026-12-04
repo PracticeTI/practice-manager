@@ -147,8 +147,8 @@ test('builds an evidence prompt naming every report section and carrying the sou
     }
     assert.match(prompt, /reduced endurance and falls/)
     assert.match(prompt, /avoids showering alone/)
-    assert.match(prompt, /Return 2 to 6 items/)
-    assert.match(prompt, /Return up to 4 items/)
+    assert.match(prompt, /between 2 and 6 items/)
+    assert.match(prompt, /up to 4 items/)
 })
 
 test('assembles the analyst payload from model evidence', () => {

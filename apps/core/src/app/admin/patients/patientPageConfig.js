@@ -34,10 +34,36 @@ export const  DEFAULT_PATIENT_AGENTS = {
     billing: false,
     analyst: false,
     fcaSummariser: false,
+    cansBuilder: false,
+    fimBuilder: false,
+    whodasBuilder: false,
     scribe: false,
 }
 
 export const  PATIENT_AGENT_SORT_DELAY_MS = 5000
+
+export const DEFAULT_ASSESSMENT_AGENT_CONFIG = {
+    transcriptId: '',
+    templateId: '',
+}
+
+export const ASSESSMENT_AGENT_DEFINITIONS = {
+    cansBuilder: {
+        style: 'cans-draft',
+        label: 'CANS',
+        workerPrompt: 'Draft a CANS (Care and Needs Scale) assessment from the linked transcript and template. Use only evidence in the transcript. Do not invent scores, observations, diagnoses, services, or needs. Preserve the template structure and clearly identify any item that could not be supported by the transcript.',
+    },
+    fimBuilder: {
+        style: 'fim-draft',
+        label: 'FIM',
+        workerPrompt: 'Draft a FIM (Functional Independence Measure) assessment from the linked transcript and template. Use only evidence in the transcript. Do not invent item scores or levels of assistance. Preserve the template structure and mark unsupported items for clinician completion.',
+    },
+    whodasBuilder: {
+        style: 'whodas-draft',
+        label: 'WHODAS 2.0',
+        workerPrompt: 'Draft a WHODAS 2.0 assessment from the linked transcript and template. Use only evidence in the transcript. Do not invent item scores. Preserve the template structure and identify responses that require direct assessment or clarification.',
+    },
+}
 
 export const  AGENT_CARD_STYLES = {
     general: {
@@ -174,6 +200,29 @@ export const  AGENT_CARD_STYLES = {
 
 export const  USE_COLORED_AGENT_CARD_BACKGROUNDS = false
 
+export function resolveAgentCardFunderType(agent) {
+    return String(AGENT_CARD_STYLES[agent?.style || 'general']?.badge || 'General').trim() || 'General'
+}
+
+export function compareInactiveAgentCardsByFunder(left, right, patientFunder) {
+    const preferredType = String(patientFunder || '').trim().toLowerCase()
+    const leftType = resolveAgentCardFunderType(left)
+    const rightType = resolveAgentCardFunderType(right)
+    const leftMatches = leftType.toLowerCase() === preferredType
+    const rightMatches = rightType.toLowerCase() === preferredType
+
+    if (leftMatches !== rightMatches) return leftMatches ? -1 : 1
+
+    const leftIsGeneral = leftType.toLowerCase() === 'general'
+    const rightIsGeneral = rightType.toLowerCase() === 'general'
+    if (leftIsGeneral !== rightIsGeneral) return leftIsGeneral ? -1 : 1
+
+    const typeComparison = leftType.localeCompare(rightType, undefined, { sensitivity: 'base' })
+    if (typeComparison !== 0) return typeComparison
+
+    return String(left?.label || '').localeCompare(String(right?.label || ''), undefined, { sensitivity: 'base' })
+}
+
 export const  REPORT_TYPE_LABELS = {
     'functional-capacity-assessment': 'Functional Capacity Assessment (FCA)',
     'assistive-technology-assessment': 'Assistive Technology Assessment (AT)',
@@ -300,10 +349,13 @@ export const  SUMMARY_STYLE_LABELS = {
     [DEFAULT_SUMMARY_STYLE]: 'General Summary',
     'otf10-home-services': 'OTF10 Home Services',
     [FCA_SUMMARY_STYLE]: 'FCA Functional Capacity',
+    'cans-draft': 'CANS',
+    'fim-draft': 'FIM',
+    'whodas-draft': 'WHODAS 2.0',
 }
 
 // summariser style still gets a view instead of disappearing from the reader.
-export const  SUMMARY_STYLE_ORDER = [DEFAULT_SUMMARY_STYLE, 'otf10-home-services', FCA_SUMMARY_STYLE]
+export const  SUMMARY_STYLE_ORDER = [DEFAULT_SUMMARY_STYLE, 'otf10-home-services', FCA_SUMMARY_STYLE, 'cans-draft', 'fim-draft', 'whodas-draft']
 
 // generic style, so `FCA Functional Capacity` sits before `General Summary`.
 export const  PRIMARY_SUMMARY_STYLE_ORDER = [FCA_SUMMARY_STYLE, ...SUMMARY_STYLE_ORDER.filter((style) => style !== FCA_SUMMARY_STYLE)]
@@ -406,6 +458,15 @@ export function  normalizePatientAgents(value) {
     const fcaSummariserConfigSource = source.fcaSummariserConfig && typeof source.fcaSummariserConfig === 'object' && !Array.isArray(source.fcaSummariserConfig)
         ? source.fcaSummariserConfig
         : {}
+    const cansBuilderConfigSource = source.cansBuilderConfig && typeof source.cansBuilderConfig === 'object' && !Array.isArray(source.cansBuilderConfig)
+        ? source.cansBuilderConfig
+        : {}
+    const fimBuilderConfigSource = source.fimBuilderConfig && typeof source.fimBuilderConfig === 'object' && !Array.isArray(source.fimBuilderConfig)
+        ? source.fimBuilderConfig
+        : {}
+    const whodasBuilderConfigSource = source.whodasBuilderConfig && typeof source.whodasBuilderConfig === 'object' && !Array.isArray(source.whodasBuilderConfig)
+        ? source.whodasBuilderConfig
+        : {}
     const hsrCreatorConfigSource = source.hsrCreatorConfig && typeof source.hsrCreatorConfig === 'object' && !Array.isArray(source.hsrCreatorConfig)
         ? source.hsrCreatorConfig
         : {}
@@ -424,6 +485,9 @@ export function  normalizePatientAgents(value) {
         hsrCreator: source.hsrCreator === true || source.hsr_creator === true,
         hsrSummariser: source.hsrSummariser === true || source.hsr_summariser === true || source.hsrCreator === true || source.hsr_creator === true,
         quoteWriter: source.quoteWriter === true || source.quote_writer === true,
+        cansBuilder: source.cansBuilder === true || source.cans_builder === true,
+        fimBuilder: source.fimBuilder === true || source.fim_builder === true,
+        whodasBuilder: source.whodasBuilder === true || source.whodas_builder === true,
         billing: source.billing === true || source.invoicing === true,
         analyst: source.analyst === true || source.analysis === true,
         ...(fcaSummariserSet ? { fcaSummariser: fcaSummariserSource === true } : {}),
@@ -489,6 +553,21 @@ export function  normalizePatientAgents(value) {
         // The worker's own normaliser owns the defaults and the region fallback, so
         // the card and the API always agree on what "unset" means.
         quoteWriterConfig: normalizeQuoteWriterConfig(source.quoteWriterConfig),
+        cansBuilderConfig: {
+            ...DEFAULT_ASSESSMENT_AGENT_CONFIG,
+            transcriptId: normalizeOptionalStringId(cansBuilderConfigSource.transcriptId),
+            templateId: normalizeOptionalStringId(cansBuilderConfigSource.templateId),
+        },
+        fimBuilderConfig: {
+            ...DEFAULT_ASSESSMENT_AGENT_CONFIG,
+            transcriptId: normalizeOptionalStringId(fimBuilderConfigSource.transcriptId),
+            templateId: normalizeOptionalStringId(fimBuilderConfigSource.templateId),
+        },
+        whodasBuilderConfig: {
+            ...DEFAULT_ASSESSMENT_AGENT_CONFIG,
+            transcriptId: normalizeOptionalStringId(whodasBuilderConfigSource.transcriptId),
+            templateId: normalizeOptionalStringId(whodasBuilderConfigSource.templateId),
+        },
     }
 }
 

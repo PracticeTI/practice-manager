@@ -4,7 +4,14 @@ import { getDomainBoundConnection } from '@/lib/domainScopedConnection'
 import { detectDatabaseType, getDatabaseConnection } from '@/lib/database'
 import { enqueueBillingTask, enqueueReportTask } from '@/lib/serviceClient'
 import { enqueuePatientScribeJob, isScribeAgentEnabled } from '@/lib/patientScribeQueue'
-import { enqueueFcaSummaryJobs, isFcaSummariserEnabled } from '@/lib/patientTranscriptSummaries'
+import {
+    assessmentAgentConfigSignature,
+    ASSESSMENT_AGENT_STYLES,
+    enqueueAssessmentSummaryJobs,
+    enqueueFcaSummaryJobs,
+    isAssessmentSummariserEnabled,
+    isFcaSummariserEnabled,
+} from '@/lib/patientTranscriptSummaries'
 import { enqueueEquipmentSourcerJob, isEquipmentSourcerEnabled } from '@/lib/patientEquipmentQueue'
 import { enqueueQuoteWriterJob, isQuoteWriterEnabled } from '@/lib/patientQuoteJobs'
 import { recordActivity, resolveActivityActor } from '@/lib/activities'
@@ -532,6 +539,7 @@ export async function PATCH(request, { params }) {
         let equipmentSourcerQueue = null
         let scribeQueue = null
         let fcaSummariserQueue = null
+        let assessmentSummaryQueue = null
         let quoteWriterQueue = null
 
         const before = await connection.query(
@@ -693,6 +701,26 @@ export async function PATCH(request, { params }) {
             })
         }
 
+        const changedAssessmentAgents = Object.keys(ASSESSMENT_AGENT_STYLES).filter((agentKey) => {
+            const wasEnabled = isAssessmentSummariserEnabled(existing.metadata, agentKey)
+            const isEnabled = isAssessmentSummariserEnabled(patient.metadata, agentKey)
+            return (!wasEnabled && isEnabled)
+                || (wasEnabled && isEnabled
+                    && assessmentAgentConfigSignature(existing.metadata, agentKey)
+                        !== assessmentAgentConfigSignature(patient.metadata, agentKey))
+        })
+        if (changedAssessmentAgents.length > 0) {
+            assessmentSummaryQueue = await enqueueAssessmentSummaryJobs({
+                connection,
+                dbType,
+                domain,
+                patientId: patient.id,
+                patientName: patient.patient_name,
+                metadata: patient.metadata,
+                agentKeys: changedAssessmentAgents,
+            })
+        }
+
         const quoteWriterWasEnabled = isQuoteWriterEnabled(existing.metadata)
         const quoteWriterNowEnabled = isQuoteWriterEnabled(patient.metadata)
         const quoteWriterConfigChanged = quoteWriterWasEnabled && quoteWriterNowEnabled
@@ -720,6 +748,7 @@ export async function PATCH(request, { params }) {
             equipmentSourcerQueue,
             scribeQueue,
             fcaSummariserQueue,
+            assessmentSummaryQueue,
             quoteWriterQueue,
             reportImpact: {
                 queued: Boolean(reportQueue?.queued === true || reportQueue?.success === true),

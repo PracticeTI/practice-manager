@@ -301,6 +301,81 @@ test('the analyst support decisions reach the funding section', () => {
     assert.ok(lines.some((line) => line === '[Evidence source: structured analysis findings] [recommendations-funding] Support already in place: Home modifications. A ramp is already in place.'))
 })
 
+test('every reviewed support reaches the funding section, whatever the report style', () => {
+    // The support arrays are the practitioner-reviewed record. The style's evidence budget sizes the
+    // prose the writer is given, not the records it may cite, so a standard report must carry the
+    // same support list as an extended one.
+    const recommended = Array.from({ length: 20 }, (_, index) => ({
+        intervention: `Support ${index + 1}`,
+        justification: `Justification ${index + 1}.`,
+    }))
+
+    const linesFor = (style) => buildFcaEvidenceMap({
+        notes: '',
+        transcripts: [],
+        additionalContext: '',
+        builderFormData: {},
+        analysisEvidence: {
+            structuredEvidenceFacts: [],
+            recommendedInterventions: recommended,
+            addressedInterventions: [{ intervention: 'Home modifications', justification: 'Ramp in place.' }],
+        },
+        style,
+    }).bySection['recommendations-funding'] || []
+
+    for (const style of ['standard', 'extended']) {
+        const lines = linesFor(style)
+        for (let index = 1; index <= recommended.length; index += 1) {
+            assert.ok(
+                lines.some((line) => line.includes(`Support recommended: Support ${index}.`)),
+                `${style} keeps support ${index}`
+            )
+        }
+        assert.ok(lines.some((line) => line.includes('Support already in place: Home modifications.')))
+    }
+})
+
+test('a full set of findings does not evict the reviewed supports', () => {
+    const facts = Array.from({ length: 80 }, (_, index) => ({
+        domain: 'current-functioning',
+        observedIssue: `Finding number ${index + 1} about mobility at home.`,
+    }))
+
+    const text = collectAnalystEvidenceText({
+        structuredEvidenceFacts: facts,
+        recommendedInterventions: [{ intervention: 'Occupational therapy', justification: 'Falls.' }],
+        addressedInterventions: [{ intervention: 'Home modifications', justification: 'Ramp in place.' }],
+    })
+
+    assert.ok(text.includes('Support recommended: Occupational therapy. Falls.'))
+    assert.ok(text.includes('Support already in place: Home modifications. Ramp in place.'))
+})
+
+test('a findings-heavy analysis still carries every support into the funding section', () => {
+    // The analyst text is one corpus source. Findings come first in it, so a character cap sized for
+    // findings alone would truncate the supports that follow them.
+    const facts = Array.from({ length: 80 }, (_, index) => ({
+        domain: 'current-functioning',
+        observedIssue: `Finding ${index + 1}. ${'Mobility detail recorded at the home visit. '.repeat(45)}`,
+    }))
+
+    const map = buildFcaEvidenceMap({
+        notes: '',
+        transcripts: [],
+        additionalContext: '',
+        builderFormData: {},
+        analysisEvidence: {
+            structuredEvidenceFacts: facts,
+            recommendedInterventions: [{ intervention: 'Occupational therapy', justification: 'Falls.' }],
+            addressedInterventions: [{ intervention: 'Home modifications', justification: 'Ramp in place.' }],
+        },
+    })
+
+    const lines = map.bySection['recommendations-funding'] || []
+    assert.ok(lines.some((line) => line.includes('Support recommended: Occupational therapy.')))
+    assert.ok(lines.some((line) => line.includes('Support already in place: Home modifications.')))
+})
+
 test('support lines are labelled, ordered and skip empty entries', () => {
     const text = collectAnalystEvidenceText({
         recommendedInterventions: [
