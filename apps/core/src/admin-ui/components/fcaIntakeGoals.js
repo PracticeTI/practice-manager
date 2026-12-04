@@ -1,8 +1,9 @@
-// Helpers that turn an intake form's NDIS goals answer into the goal list the
+// Helpers that turn a participant's stored NDIS goals into the goal list the
 // FCA builder's Step 7 ("Goals & Objectives") edits.
 //
-// The intake form stores the answer under the `ndis_goals` field id and also
-// keeps the question title, so both spellings are matched.
+// Clinical Profile values take precedence. The intake form fallback stores the
+// answer under the `ndis_goals` field id and also keeps the question title, so
+// both spellings are matched.
 
 /** Intake questions whose answer carries the participant's NDIS goals. */
 export const INTAKE_GOALS_KEYS = new Set([
@@ -84,9 +85,9 @@ export function padGoalsForEditing(goals) {
 }
 
 /**
- * Pull the participant's goals out of the intake answers held on the patient
- * record (`metadata.sploseAnswers` / `metadata.sploseLabelledAnswers`), falling
- * back to the Splose patient export field of the same name.
+ * Pull the participant's goals from Clinical Profile, then fall back to intake
+ * answers (`metadata.sploseAnswers` / `metadata.sploseLabelledAnswers`) or the
+ * Splose patient export field of the same name.
  */
 export function extractIntakeGoals(patient) {
     const source = safeObject(patient)

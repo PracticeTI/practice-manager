@@ -132,6 +132,7 @@ function PatientModal({
     onPreviewPatientFile,
     onDownloadPatientFile,
     onDeletePatientFile,
+    onLoadPatientFileObjectives,
     analysisEvidenceFileId,
     analysisEvidenceError,
     onToggleAnalysisEvidenceFile,
@@ -2409,6 +2410,9 @@ function PatientModal({
                             <ClinicalProfileSection
                                 entries={draft.clinicalProfile}
                                 onChange={onChangeClinicalProfile}
+                                patientFiles={patientFiles}
+                                patientFilesLoading={patientFilesLoading}
+                                onLoadPatientFileObjectives={onLoadPatientFileObjectives}
                             />
 
                             {/* Contacts linked to this patient, so the people around
@@ -4191,6 +4195,43 @@ function PatientsPageContent() {
             throw new Error(data?.error || 'Failed to load file')
         }
         return response.blob()
+    }, [activeDomain, getAdminAuthHeaders])
+
+    // Pull objectives out of a stored file for the Clinical Profile. The route de-identifies the
+    // document before it reaches the model and falls back to local parsing, so the only failures
+    // worth flagging are "unreadable file" and "nothing goal-shaped in it".
+    const loadPatientFileObjectives = useCallback(async (fileId) => {
+        const id = String(fileId || '').trim()
+        if (!id) throw new Error('Choose a patient file first')
+
+        const headers = await getAdminAuthHeaders()
+        let response
+        try {
+            response = await fetchWithTimeout(
+                `/api/database/patient-files/${encodeURIComponent(id)}/objectives`,
+                {
+                    method: 'POST',
+                    cache: 'no-store',
+                    headers: { ...headers, 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ domain: activeDomain }),
+                },
+                90000
+            )
+        } catch (error) {
+            throw new Error(
+                error?.name === 'AbortError'
+                    ? 'Reading the file took too long. Try again or add the information manually.'
+                    : error?.message || 'Failed to read the file contents'
+            )
+        }
+        const data = await response.json().catch(() => ({}))
+        if (!response.ok || data?.success === false) {
+            const error = new Error(data?.error || 'Failed to read objectives from the file')
+            error.unsupported = data?.unsupported === true
+            error.aiError = data?.aiError || ''
+            throw error
+        }
+        return data?.data || { objectives: [] }
     }, [activeDomain, getAdminAuthHeaders])
 
     const downloadPatientFile = useCallback(async (file) => {
@@ -6223,6 +6264,7 @@ function PatientsPageContent() {
                 onPreviewPatientFile={fetchPatientFileBlob}
                 onDownloadPatientFile={downloadPatientFile}
                 onDeletePatientFile={deletePatientFile}
+                onLoadPatientFileObjectives={loadPatientFileObjectives}
                 analysisEvidenceFileId={analysisEvidenceFileId}
                 analysisEvidenceError={analysisEvidenceError}
                 onToggleAnalysisEvidenceFile={toggleAnalysisEvidenceFile}

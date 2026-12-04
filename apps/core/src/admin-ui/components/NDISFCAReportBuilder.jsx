@@ -67,7 +67,8 @@ const STEPS = [
     { id: 'diagnosis', label: 'Diagnosis', title: 'Diagnosis Information' },
     { id: 'interventions', label: 'Interventions', title: 'Interventions & Supports' },
     { id: 'goals', label: 'Goals', title: 'Goals & Objectives' },
-    { id: 'additional-notes', label: 'Notes', title: 'Report Focus & Attachments' },
+    { id: 'additional-notes', label: 'Report Focus', title: 'Report Focus' },
+    { id: 'attachments', label: 'Files', title: 'Attachments & Supporting Documents' },
     { id: 'transcripts', label: 'Transcripts', title: 'Transcripts & Summaries' },
     { id: 'review', label: 'Review', title: 'Review & Queue Your Report' },
 ]
@@ -144,10 +145,10 @@ const DEFAULT_FORM_DATA = {
     // `resolveFcaSteeringNotes`. They are never report copy and never scored as evidence.
     additionalNotes: '',
     transcriptSummaryReview: '',
-    // Step 9: which stored transcripts feed the report, and any clinician rewrites of their
+    // Transcripts step: which stored transcripts feed the report, and any clinician rewrites of their
     // FCA summaries. Read back by the worker as the transcript evidence selection.
     transcriptSelection: { excludedIds: [], summaryOverrides: {} },
-    // Step 8 reference files: the attached patient files plus the text read out
+    // Attachments step reference files: the attached patient files plus the text read out
     // of them, which is handed to the worker as report context.
     attachmentFiles: [],
     attachmentContext: '',
@@ -658,7 +659,7 @@ function generateMarkdownReport(data) {
     // guidance for the worker, not report copy; they stay on the builder form data, which the draft's
     // source metadata stores, so reopening the builder restores them.
 
-    // Reference files attached at Step 8. Only the file names are written into the
+    // Reference files attached at the Attachments step. Only the file names are written into the
     // draft - the extracted text is context for the worker, not report copy.
     const attachmentFiles = normalizeAttachmentFiles(doc.attachmentFiles)
     if (attachmentFiles.length > 0) {
@@ -1199,7 +1200,7 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
     const [attachmentPreviewId, setAttachmentPreviewId] = useState('')
     const [showRecordingFiles, setShowRecordingFiles] = useState(false)
     const [transcriptSummaryError, setTranscriptSummaryError] = useState('')
-    // Step 9 ("Transcripts & Summaries"): the participant's stored transcripts, the FCA-style
+    // Transcripts step: the participant's stored transcripts, the FCA-style
     // summaries prepared for them, and the readiness report driving the progress UI.
     const [transcripts, setTranscripts] = useState([])
     const [expandedTranscriptId, setExpandedTranscriptId] = useState('')
@@ -1379,9 +1380,9 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
             return () => window.clearTimeout(timeoutId)
         }
 
-        // Step 7 ("Goals & Objectives") is populated from the participant's
-        // intake response to "What are their NDIS Goals?". The goals belong to the
-        // participant, so nothing here is derived from the clinical notes; anything
+        // Step 7 ("Goals & Objectives") is populated from the participant's stored
+        // NDIS goals in Clinical Profile, with intake/Splose fields as fallback. The
+        // goals belong to the participant, so nothing here is derived from notes; anything
         // already typed by the clinician (or restored from a draft) is kept.
         const applyIntakeGoals = (patient) => {
             const goals = extractIntakeGoals(patient)
@@ -2008,10 +2009,10 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
         }))
     }, [])
 
-    // Step 8 ("Report Focus & Attachments") lists the participant's stored
+    // Attachments step lists the participant's stored
     // files, so the list is fetched the first time that step is opened.
     useEffect(() => {
-        if (currentStep !== 7 || patientFilesLoadedFor === String(patientId || '')) return
+        if (currentStep !== 8 || patientFilesLoadedFor === String(patientId || '')) return
 
         const timeoutId = window.setTimeout(() => {
             loadPatientFiles()
@@ -2020,10 +2021,10 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
         return () => window.clearTimeout(timeoutId)
     }, [currentStep, loadPatientFiles, patientFilesLoadedFor, patientId])
 
-    // Step 9 ("Transcripts & Summaries") lists the participant's stored transcripts, so both the
+    // The transcripts step lists the participant's stored transcripts, so both the
     // transcript list and the FCA summary state are fetched the first time that step is opened.
     useEffect(() => {
-        if (currentStep !== 8 || transcriptStepLoadedFor === String(patientId || '')) return
+        if (currentStep !== 9 || transcriptStepLoadedFor === String(patientId || '')) return
 
         const timeoutId = window.setTimeout(() => {
             setTranscriptStepLoading(true)
@@ -2692,7 +2693,7 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
                                 </p>
                                 {intakeGoals.length > 0 && formData.goals.some((goal) => intakeGoals.includes(String(goal || '').trim())) && (
                                     <p className="mb-4 rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-800">
-                                        Pre-filled {intakeGoals.length} goal{intakeGoals.length === 1 ? '' : 's'} from the intake form answer to &ldquo;What are their NDIS Goals?&rdquo; — edit or remove any that are not relevant.
+                                        Pre-filled {intakeGoals.length} goal{intakeGoals.length === 1 ? '' : 's'} from the participant&apos;s stored NDIS goals in the Clinical Profile or intake form — edit or remove any that are not relevant.
                                     </p>
                                 )}
                                 <div className="space-y-3">
@@ -2726,8 +2727,9 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
                             <div className="rounded-lg border border-gray-200 bg-white p-6 shadow-sm">
                                 <h2 className="text-lg font-semibold text-gray-900 mb-4">Report Focus</h2>
                                 <p className="text-gray-700 mb-4">
-                                    The participant&apos;s notes, consultation summaries and attached files already form this report&apos;s
-                                    evidence, so there is no need to repeat them here. Use this box only to steer emphasis — for example when
+                                    The participant&apos;s notes and consultation summaries already form this report&apos;s
+                                    evidence, so there is no need to repeat them here. Supporting files are reviewed in the next step.
+                                    Use this box only to steer emphasis — for example when
                                     new funding becomes available, or to prioritise particular supports. It directs wording and priority; it is
                                     not evidence, and nothing is added to the report that the record does not already support.
                                 </p>
@@ -2748,7 +2750,11 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
                                     </p>
                                 </div>
                             </div>
+                        </div>
+                    )}
 
+                    {currentStep === 8 && (
+                        <div className="space-y-6">
                             <div className="rounded-lg border border-gray-200 bg-white p-6 shadow-sm">
                                 <div className="flex flex-wrap items-start justify-between gap-3">
                                     <div>
@@ -2905,7 +2911,7 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
                         </div>
                     )}
 
-                    {currentStep === 8 && (
+                    {currentStep === 9 && (
                         <div className="space-y-6">
                             <div className="rounded-lg border border-gray-200 bg-white p-6 shadow-sm">
                                 <h2 className="text-lg font-semibold text-gray-900 mb-2">Transcripts &amp; Summaries</h2>
@@ -3081,7 +3087,7 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
                         </div>
                     )}
 
-                    {currentStep === 9 && (
+                    {currentStep === 10 && (
                         <div className="space-y-6">
                             <div className="rounded-lg border border-gray-200 bg-white p-6 shadow-sm">
                                 <h3 className="text-sm font-semibold text-gray-900">Report style</h3>
