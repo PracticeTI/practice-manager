@@ -1,5 +1,10 @@
 export const FCA_LANGUAGE_MANIFEST_VERSION = 2
 
+/** Caps for a per-domain override, so one stored value cannot flood every section prompt. */
+export const FCA_LANGUAGE_MANIFEST_MAX_STEMS_PER_SECTION = 6
+export const FCA_LANGUAGE_MANIFEST_MAX_STEM_CHARS = 400
+export const FCA_LANGUAGE_MANIFEST_MAX_TAG_CHARS = 40
+
 // De-identified, section-scoped language stems used as optional style guidance.
 export const FCA_LANGUAGE_MANIFEST = {
     version: FCA_LANGUAGE_MANIFEST_VERSION,
@@ -161,4 +166,105 @@ export const FCA_LANGUAGE_MANIFEST = {
             },
         ],
     },
+}
+
+function normalizeStemText(value) {
+    if (typeof value !== 'string') return ''
+    return value.replace(/\s+/g, ' ').trim().slice(0, FCA_LANGUAGE_MANIFEST_MAX_STEM_CHARS)
+}
+
+function normalizeStemTags(value) {
+    const source = Array.isArray(value) ? value : typeof value === 'string' ? value.split(',') : []
+    const tags = []
+    for (const entry of source) {
+        const tag = String(entry || '').trim().replace(/\s+/g, '-').toLowerCase().slice(0, FCA_LANGUAGE_MANIFEST_MAX_TAG_CHARS)
+        if (tag && !tags.includes(tag)) tags.push(tag)
+    }
+    return tags
+}
+
+function normalizeStem(item, sectionId, index) {
+    if (typeof item === 'string') {
+        const text = normalizeStemText(item)
+        return text ? { id: `${sectionId}-domain-${index + 1}`, tags: [], text } : null
+    }
+
+    if (!item || typeof item !== 'object' || Array.isArray(item)) return null
+
+    const text = normalizeStemText(item.text)
+    if (!text) return null
+
+    return {
+        id: String(item.id || '').trim() || `${sectionId}-domain-${index + 1}`,
+        tags: normalizeStemTags(item.tags),
+        text,
+    }
+}
+
+/**
+ * Normalise a stored per-domain language manifest override.
+ *
+ * Only the stems for a section are replaced, never merged: a practice that rejects a built-in stem
+ * has to be able to drop it. A section key that is present but empty therefore means "no approved
+ * stems for this section", which suppresses the built-in ones. Sections the override does not name
+ * keep the built-in stems. Returns `null` when nothing usable was stored, so callers can treat the
+ * built-in manifest as the default.
+ */
+export function normalizeFcaLanguageManifestOverride(input) {
+    if (!input || typeof input !== 'object' || Array.isArray(input)) return null
+
+    const rawSections = input.sections && typeof input.sections === 'object' && !Array.isArray(input.sections)
+        ? input.sections
+        : {}
+
+    const sections = {}
+    for (const [rawSectionId, rawStems] of Object.entries(rawSections)) {
+        const sectionId = String(rawSectionId || '').trim()
+        if (!sectionId || !Array.isArray(rawStems)) continue
+
+        const stems = rawStems
+            .map((item, index) => normalizeStem(item, sectionId, index))
+            .filter(Boolean)
+            .slice(0, FCA_LANGUAGE_MANIFEST_MAX_STEMS_PER_SECTION)
+
+        sections[sectionId] = stems
+    }
+
+    const sectionIds = Object.keys(sections)
+    if (sectionIds.length === 0) return null
+
+    const version = Number.parseInt(String(input.version ?? ''), 10)
+
+    return {
+        version: Number.isFinite(version) && version > 0 ? version : FCA_LANGUAGE_MANIFEST_VERSION,
+        sections,
+    }
+}
+
+/**
+ * The manifest a report is actually written against: the built-in approved stems with any
+ * per-domain override applied section by section.
+ *
+ * @returns {{ version: number, sections: Record<string, Array<{ id: string, tags: string[], text: string }>>, source: 'builtin' | 'domain-override', overriddenSections: string[] }}
+ */
+export function resolveFcaLanguageManifest(override) {
+    const normalized = normalizeFcaLanguageManifestOverride(override)
+
+    if (!normalized) {
+        return {
+            version: FCA_LANGUAGE_MANIFEST.version,
+            sections: FCA_LANGUAGE_MANIFEST.sections,
+            source: 'builtin',
+            overriddenSections: [],
+        }
+    }
+
+    return {
+        // The version always reports the built-in manifest the override was written against, so a
+        // stale override stays visible instead of masking a later manifest revision.
+        version: FCA_LANGUAGE_MANIFEST.version,
+        sections: { ...FCA_LANGUAGE_MANIFEST.sections, ...normalized.sections },
+        source: 'domain-override',
+        overriddenSections: Object.keys(normalized.sections),
+    }
 }

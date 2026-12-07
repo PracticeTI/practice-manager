@@ -33,7 +33,11 @@ import {
     TEMPLATE_MODE_MARKDOWN,
 } from '@/lib/reportTemplatePolicies'
 import { isTemplateLibraryTemplate } from '@/lib/templateLibrary'
-import { FCA_LANGUAGE_MANIFEST } from '@/lib/fcaLanguageManifest'
+import {
+    FCA_LANGUAGE_MANIFEST,
+    FCA_LANGUAGE_MANIFEST_VERSION,
+    normalizeFcaLanguageManifestOverride,
+} from '@/lib/fcaLanguageManifest'
 import { readStoredDefaultDomain } from '@/lib/defaultDomainPreference'
 
 const DEFAULT_REPORT_TYPE = {
@@ -1222,11 +1226,13 @@ function normalizeFcaPromptConfig(input) {
         }).filter(([, value]) => value !== null))
         : {}
     const globalMinWords = Number.parseInt(String(source.minWords || source.minimumWords || '').trim(), 10)
+    const languageManifest = normalizeFcaLanguageManifestOverride(source.languageManifest)
     return {
         systemPromptTemplate: String(source.systemPromptTemplate || '').trim() || FCA_OPENAI_SYSTEM_PROMPT_TEMPLATE_DEFAULT,
         userPromptTemplate: String(source.userPromptTemplate || '').trim() || FCA_OPENAI_USER_PROMPT_TEMPLATE_DEFAULT,
         minWords: Number.isFinite(globalMinWords) && globalMinWords > 0 ? globalMinWords : null,
         sectionMinWords: Object.keys(sectionMinWords).length > 0 ? sectionMinWords : {},
+        ...(languageManifest ? { languageManifest } : {}),
     }
 }
 
@@ -1239,6 +1245,205 @@ function normalizeReportTypeConfig(input, reportTypeId = '') {
     }
 
     return normalized
+}
+
+function languageManifestSections(manifest) {
+    const sections = manifest?.sections
+    return sections && typeof sections === 'object' && !Array.isArray(sections) ? sections : {}
+}
+
+function cloneLanguageStems(stems) {
+    return (Array.isArray(stems) ? stems : []).map((stem) => ({
+        id: String(stem?.id || '').trim(),
+        tags: Array.isArray(stem?.tags) ? [...stem.tags] : [],
+        text: String(stem?.text || ''),
+    }))
+}
+
+/** Raw read/write helpers: values are only normalised when the settings are saved. */
+function setLanguageManifestSection(manifest, sectionId, stems) {
+    return {
+        version: Number(manifest?.version) > 0 ? Number(manifest.version) : FCA_LANGUAGE_MANIFEST_VERSION,
+        sections: {
+            ...languageManifestSections(manifest),
+            [sectionId]: Array.isArray(stems) ? stems : [],
+        },
+    }
+}
+
+function removeLanguageManifestSection(manifest, sectionId) {
+    const sections = { ...languageManifestSections(manifest) }
+    delete sections[sectionId]
+    if (Object.keys(sections).length === 0) return null
+    return {
+        version: Number(manifest?.version) > 0 ? Number(manifest.version) : FCA_LANGUAGE_MANIFEST_VERSION,
+        sections,
+    }
+}
+
+function buildFcaPromptConfigWithLanguageManifest(config, nextManifest) {
+    const baseConfig = config && typeof config === 'object' ? config : {}
+    const promptConfig = baseConfig.fcaPromptConfig && typeof baseConfig.fcaPromptConfig === 'object'
+        ? { ...baseConfig.fcaPromptConfig }
+        : {}
+    if (nextManifest) {
+        promptConfig.languageManifest = nextManifest
+    } else {
+        delete promptConfig.languageManifest
+    }
+    return { ...baseConfig, fcaPromptConfig: promptConfig }
+}
+
+function FcaLanguageManifestEditor({ manifest, domainLabel, onChange }) {
+    const overriddenSections = languageManifestSections(manifest)
+    const overriddenCount = Object.keys(overriddenSections).length
+
+    return (
+        <div className="mt-3 rounded-md border border-gray-200 bg-white p-3">
+            <div className="flex items-center justify-between gap-2">
+                <p className="text-xs font-semibold uppercase tracking-wide text-gray-700">Approved language stems</p>
+                <p className="text-[11px] text-gray-500">Manifest version {FCA_LANGUAGE_MANIFEST_VERSION}</p>
+            </div>
+            <p className="mt-2 text-xs text-gray-500">
+                Stems are optional style guidance during FCA section generation. Domain stems replace the approved stems for the
+                sections they are set on; every other section keeps the approved stems.
+                {overriddenCount > 0
+                    ? ` ${domainLabel || 'This domain'} overrides ${overriddenCount} section${overriddenCount === 1 ? '' : 's'}.`
+                    : ` ${domainLabel || 'This domain'} currently uses the approved stems.`}
+            </p>
+            <div className="mt-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2">
+                <p className="text-[11px] font-semibold uppercase tracking-wide text-amber-800">Prompt guardrails</p>
+                <ul className="mt-1 space-y-1 text-[11px] text-amber-900">
+                    <li>• Do not copy approved stems verbatim.</li>
+                    <li>• Do not reuse generic template phrases such as “The purpose of this assessment”.</li>
+                    <li>• Prefer fresh, section-specific wording based on the supplied evidence.</li>
+                </ul>
+            </div>
+            <div className="mt-3 space-y-3">
+                {FCA_SECTION_DEFAULTS.map((section) => {
+                    const approvedStems = Array.isArray(FCA_LANGUAGE_MANIFEST.sections?.[section.id])
+                        ? FCA_LANGUAGE_MANIFEST.sections[section.id]
+                        : []
+                    const isOverridden = Array.isArray(overriddenSections[section.id])
+                    const stems = isOverridden ? overriddenSections[section.id] : approvedStems
+
+                    return (
+                        <div key={section.id} className="rounded-md border border-gray-200 bg-gray-50 px-3 py-2">
+                            <div className="flex items-start justify-between gap-2">
+                                <div>
+                                    <p className="text-xs font-medium text-gray-800">{section.title}</p>
+                                    {isOverridden && (
+                                        <p className="mt-0.5 text-[11px] text-teal-700">Domain stems replace the approved stems for this section.</p>
+                                    )}
+                                </div>
+                                {isOverridden ? (
+                                    <button
+                                        type="button"
+                                        onClick={() => onChange(removeLanguageManifestSection(manifest, section.id))}
+                                        className="shrink-0 rounded-md border border-gray-300 bg-white px-2 py-1 text-[11px] font-medium text-gray-700 hover:bg-gray-50"
+                                    >
+                                        Use approved stems
+                                    </button>
+                                ) : (
+                                    <button
+                                        type="button"
+                                        onClick={() => onChange(setLanguageManifestSection(manifest, section.id, cloneLanguageStems(approvedStems)))}
+                                        className="shrink-0 rounded-md border border-gray-300 bg-white px-2 py-1 text-[11px] font-medium text-gray-700 hover:bg-gray-50"
+                                    >
+                                        Edit domain stems
+                                    </button>
+                                )}
+                            </div>
+                            {stems.length === 0 ? (
+                                <p className="mt-1 text-[11px] text-gray-500">
+                                    {isOverridden
+                                        ? 'No domain stems: this section is generated without approved stem guidance.'
+                                        : 'No approved stems configured for this section.'}
+                                </p>
+                            ) : (
+                                <ul className="mt-2 space-y-2">
+                                    {stems.map((stem, stemIndex) => (
+                                        <li key={String(stem?.id || `${section.id}-stem-${stemIndex + 1}`)} className="rounded border border-gray-200 bg-white px-2.5 py-2">
+                                            {isOverridden ? (
+                                                <>
+                                                    <textarea
+                                                        value={String(stem?.text || '')}
+                                                        rows={2}
+                                                        onChange={(event) => {
+                                                            const nextStems = stems.map((item, index) => (
+                                                                index === stemIndex ? { ...item, text: event.target.value } : item
+                                                            ))
+                                                            onChange(setLanguageManifestSection(manifest, section.id, nextStems))
+                                                        }}
+                                                        className="w-full rounded-md border border-gray-300 px-2 py-1 text-xs"
+                                                    />
+                                                    <div className="mt-1 flex items-center gap-2">
+                                                        <input
+                                                            type="text"
+                                                            value={Array.isArray(stem?.tags) ? stem.tags.join(', ') : String(stem?.tags || '')}
+                                                            onChange={(event) => {
+                                                                const nextStems = stems.map((item, index) => (
+                                                                    index === stemIndex ? { ...item, tags: event.target.value } : item
+                                                                ))
+                                                                onChange(setLanguageManifestSection(manifest, section.id, nextStems))
+                                                            }}
+                                                            placeholder="tags (comma-separated)"
+                                                            className="w-full rounded-md border border-gray-300 px-2 py-1 text-[11px]"
+                                                        />
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => onChange(setLanguageManifestSection(
+                                                                manifest,
+                                                                section.id,
+                                                                stems.filter((_item, index) => index !== stemIndex)
+                                                            ))}
+                                                            className="shrink-0 rounded-md border border-gray-300 bg-white px-2 py-1 text-[11px] font-medium text-gray-700 hover:bg-gray-50"
+                                                        >
+                                                            Remove
+                                                        </button>
+                                                    </div>
+                                                </>
+                                            ) : (
+                                                <>
+                                                    <p className="text-xs text-gray-800">{String(stem?.text || '')}</p>
+                                                    <p className="mt-1 text-[11px] text-gray-500">
+                                                        Tags: {Array.isArray(stem?.tags) && stem.tags.length > 0 ? stem.tags.join(', ') : 'none'}
+                                                    </p>
+                                                </>
+                                            )}
+                                        </li>
+                                    ))}
+                                </ul>
+                            )}
+                            {isOverridden && (
+                                <button
+                                    type="button"
+                                    onClick={() => onChange(setLanguageManifestSection(manifest, section.id, [
+                                        ...stems,
+                                        { id: generateId(`${section.id}-stem`), tags: [], text: '' },
+                                    ]))}
+                                    className="mt-2 rounded-md border border-gray-300 bg-white px-2 py-1 text-[11px] font-medium text-gray-700 hover:bg-gray-50"
+                                >
+                                    Add stem
+                                </button>
+                            )}
+                        </div>
+                    )
+                })}
+            </div>
+            {overriddenCount > 0 && (
+                <div className="mt-3 flex justify-end">
+                    <button
+                        type="button"
+                        onClick={() => onChange(null)}
+                        className="rounded-md border border-gray-300 bg-white px-2.5 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-50"
+                    >
+                        Reset all language overrides
+                    </button>
+                </div>
+            )}
+        </div>
+    )
 }
 
 function normalizeSettings(input) {
@@ -3253,45 +3458,13 @@ export default function ReportSettingsPage() {
                                                 )}
 
                                                 {fcaPromptModalTab === 'language' && (
-                                                    <div className="mt-3 rounded-md border border-gray-200 bg-white p-3">
-                                                        <div className="flex items-center justify-between gap-2">
-                                                            <p className="text-xs font-semibold uppercase tracking-wide text-gray-700">Approved language manifest</p>
-                                                            <p className="text-[11px] text-gray-500">Version {String(FCA_LANGUAGE_MANIFEST?.version || '')}</p>
-                                                        </div>
-                                                        <p className="mt-2 text-xs text-gray-500">Read-only stems and guardrails are used as optional style guidance during FCA section generation.</p>
-                                                        <div className="mt-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2">
-                                                            <p className="text-[11px] font-semibold uppercase tracking-wide text-amber-800">Prompt guardrails</p>
-                                                            <ul className="mt-1 space-y-1 text-[11px] text-amber-900">
-                                                                <li>• Do not copy approved stems verbatim.</li>
-                                                                <li>• Do not reuse generic template phrases such as “The purpose of this assessment”.</li>
-                                                                <li>• Prefer fresh, section-specific wording based on the supplied evidence.</li>
-                                                            </ul>
-                                                        </div>
-                                                        <div className="mt-3 space-y-3">
-                                                            {FCA_SECTION_DEFAULTS.map((section) => {
-                                                                const snippets = Array.isArray(FCA_LANGUAGE_MANIFEST?.sections?.[section.id])
-                                                                    ? FCA_LANGUAGE_MANIFEST.sections[section.id]
-                                                                    : []
-                                                                return (
-                                                                    <div key={section.id} className="rounded-md border border-gray-200 bg-gray-50 px-3 py-2">
-                                                                        <p className="text-xs font-medium text-gray-800">{section.title}</p>
-                                                                        {snippets.length === 0 ? (
-                                                                            <p className="mt-1 text-[11px] text-gray-500">No approved stems configured for this section.</p>
-                                                                        ) : (
-                                                                            <ul className="mt-2 space-y-2">
-                                                                                {snippets.map((snippet, snippetIndex) => (
-                                                                                    <li key={String(snippet?.id || `${section.id}-snippet-${snippetIndex + 1}`)} className="rounded border border-gray-200 bg-white px-2.5 py-2">
-                                                                                        <p className="text-xs text-gray-800">{String(snippet?.text || '')}</p>
-                                                                                        <p className="mt-1 text-[11px] text-gray-500">Tags: {Array.isArray(snippet?.tags) && snippet.tags.length > 0 ? snippet.tags.join(', ') : 'none'}</p>
-                                                                                    </li>
-                                                                                ))}
-                                                                            </ul>
-                                                                        )}
-                                                                    </div>
-                                                                )
-                                                            })}
-                                                        </div>
-                                                    </div>
+                                                    <FcaLanguageManifestEditor
+                                                        manifest={type?.config?.fcaPromptConfig?.languageManifest || null}
+                                                        domainLabel={activeDomain}
+                                                        onChange={(nextManifest) => updateReportType(type.id, {
+                                                            config: buildFcaPromptConfigWithLanguageManifest(type?.config, nextManifest),
+                                                        })}
+                                                    />
                                                 )}
 
                                                 <div className="mt-3 flex justify-end">

@@ -10,7 +10,8 @@
     "./enqueue": "./src/enqueue.js",
     "./queues": "./src/queues.js",
     "./read": "./src/read.js",
-    "./workerRunAuth": "./src/jobs/workerRunAuth.js"
+    "./workerRunAuth": "./src/jobs/workerRunAuth.js",
+    "./fcaLanguageManifest": "./src/jobs/fcaLanguageManifest.js"
   },
   "engines": {
     "node": ">=22.13.0 <23 || >=24"

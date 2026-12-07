@@ -21,6 +21,7 @@ import {
 	normalizeReportTypeTemplateSettings,
 	validateReportTypeTemplateBindings,
 } from '@/lib/reportTemplatePolicies'
+import { normalizeFcaLanguageManifestOverride } from '@/lib/fcaLanguageManifest'
 
 const DEFAULT_REPORT_TYPE = {
 	id: 'general-progress',
@@ -160,11 +161,16 @@ function normalizeFcaPromptConfig(input) {
 		}).filter(([, value]) => value !== null))
 		: {}
 
+	const languageManifest = normalizeFcaLanguageManifestOverride(source.languageManifest)
+
 	return {
 		systemPromptTemplate,
 		userPromptTemplate,
 		minWords: Number.isFinite(minWords) && minWords > 0 ? minWords : null,
 		sectionMinWords,
+		// Absent means the domain uses the built-in approved stems; a stored override replaces the
+		// stems for the sections it names.
+		...(languageManifest ? { languageManifest } : {}),
 	}
 }
 

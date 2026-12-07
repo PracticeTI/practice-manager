@@ -1,4 +1,4 @@
-import { FCA_LANGUAGE_MANIFEST } from './fcaLanguageManifest.js'
+import { FCA_LANGUAGE_MANIFEST, resolveFcaLanguageManifest } from './fcaLanguageManifest.js'
 import { resolveFcaReferenceGuidance, FCA_REFERENCE_GUIDANCE_TEXT, FCA_REFERENCE_SOURCES } from './fcaReferenceGuidance.js'
 import { resolveAnalystCapturedDocumentIds, suppressAnalystScopedAttachments } from './fcaAnalysisScope.js'
 import { deidentifyLlmText, restoreIdentityInText } from '../privacy/index.js'
@@ -1022,11 +1022,11 @@ function validateManifest(manifest) {
     return true
 }
 
-function selectManifestSnippets({ sectionId, profileTags, maxSnippets = 2 }) {
-    if (!validateManifest(FCA_LANGUAGE_MANIFEST)) return []
+function selectManifestSnippets({ sectionId, profileTags, manifest = FCA_LANGUAGE_MANIFEST, maxSnippets = 2 }) {
+    if (!validateManifest(manifest)) return []
 
-    const candidates = Array.isArray(FCA_LANGUAGE_MANIFEST.sections?.[sectionId])
-        ? FCA_LANGUAGE_MANIFEST.sections[sectionId]
+    const candidates = Array.isArray(manifest.sections?.[sectionId])
+        ? manifest.sections[sectionId]
         : []
 
     if (candidates.length === 0) return []
@@ -1819,6 +1819,9 @@ export async function generateFcaReportDraft({
     const style = resolveFcaStyleForReport(builderFormData)
     const steeringNotes = resolveFcaSteeringNotes(builderFormData)
     const promptConfig = reportTypeConfig?.fcaPromptConfig
+    // Approved stems are the built-in manifest unless the domain stored its own, in which case the
+    // override replaces the stems for the sections it names.
+    const languageManifest = resolveFcaLanguageManifest(promptConfig?.languageManifest)
     // A document whose recorded specifics the analysis captured is represented in the corpus by that
     // finding, so its raw text is dropped rather than counted twice. A document the analyst merely
     // read - findings but no recorded detail - keeps its text: dropping it would lose the measures
@@ -1856,7 +1859,11 @@ export async function generateFcaReportDraft({
     const usageTotals = { inputTokens: 0, outputTokens: 0, totalTokens: 0, costUsd: 0, reasoningTokens: 0, calls: 0 }
 
     const writeSection = async ({ section, evidenceLines, sectionDigests }) => {
-        const snippets = selectManifestSnippets({ sectionId: section.id, profileTags: evidenceMap.profileTags })
+        const snippets = selectManifestSnippets({
+            sectionId: section.id,
+            profileTags: evidenceMap.profileTags,
+            manifest: languageManifest,
+        })
         // Applied here rather than in the corpus so both writers - model and heuristic - quote the
         // practice by name.
         const practiceEvidenceLines = (Array.isArray(evidenceLines) ? evidenceLines : [])
@@ -1966,7 +1973,9 @@ export async function generateFcaReportDraft({
         markdown,
         meta: {
             blueprintVersion: 1,
-            manifestVersion: Number(FCA_LANGUAGE_MANIFEST.version || 0),
+            manifestVersion: Number(languageManifest.version || 0),
+            manifestSource: languageManifest.source,
+            manifestOverriddenSections: languageManifest.overriddenSections,
             adapter: useModel ? `${providerLabel}-with-heuristic-fallback` : 'heuristic-only',
             sectionDiagnostics,
             profileTags: evidenceMap.profileTags,
