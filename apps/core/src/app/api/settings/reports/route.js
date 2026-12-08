@@ -22,6 +22,7 @@ import {
 	validateReportTypeTemplateBindings,
 } from '@/lib/reportTemplatePolicies'
 import { normalizeFcaLanguageManifestOverride } from '@/lib/fcaLanguageManifest'
+import { ASSESSMENT_TEMPLATE_AGENT_KEYS, normalizeAssessmentTemplates } from '@/lib/assessmentTemplates'
 import { FCA_VOICE_PROMPT_DEFAULT } from '@/lib/fcaPromptDefaults'
 
 const DEFAULT_REPORT_TYPE = {
@@ -278,6 +279,8 @@ function buildResponseSettings(payload, providerModelsCatalog = null) {
 	return {
 		reportTypes,
 		templates,
+		// One practice-wide template per assessment drafter, overridable per participant.
+		assessmentTemplates: normalizeAssessmentTemplates(payload?.assessmentTemplates),
 		strictTemplatePolicies: getStrictTemplatePolicies(),
 		config: {
 			...config,
@@ -319,6 +322,7 @@ export async function GET(request) {
 			reportTypes: stored?.settings?.reportTypes,
 			templates: stored?.templates,
 			config: stored?.settings?.config,
+			assessmentTemplates: stored?.settings?.assessmentTemplates,
 		}, catalog?.models)
 
 		return NextResponse.json({ success: true, settings })
@@ -370,17 +374,29 @@ export async function PATCH(request) {
 			)
 		}
 		const config = normalizeConfig(incoming.config, reportTypes, existingConfig.aimlApiKey, catalog?.models)
+		const assessmentTemplates = normalizeAssessmentTemplates(incoming.assessmentTemplates)
+		const missingTemplates = ASSESSMENT_TEMPLATE_AGENT_KEYS
+			.map((key) => assessmentTemplates[key])
+			.filter((id) => id && !templatesForValidation.some((template) => String(template?.id || '').trim() === id))
+		if (missingTemplates.length > 0) {
+			return NextResponse.json(
+				{ error: `Assessment templates are not in this practice's library: ${missingTemplates.join(', ')}` },
+				{ status: 400 }
+			)
+		}
 
 		const persisted = await writeReportSettingsForDomain(domain, {
 			reportTypes,
 			templates,
 			config,
+			assessmentTemplates,
 		})
 
 		const settings = buildResponseSettings({
 			reportTypes: persisted?.settings?.reportTypes,
 			templates: await mergeLibraryTemplates(domain, persisted?.templates),
 			config: persisted?.settings?.config,
+			assessmentTemplates: persisted?.settings?.assessmentTemplates,
 		}, catalog?.models)
 
 		return NextResponse.json({ success: true, settings })

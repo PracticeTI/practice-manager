@@ -33,6 +33,7 @@ import {
     TEMPLATE_MODE_MARKDOWN,
 } from '@/lib/reportTemplatePolicies'
 import { isTemplateLibraryTemplate } from '@/lib/templateLibrary'
+import { ASSESSMENT_TEMPLATE_AGENTS, normalizeAssessmentTemplates } from '@/lib/assessmentTemplates'
 import {
     FCA_SECTION_DEFAULTS,
     FcaPromptSetupModal,
@@ -1275,6 +1276,7 @@ function normalizeSettings(input) {
         strictTemplatePolicies: policyOptions,
         reportTypes,
         templates,
+        assessmentTemplates: normalizeAssessmentTemplates(candidate.assessmentTemplates),
         config: {
             defaultReportTypeId: knownTypeIds.has(requestedDefault) ? requestedDefault : reportTypes[0].id,
             includeSourceNotesByDefault: candidate?.config?.includeSourceNotesByDefault !== false,
@@ -3029,6 +3031,41 @@ export default function ReportSettingsPage() {
                                     />
                                 )}
                             </article>
+                        ))}
+                    </div>
+                </section>
+
+                {/* Which instrument template each drafter fills in. A participant's own agent
+                    settings can still override this for a funder-specific variant. */}
+                <section className="rounded-lg border border-gray-200 bg-white p-6 shadow-sm">
+                    <h2 className="text-lg font-semibold text-gray-900">Assessment templates</h2>
+                    <p className="mt-1 text-xs text-gray-600">
+                        The template each drafter fills in for every participant. Leave a drafter unset and the report builder asks
+                        which template to use the first time that agent is asked for an assessment.
+                    </p>
+                    <div className="mt-3 grid gap-3 sm:grid-cols-3">
+                        {ASSESSMENT_TEMPLATE_AGENTS.map((agent) => (
+                            <label key={agent.key} className="block">
+                                <span className="text-xs font-medium text-gray-700">{agent.label}</span>
+                                <select
+                                    value={normalizeAssessmentTemplates(settings.assessmentTemplates)[agent.key]}
+                                    onChange={(event) => setSettings((prev) => ({
+                                        ...prev,
+                                        assessmentTemplates: {
+                                            ...normalizeAssessmentTemplates(prev.assessmentTemplates),
+                                            [agent.key]: event.target.value,
+                                        },
+                                    }))}
+                                    className="mt-1 w-full rounded-md border border-gray-300 bg-white px-3 py-2 text-sm"
+                                >
+                                    <option value="">No template</option>
+                                    {settings.templates.map((template) => (
+                                        <option key={template.id} value={template.id}>
+                                            {template.name || `Template ${template.id}`}
+                                        </option>
+                                    ))}
+                                </select>
+                            </label>
                         ))}
                     </div>
                 </section>

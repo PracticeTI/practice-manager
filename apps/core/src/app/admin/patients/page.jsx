@@ -135,6 +135,8 @@ function PatientModal({
     onLoadPatientFileObjectives,
     analysisEvidenceFileId,
     analysisEvidenceError,
+    analysisEvidenceScopeDirty,
+    onClearAnalysisEvidenceScopeDirty,
     onToggleAnalysisEvidenceFile,
     billingRecords,
     billingLoading,
@@ -157,6 +159,7 @@ function PatientModal({
     onAddBillingRecord,
     onDeleteBillingRecord,
     transcriptionRecords,
+    practiceAssessmentTemplates,
     reportTemplates,
     reportTemplatesError,
     transcriptionLoading,
@@ -258,6 +261,22 @@ function PatientModal({
     const [equipmentSuggestionMenuIndex, setEquipmentSuggestionMenuIndex] = useState(null)
     const [equipmentSuggestionResettingIndex, setEquipmentSuggestionResettingIndex] = useState(null)
     const openedCurrentReportFromQueryRef = useRef(false)
+
+    const closeAgentSettings = useCallback(async () => {
+        if (openAgentSettingsKey === 'analyst' && analysisEvidenceScopeDirty) {
+            const shouldRun = window.confirm(
+                'The FCA Analyst document selection has changed. Run the analysis now? Select Cancel to close without running.'
+            )
+            if (shouldRun) {
+                const queued = await onRerunAnalysis?.()
+                if (queued !== true) return
+            } else {
+                onClearAnalysisEvidenceScopeDirty?.()
+            }
+        }
+
+        setOpenAgentSettingsKey('')
+    }, [analysisEvidenceScopeDirty, onClearAnalysisEvidenceScopeDirty, onRerunAnalysis, openAgentSettingsKey])
 
     const sourcingPracticeName = String(domainDisplayName || '').trim() || activeDomain
     const sourcingReplyToEmail = String(domainSourcingReplyTo || '').trim()
@@ -496,13 +515,14 @@ function PatientModal({
 
         const handleKeyDown = (event) => {
             if (event.key === 'Escape') {
-                setOpenAgentSettingsKey('')
+                event.preventDefault()
+                void closeAgentSettings()
             }
         }
 
         window.addEventListener('keydown', handleKeyDown)
         return () => window.removeEventListener('keydown', handleKeyDown)
-    }, [openAgentSettingsKey])
+    }, [closeAgentSettings, openAgentSettingsKey])
 
     useEffect(() => {
         const agents = normalizePatientAgents(draft?.agents)
@@ -2256,6 +2276,8 @@ function PatientModal({
                             analysisConfig={analysisConfig}
                             analysisEvidenceError={analysisEvidenceError}
                             analysisEvidenceFileId={analysisEvidenceFileId}
+                            onCloseAgentSettings={closeAgentSettings}
+                            analysisRerunning={analysisRerunning}
                             analysisJobLoading={analysisJobLoading}
                             analysisJobStatus={analysisJobStatus}
                             billingConfig={billingConfig}
@@ -2288,6 +2310,7 @@ function PatientModal({
                             onChangeOverviewDob={onChangeOverviewDob}
                             onChangeOverviewName={onChangeOverviewName}
                             onChangeOverviewSuburb={onChangeOverviewSuburb}
+                            onRerunAnalysis={onRerunAnalysis}
                             onToggleAgent={onToggleAgent}
                             onToggleAnalysisEvidenceFile={onToggleAnalysisEvidenceFile}
                             openAgentSettingsKey={openAgentSettingsKey}
@@ -2299,6 +2322,7 @@ function PatientModal({
                             patientFilesLoading={patientFilesLoading}
                             quoteWriterConfig={quoteWriterConfig}
                             reportTemplates={reportTemplates}
+                            practiceAssessmentTemplates={practiceAssessmentTemplates}
                             reportTemplatesError={reportTemplatesError}
                             reportJobLoading={reportJobLoading}
                             reportJobStatus={reportJobStatus}
@@ -2887,6 +2911,7 @@ function PatientsPageContent() {
     const [patientAnalysisLoading, setPatientAnalysisLoading] = useState(false)
     const [patientAnalysisError, setPatientAnalysisError] = useState('')
     const [reportTemplates, setReportTemplates] = useState([])
+    const [practiceAssessmentTemplates, setPracticeAssessmentTemplates] = useState({})
     const [reportTemplatesError, setReportTemplatesError] = useState('')
     const [analysisDeleting, setAnalysisDeleting] = useState(false)
     const [analysisRerunning, setAnalysisRerunning] = useState(false)
@@ -2901,6 +2926,7 @@ function PatientsPageContent() {
     const [patientFilesError, setPatientFilesError] = useState('')
     const [analysisEvidenceFileId, setAnalysisEvidenceFileId] = useState('')
     const [analysisEvidenceError, setAnalysisEvidenceError] = useState('')
+    const [analysisEvidenceScopeDirtyPatientId, setAnalysisEvidenceScopeDirtyPatientId] = useState('')
     const [recorderSupported, setRecorderSupported] = useState(false)
     const [recorderReady, setRecorderReady] = useState(false)
     const [recorderPermission, setRecorderPermission] = useState('unknown')
@@ -3220,6 +3246,7 @@ function PatientsPageContent() {
                 throw new Error(data?.error || 'Failed to load assessment templates')
             }
             setReportTemplates(Array.isArray(data?.files) ? data.files : [])
+            setPracticeAssessmentTemplates(data?.assessmentTemplates && typeof data.assessmentTemplates === 'object' ? data.assessmentTemplates : {})
         } catch (error) {
             setReportTemplates([])
             setReportTemplatesError(error?.message || 'Failed to load assessment templates')
@@ -3986,10 +4013,11 @@ function PatientsPageContent() {
     // worker prompt, or a different AI model.
     const handleRerunAnalysis = useCallback(async () => {
         const patientId = String(draft?.id || '').trim()
-        if (!patientId || !activeDomain) return
+        if (!patientId || !activeDomain) return false
 
         setAnalysisRerunning(true)
         setPatientAnalysisError('')
+        setAnalysisEvidenceError('')
         try {
             const headers = await getAdminAuthHeaders()
             const response = await fetchWithTimeout('/api/database/patients/analysis', {
@@ -4004,9 +4032,14 @@ function PatientsPageContent() {
 
             setStatusMessage('Analysis queued. The FCA Analyst will run it on the domain\u2019s configured model.')
             setStatusTone('success')
+            setAnalysisEvidenceScopeDirtyPatientId('')
             await refreshAnalysisJobStatus(patientId, activeDomain)
+            return true
         } catch (error) {
-            setPatientAnalysisError(error?.message || 'Failed to queue analysis')
+            const message = error?.message || 'Failed to queue analysis'
+            setPatientAnalysisError(message)
+            setAnalysisEvidenceError(message)
+            return false
         } finally {
             setAnalysisRerunning(false)
         }
@@ -4145,9 +4178,8 @@ function PatientsPageContent() {
         }
     }, [activeDomain, draft, getAdminAuthHeaders, refreshPatientFiles])
 
-    // Moving a document in or out of the analyst's evidence scope changes what the analyst reads,
-    // so the API re-runs the analysis as part of the same request. The flag is written first, so a
-    // queueing failure is reported as a notice rather than as a failed toggle.
+    // Scope changes are saved without queueing. The settings panel lets the clinician select all
+    // desired documents first, then explicitly start one analyst run.
     const toggleAnalysisEvidenceFile = useCallback(async (file, nextValue) => {
         const fileId = String(file?.id || '').trim()
         const patientId = String(draft?.id || '').trim()
@@ -4160,22 +4192,19 @@ function PatientsPageContent() {
             const response = await fetchWithTimeout(`/api/database/patient-files/${encodeURIComponent(fileId)}`, {
                 method: 'PATCH',
                 headers: { ...headers, 'Content-Type': 'application/json' },
-                body: JSON.stringify({ domain: activeDomain, analysis_evidence: nextValue }),
+                body: JSON.stringify({
+                    domain: activeDomain,
+                    analysis_evidence: nextValue,
+                    queue_analysis: false,
+                }),
             })
             const data = await response.json().catch(() => ({}))
             if (!response.ok) throw new Error(data?.error || 'Failed to update analyst scope')
 
             await refreshPatientFiles(patientId, activeDomain)
 
-            if (data?.queueError) {
-                setAnalysisEvidenceError(`Scope saved, but the analyst re-run could not be queued: ${data.queueError}`)
-                return
-            }
-            setStatusMessage(
-                data?.analysisQueued
-                    ? 'Analyst scope updated. The analysis will re-run with the current documents.'
-                    : 'Analyst scope updated.'
-            )
+            setAnalysisEvidenceScopeDirtyPatientId(patientId)
+            setStatusMessage('Analyst scope updated. Run the analysis when your selection is complete.')
             setStatusTone('success')
         } catch (error) {
             setAnalysisEvidenceError(error?.message || 'Failed to update analyst scope')
@@ -6267,6 +6296,11 @@ function PatientsPageContent() {
                 onLoadPatientFileObjectives={loadPatientFileObjectives}
                 analysisEvidenceFileId={analysisEvidenceFileId}
                 analysisEvidenceError={analysisEvidenceError}
+                analysisEvidenceScopeDirty={
+                    Boolean(draft?.id)
+                    && analysisEvidenceScopeDirtyPatientId === String(draft.id)
+                }
+                onClearAnalysisEvidenceScopeDirty={() => setAnalysisEvidenceScopeDirtyPatientId('')}
                 onToggleAnalysisEvidenceFile={toggleAnalysisEvidenceFile}
                 billingRecords={billingRecords}
                 billingLoading={billingLoading}
@@ -6317,6 +6351,7 @@ function PatientsPageContent() {
                 onAddBillingRecord={handleAddBillingRecord}
                 onDeleteBillingRecord={handleDeleteBillingRecord}
                 transcriptionRecords={transcriptionRecords}
+                practiceAssessmentTemplates={practiceAssessmentTemplates}
                 reportTemplates={reportTemplates}
                 reportTemplatesError={reportTemplatesError}
                 transcriptionLoading={transcriptionLoading}

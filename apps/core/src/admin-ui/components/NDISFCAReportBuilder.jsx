@@ -19,6 +19,7 @@ import { FCA_USER_PROMPT_TEMPLATE_DEFAULT, FCA_VOICE_PROMPT_DEFAULT } from '@/li
 import { FcaPromptSettingsDialog } from '@/admin-ui/components/FcaPromptSetupModal.jsx'
 import FcaReportContextModal from '@/admin-ui/components/FcaReportContextModal.jsx'
 import { buildFcaQueueSummary } from './fcaQueueSummary.js'
+import { WORKER_DEFINITIONS } from '@/lib/aiWorkers'
 import {
     buildFcaReferenceSourceMetadata,
     FCA_REFERENCE_DOCUMENTS,
@@ -78,12 +79,22 @@ const STEPS = [
 ]
 
 // The standardised assessments a report can quote. The drafts are transcript summaries in these
-// styles; the builder can also link or upload a score sheet from the participant's files.
+// styles, written by the matching drafter agent; the builder can also link or upload a score sheet
+// from the participant's files.
 const ASSESSMENT_INSTRUMENTS = [
-    { key: 'whodas', instrument: 'WHODAS 2.0', summaryStyle: 'whodas-draft', hint: 'WHO Disability Assessment Schedule' },
-    { key: 'cans', instrument: 'CANS', summaryStyle: 'cans-draft', hint: 'Care and Needs Scale' },
-    { key: 'fim', instrument: 'FIM', summaryStyle: 'fim-draft', hint: 'Functional Independence Measure' },
+    { key: 'whodas', instrument: 'WHODAS 2.0', summaryStyle: 'whodas-draft', workerKey: 'whodasBuilder', hint: 'WHO Disability Assessment Schedule' },
+    { key: 'cans', instrument: 'CANS', summaryStyle: 'cans-draft', workerKey: 'cansBuilder', hint: 'Care and Needs Scale' },
+    { key: 'fim', instrument: 'FIM', summaryStyle: 'fim-draft', workerKey: 'fimBuilder', hint: 'Functional Independence Measure' },
 ]
+
+/**
+ * The agent that writes an instrument's draft, named the way the practice sees it on the patient
+ * card, so a linked sheet says where it came from rather than only which instrument it is.
+ */
+function assessmentDraftAuthor(item) {
+    const worker = WORKER_DEFINITIONS.find((entry) => entry.key === item?.workerKey)
+    return worker?.label || `${item?.instrument || 'Assessment'} draft`
+}
 
 const ASSESSMENT_SHEET_MAX_CHARS = 8000
 
@@ -94,6 +105,13 @@ function describeAssessmentDraftTime(draft) {
     const date = new Date(created)
     if (Number.isNaN(date.getTime())) return ''
     return `${date.toLocaleDateString()}, ${date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`
+}
+
+/** When a draft was last written, in ms, so a refreshed draft can be told from the one before it. */
+function draftTimestamp(draft) {
+    const value = draft?.updatedAt || draft?.createdAt
+    const parsed = value ? new Date(value).getTime() : 0
+    return Number.isFinite(parsed) ? parsed : 0
 }
 
 /** The opening of a draft, so drafts written the same day can be told apart. */
@@ -1238,6 +1256,16 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
     const [assessmentStepLoadedFor, setAssessmentStepLoadedFor] = useState('')
     const [assessmentSheetsError, setAssessmentSheetsError] = useState('')
     const [assessmentSheetBusy, setAssessmentSheetBusy] = useState('')
+    // Which drafting request is in flight, and its result, keyed by instrument so the notice
+    // appears on the card it belongs to.
+    const [assessmentDraftBusy, setAssessmentDraftBusy] = useState('')
+    const [assessmentDraftNotices, setAssessmentDraftNotices] = useState({})
+    // A queued draft arrives later, so the step re-reads the drafts while one is outstanding.
+    const [assessmentDraftAwaiting, setAssessmentDraftAwaiting] = useState('')
+    const assessmentDraftAwaitingRef = useRef(null)
+    // Instrument whose template still needs choosing before its drafter can be asked.
+    const [assessmentTemplatePrompt, setAssessmentTemplatePrompt] = useState(null)
+    const [assessmentTemplateChoice, setAssessmentTemplateChoice] = useState('')
     // Which participant the file list was loaded for, so switching participant
     // inside an open builder refetches rather than showing the previous list.
     const [patientFilesLoadedFor, setPatientFilesLoadedFor] = useState('')
@@ -1962,6 +1990,24 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
             const drafts = (Array.isArray(data?.summaries) ? data.summaries : [])
                 .filter((row) => styles.has(String(row?.summaryStyle || '').trim()) && String(row?.summaryText || '').trim())
             setAssessmentDrafts(drafts)
+
+            // A drafting request the clinician made from this step has landed, so stop polling and
+            // say so on the card that asked for it. A re-draft updates the existing row rather
+            // than adding one, so the newest write time is the signal, not the draft count.
+            const awaiting = assessmentDraftAwaitingRef.current
+            if (awaiting?.style) {
+                const newest = drafts
+                    .filter((draft) => String(draft?.summaryStyle || '').trim() === awaiting.style)
+                    .reduce((latest, draft) => Math.max(latest, draftTimestamp(draft)), 0)
+                if (newest > Number(awaiting.baselineAt || 0)) {
+                    assessmentDraftAwaitingRef.current = null
+                    setAssessmentDraftAwaiting('')
+                    setAssessmentDraftNotices((prev) => ({
+                        ...prev,
+                        [awaiting.instrument]: { tone: 'success', message: 'The new assessment is ready to link.' },
+                    }))
+                }
+            }
         } catch (error) {
             setAssessmentDrafts([])
             setAssessmentSheetsError(error?.message || 'Failed to load assessment drafts')
@@ -1970,11 +2016,71 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
         }
     }, [getAttachmentRequestHeaders, patientId, queueDomain])
 
-    const linkAssessmentDraft = useCallback((instrument, draft) => {
-        const timeLabel = describeAssessmentDraftTime(draft)
-        setAssessmentSheet(instrument, {
-            instrument,
-            source: `${instrument} draft${timeLabel ? `, ${timeLabel}` : ''}`,
+    /**
+     * Asks one assessment drafter to draft again, for participants whose transcript arrived before
+     * the agent was switched on or whose draft was discarded outside the builder.
+     */
+    const requestAssessmentDraft = useCallback(async (item, options = {}) => {
+        if (!patientId || assessmentDraftBusy) return
+
+        setAssessmentDraftBusy(item.instrument)
+        setAssessmentDraftNotices((prev) => ({ ...prev, [item.instrument]: null }))
+        setAssessmentTemplatePrompt((prev) => (prev?.instrument === item.instrument ? null : prev))
+        try {
+            const headers = await getAttachmentRequestHeaders()
+            const response = await fetch('/api/database/patients/assessment-drafts', {
+                method: 'POST',
+                headers: { ...headers, 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    domain: queueDomain,
+                    patient_id: patientId,
+                    agent: item.workerKey,
+                    ...(options.templateId ? { templateId: options.templateId } : {}),
+                    ...(options.withoutTemplate ? { withoutTemplate: true } : {}),
+                }),
+            })
+            const data = await response.json().catch(() => ({}))
+            if (data?.code === 'template_required') {
+                // The drafter has no template to fill, so ask which one before spending a draft.
+                setAssessmentTemplateChoice('')
+                setAssessmentTemplatePrompt({
+                    instrument: item.instrument,
+                    message: data?.error || 'Choose a template for this practice.',
+                    templates: Array.isArray(data?.templates) ? data.templates : [],
+                })
+                return
+            }
+            if (!response.ok) throw new Error(data?.error || 'Failed to request an assessment')
+
+            setAssessmentDraftNotices((prev) => ({
+                ...prev,
+                [item.instrument]: { tone: 'info', message: String(data?.message || 'Requested.') },
+            }))
+
+            // Only wait when there is something to wait for: an in-flight draft or a blocked request
+            // already carries its own answer in the message.
+            if (Number(data?.queuedCount || 0) > 0) {
+                const baselineAt = assessmentDrafts
+                    .filter((draft) => String(draft?.summaryStyle || '').trim() === item.summaryStyle)
+                    .reduce((latest, draft) => Math.max(latest, draftTimestamp(draft)), 0)
+                assessmentDraftAwaitingRef.current = { style: item.summaryStyle, instrument: item.instrument, baselineAt }
+                setAssessmentDraftAwaiting(item.instrument)
+            }
+        } catch (error) {
+            setAssessmentDraftNotices((prev) => ({
+                ...prev,
+                [item.instrument]: { tone: 'error', message: error?.message || 'Failed to request an assessment' },
+            }))
+        } finally {
+            setAssessmentDraftBusy('')
+        }
+    }, [assessmentDraftBusy, assessmentDrafts, getAttachmentRequestHeaders, patientId, queueDomain])
+
+    const linkAssessmentDraft = useCallback((item, draft) => {        const timeLabel = describeAssessmentDraftTime(draft)
+        const author = assessmentDraftAuthor(item)
+        setAssessmentSheet(item.instrument, {
+            instrument: item.instrument,
+            source: [author, timeLabel].filter(Boolean).join(', '),
             content: String(draft?.summaryText || '').slice(0, ASSESSMENT_SHEET_MAX_CHARS),
         })
     }, [setAssessmentSheet])
@@ -2202,6 +2308,30 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
 
         return () => window.clearTimeout(timeoutId)
     }, [assessmentStepLoadedFor, currentStep, loadAssessmentDrafts, patientId])
+
+    // While a requested draft is being written, re-read the drafts so the clinician sees it arrive
+    // instead of guessing whether the request did anything.
+    useEffect(() => {
+        if (!assessmentDraftAwaiting || !patientId) return
+
+        let elapsedMs = 0
+        const intervalId = window.setInterval(() => {
+            elapsedMs += SUMMARY_POLL_INTERVAL_MS
+            if (elapsedMs > QUEUE_SUMMARY_WAIT_SECONDS * 1000) {
+                window.clearInterval(intervalId)
+                assessmentDraftAwaitingRef.current = null
+                setAssessmentDraftAwaiting('')
+                setAssessmentDraftNotices((prev) => ({
+                    ...prev,
+                    [assessmentDraftAwaiting]: { tone: 'info', message: 'Still drafting. Reopen this step to pick it up when it lands.' },
+                }))
+                return
+            }
+            loadAssessmentDrafts()
+        }, SUMMARY_POLL_INTERVAL_MS)
+
+        return () => window.clearInterval(intervalId)
+    }, [assessmentDraftAwaiting, loadAssessmentDrafts, patientId])
 
     // The transcripts step lists the participant's stored transcripts, so both the
     // transcript list and the FCA summary state are fetched the first time that step is opened.
@@ -3081,30 +3211,52 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
                                                     </div>
                                                 ) : (
                                                     <div className="mt-2 space-y-2">
-                                                        {drafts.length > 0 ? (
-                                                            <div className="space-y-1">
-                                                                {drafts.map((draft) => {
-                                                                    const timeLabel = describeAssessmentDraftTime(draft)
-                                                                    const gist = describeAssessmentDraftGist(draft)
+                                                        {drafts.length === 0 && (
+                                                            <p className="text-[11px] text-gray-500">No assessment from the {assessmentDraftAuthor(item)} for this participant yet.</p>
+                                                        )}
+
+                                                        {drafts.length === 1 && (
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => linkAssessmentDraft(item, drafts[0])}
+                                                                className="block w-full rounded-md border border-blue-300 bg-blue-50 px-2 py-1.5 text-left hover:bg-blue-100"
+                                                            >
+                                                                <span className="block text-xs font-medium text-blue-700">
+                                                                    Use the assessment from the {assessmentDraftAuthor(item)}
+                                                                </span>
+                                                                <span className="mt-0.5 block truncate text-[11px] font-normal text-blue-700/80">
+                                                                    {[describeAssessmentDraftTime(drafts[0]), describeAssessmentDraftGist(drafts[0])].filter(Boolean).join(' · ')}
+                                                                </span>
+                                                            </button>
+                                                        )}
+
+                                                        {/* More than one draft: a picker rather than a stack of buttons, which
+                                                            grows unbounded when a participant is summarised repeatedly. */}
+                                                        {drafts.length > 1 && (
+                                                            <select
+                                                                value=""
+                                                                disabled={busy}
+                                                                aria-label={`Choose an assessment from the ${assessmentDraftAuthor(item)} to link`}
+                                                                onChange={(event) => {
+                                                                    const index = Number(event.target.value)
+                                                                    event.target.value = ''
+                                                                    if (Number.isInteger(index) && drafts[index]) linkAssessmentDraft(item, drafts[index])
+                                                                }}
+                                                                className="w-full min-w-0 rounded-md border border-blue-300 bg-blue-50 px-2 py-1.5 text-xs font-medium text-blue-700 disabled:opacity-60"
+                                                            >
+                                                                <option value="">
+                                                                    {`Choose an assessment from the ${assessmentDraftAuthor(item)} (${drafts.length} available)`}
+                                                                </option>
+                                                                {drafts.map((draft, index) => {
+                                                                    const timeLabel = describeAssessmentDraftTime(draft) || 'Undated draft'
+                                                                    const gist = describeAssessmentDraftGist(draft, 70)
                                                                     return (
-                                                                        <button
-                                                                            key={draft.id}
-                                                                            type="button"
-                                                                            onClick={() => linkAssessmentDraft(item.instrument, draft)}
-                                                                            className="block w-full rounded-md border border-blue-300 bg-blue-50 px-2 py-1.5 text-left hover:bg-blue-100"
-                                                                        >
-                                                                            <span className="block text-xs font-medium text-blue-700">
-                                                                                Use the {item.instrument} draft{timeLabel ? ` from ${timeLabel}` : ''}
-                                                                            </span>
-                                                                            {gist && (
-                                                                                <span className="mt-0.5 block truncate text-[11px] font-normal text-blue-700/80">{gist}</span>
-                                                                            )}
-                                                                        </button>
+                                                                        <option key={draft?.id ?? index} value={String(index)}>
+                                                                            {gist ? `${timeLabel} · ${gist}` : timeLabel}
+                                                                        </option>
                                                                     )
                                                                 })}
-                                                            </div>
-                                                        ) : (
-                                                            <p className="text-[11px] text-gray-500">No {item.instrument} draft for this participant yet.</p>
+                                                            </select>
                                                         )}
 
                                                         <div className="flex flex-wrap items-center gap-2">
@@ -3145,6 +3297,90 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
                                                                 />
                                                             </label>
                                                         </div>
+
+                                                        {/* Drafts are queued when a transcript completes, so a participant whose
+                                                            transcript predates the agent being switched on has no draft to link.
+                                                            This asks the agent to run again from the builder. */}
+                                                        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-gray-200 pt-2">
+                                                            <p className="text-[11px] text-gray-500">
+                                                                {drafts.length > 0
+                                                                    ? `Ask for a newer assessment from the latest transcript.`
+                                                                    : `Ask the ${assessmentDraftAuthor(item)} to draft one from the latest transcript.`}
+                                                            </p>
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => requestAssessmentDraft(item)}
+                                                                disabled={!patientId || assessmentDraftBusy === item.instrument || assessmentDraftAwaiting === item.instrument}
+                                                                className="shrink-0 rounded-md border border-gray-300 bg-white px-2.5 py-1.5 text-[11px] font-medium text-gray-700 hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-60"
+                                                            >
+                                                                {assessmentDraftBusy === item.instrument
+                                                                    ? 'Asking...'
+                                                                    : assessmentDraftAwaiting === item.instrument
+                                                                        ? 'Drafting...'
+                                                                        : `Ask the ${assessmentDraftAuthor(item)}`}
+                                                            </button>
+                                                        </div>
+
+                                                        {/* No template linked anywhere yet: choose one for the practice, or
+                                                            accept the generic structure, before a draft is spent. */}
+                                                        {assessmentTemplatePrompt?.instrument === item.instrument && (
+                                                            <div className="space-y-2 rounded-md border border-amber-200 bg-amber-50 px-2.5 py-2">
+                                                                <p className="text-[11px] text-amber-900">{assessmentTemplatePrompt.message}</p>
+                                                                {assessmentTemplatePrompt.templates.length > 0 ? (
+                                                                    <select
+                                                                        value={assessmentTemplateChoice}
+                                                                        onChange={(event) => setAssessmentTemplateChoice(event.target.value)}
+                                                                        aria-label={`Template for the ${assessmentDraftAuthor(item)}`}
+                                                                        className="w-full min-w-0 rounded-md border border-amber-300 bg-white px-2 py-1.5 text-xs"
+                                                                    >
+                                                                        <option value="">Select a template from the practice library</option>
+                                                                        {assessmentTemplatePrompt.templates.map((template) => (
+                                                                            <option key={template.id} value={template.id}>{template.name}</option>
+                                                                        ))}
+                                                                    </select>
+                                                                ) : (
+                                                                    <p className="text-[11px] text-amber-900">
+                                                                        This practice&rsquo;s Template Library has no templates yet. Add one in Report Settings, or draft without a template.
+                                                                    </p>
+                                                                )}
+                                                                <div className="flex flex-wrap items-center gap-2">
+                                                                    <button
+                                                                        type="button"
+                                                                        disabled={!assessmentTemplateChoice || assessmentDraftBusy === item.instrument}
+                                                                        onClick={() => requestAssessmentDraft(item, { templateId: assessmentTemplateChoice })}
+                                                                        className="rounded-md border border-amber-400 bg-white px-2.5 py-1.5 text-[11px] font-medium text-amber-900 hover:bg-amber-100 disabled:cursor-not-allowed disabled:opacity-60"
+                                                                    >
+                                                                        Use this template for every participant
+                                                                    </button>
+                                                                    <button
+                                                                        type="button"
+                                                                        disabled={assessmentDraftBusy === item.instrument}
+                                                                        onClick={() => requestAssessmentDraft(item, { withoutTemplate: true })}
+                                                                        className="rounded-md px-2 py-1.5 text-[11px] font-medium text-amber-900 underline-offset-2 hover:underline disabled:opacity-60"
+                                                                    >
+                                                                        Draft without a template
+                                                                    </button>
+                                                                    <button
+                                                                        type="button"
+                                                                        onClick={() => setAssessmentTemplatePrompt(null)}
+                                                                        className="rounded-md px-2 py-1.5 text-[11px] text-gray-600 hover:text-gray-900"
+                                                                    >
+                                                                        Cancel
+                                                                    </button>
+                                                                </div>
+                                                            </div>
+                                                        )}
+
+                                                        {assessmentDraftNotices[item.instrument] && (
+                                                            <p className={`rounded-md border px-2 py-1.5 text-[11px] ${assessmentDraftNotices[item.instrument].tone === 'error'
+                                                                ? 'border-rose-200 bg-rose-50 text-rose-800'
+                                                                : assessmentDraftNotices[item.instrument].tone === 'success'
+                                                                    ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                                                                    : 'border-blue-200 bg-blue-50 text-blue-800'
+                                                                }`}>
+                                                                {assessmentDraftNotices[item.instrument].message}
+                                                            </p>
+                                                        )}
                                                     </div>
                                                 )}
                                             </div>

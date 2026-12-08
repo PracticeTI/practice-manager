@@ -1470,8 +1470,20 @@ function buildSummaryGenerationFingerprint({ transcriptText, scribeConfig, aiUsa
     })).digest('hex')
 }
 
-function buildSummaryGenerationLockKey(domain, transcriptionId, summaryStyle) {
-    return `scribe:${String(domain || '').trim().toLowerCase()}:${Number(transcriptionId) || 0}:${String(summaryStyle || DEFAULT_SCRIBE_SUMMARY_STYLE).trim().toLowerCase()}`
+/**
+ * Whether a queued job would only rewrite the summary that is already stored.
+ *
+ * An explicit re-draft request (a clinician asking again from the report builder) outranks the
+ * "nothing has changed" short circuit, otherwise the request would complete without producing
+ * anything and the clinician would wait for a draft that never appears.
+ */
+function shouldSkipDuplicateSummary({ storedFingerprint, generationFingerprint, forceRedraft }) {
+    if (forceRedraft === true) return false
+    if (!storedFingerprint) return false
+    return storedFingerprint === generationFingerprint
+}
+
+function buildSummaryGenerationLockKey(domain, transcriptionId, summaryStyle) {    return `scribe:${String(domain || '').trim().toLowerCase()}:${Number(transcriptionId) || 0}:${String(summaryStyle || DEFAULT_SCRIBE_SUMMARY_STYLE).trim().toLowerCase()}`
 }
 
 async function tryAcquireSummaryGenerationLock(connection, dbType, lockKey) {
@@ -1852,7 +1864,13 @@ async function processScribeJobLocally(connection, dbType, summariesTable, row, 
             Number(record.id),
             scribeConfig.summaryStyle
         )
-        if (storedFingerprint === generationFingerprint) {
+        // A clinician can ask for another draft of an unchanged transcript, so an explicit request
+        // outranks the "nothing has changed" short circuit.
+        if (shouldSkipDuplicateSummary({
+            storedFingerprint,
+            generationFingerprint,
+            forceRedraft: payload?.forceRedraft === true,
+        })) {
             return { skipped: true, reason: 'duplicate-generation-completed' }
         }
 
@@ -2191,6 +2209,7 @@ export const __testOnly = {
     supportsCustomTemperature,
     buildSummaryGenerationFingerprint,
     buildSummaryGenerationLockKey,
+    shouldSkipDuplicateSummary,
     buildAssessmentFallbackDraft,
     getScribeConfig,
     loadAssessmentTemplate,

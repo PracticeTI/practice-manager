@@ -275,6 +275,17 @@ test('summary generation fingerprints distinguish transcript and HSR prompt chan
     assert.equal(__testOnly.buildSummaryGenerationLockKey('example', 17, 'otf10-home-services'), 'scribe:example:17:otf10-home-services')
 })
 
+test('an explicit re-draft request outranks the unchanged-fingerprint skip', () => {
+    const fingerprint = { storedFingerprint: 'abc', generationFingerprint: 'abc' }
+
+    // The background path still skips work that would only rewrite the same summary.
+    assert.equal(__testOnly.shouldSkipDuplicateSummary(fingerprint), true)
+    assert.equal(__testOnly.shouldSkipDuplicateSummary({ ...fingerprint, forceRedraft: true }), false)
+    // Nothing stored yet, or a changed transcript, always generates.
+    assert.equal(__testOnly.shouldSkipDuplicateSummary({ storedFingerprint: null, generationFingerprint: 'abc' }), false)
+    assert.equal(__testOnly.shouldSkipDuplicateSummary({ storedFingerprint: 'abc', generationFingerprint: 'def' }), false)
+})
+
 for (const [style, agentKey, configKey] of [
     ['cans-draft', 'cansBuilder', 'cansBuilderConfig'],
     ['fim-draft', 'fimBuilder', 'fimBuilderConfig'],

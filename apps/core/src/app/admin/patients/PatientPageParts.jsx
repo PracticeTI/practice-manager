@@ -113,7 +113,7 @@ export function  AnalysisSupportSourceBadges({ sources, sourceNames }) {
  * cannot leave a stale selection behind and any consumer can query scope. This panel is a view
  * onto that flag.
  */
-export function  AnalysisEvidenceDocumentsPanel({ files, loading, busyId, error, onToggle }) {
+export function  AnalysisEvidenceDocumentsPanel({ files, loading, busyId, error, onToggle, onRun, running }) {
     const rows = Array.isArray(files) ? files : []
     const inScope = rows.filter((file) => file?.analysis_evidence === true).length
 
@@ -172,9 +172,21 @@ export function  AnalysisEvidenceDocumentsPanel({ files, loading, busyId, error,
                 </ul>
             )}
 
-            <p className="mt-2 text-[11px] text-gray-500">
-                Changing scope re-runs the analyst, so the analysis never lags behind the documents.
-            </p>
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-gray-200 pt-3">
+                <p className="text-[11px] text-gray-500">
+                    Select all the documents you need, then run the analyst once.
+                </p>
+                {onRun && (
+                    <button
+                        type="button"
+                        onClick={onRun}
+                        disabled={running || loading || Boolean(busyId)}
+                        className="rounded-md border border-gray-300 bg-white px-2.5 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-60"
+                    >
+                        {running ? 'Queuing...' : 'Run analysis'}
+                    </button>
+                )}
+            </div>
         </div>
     )
 }
