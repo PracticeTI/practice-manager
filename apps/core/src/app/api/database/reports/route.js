@@ -470,7 +470,13 @@ async function fetchPatientIdsWithCurrentReport(connection, table, domain, patie
 function normalizeReportRow(row) {
     if (!row || typeof row !== 'object') return null
 
-    const sourceMetadata = parseJsonObject(row.source_metadata_json || row.sourceMetadata || null)
+    const parsedMetadata = parseJsonObject(row.source_metadata_json || row.sourceMetadata || null)
+    // Per-section drafts are kept with the report so one section can be revised later, but they are
+    // most of a report's size again, so list and record responses leave them out. A future section
+    // editor reads them from the stored metadata directly.
+    const sourceMetadata = parsedMetadata?.generationMetadata?.sectionDrafts
+        ? { ...parsedMetadata, generationMetadata: { ...parsedMetadata.generationMetadata, sectionDrafts: undefined } }
+        : parsedMetadata
     const reportMarkdown = String(row.report_markdown ?? row.reportMarkdown ?? '').trim()
     const sourceNotes = String(row.source_notes ?? row.sourceNotes ?? '').trim()
     const updatedAt = normalizeTimestampUtc(row.updated_at_utc || row.updatedAtUtc || row.updated_at || row.updatedAt)

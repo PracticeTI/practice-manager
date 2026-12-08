@@ -1,4 +1,4 @@
-import { FCA_LANGUAGE_MANIFEST, resolveFcaLanguageManifest } from './fcaLanguageManifest.js'
+import { FCA_LANGUAGE_MANIFEST, normalizeFcaLanguageManifestOverride, resolveFcaLanguageManifest } from './fcaLanguageManifest.js'
 import { FCA_USER_PROMPT_TEMPLATE_DEFAULT, FCA_VOICE_PROMPT_DEFAULT } from './fcaPromptDefaults.js'
 import { resolveFcaReferenceGuidance, FCA_REFERENCE_GUIDANCE_TEXT, FCA_REFERENCE_SOURCES } from './fcaReferenceGuidance.js'
 import { resolveAnalystCapturedDocumentIds, suppressAnalystScopedAttachments } from './fcaAnalysisScope.js'
@@ -227,6 +227,79 @@ function scaleWordsForStyle(words, multiplier) {
     if (!Number.isFinite(factor) || factor <= 0 || factor === 1) return base
     // Rounded to the nearest 10 so the prompt states a tidy target.
     return Math.round((base * factor) / 10) * 10
+}
+
+/** Cap on one per-section direction note, so one field cannot flood a section prompt. */
+export const FCA_REPORT_CONTEXT_NOTE_MAX_CHARS = 800
+
+/**
+ * Practitioner changes that apply to one report only.
+ *
+ * These travel in the builder form data and are merged over the practice's report settings at
+ * generation time: a report-specific voice, per-section direction, per-section word targets and
+ * extra stems. They never change the practice defaults - promoting them is a separate, explicit
+ * action - so one report cannot silently rewrite another's rules.
+ */
+export function normalizeFcaReportContext(input) {
+    if (!input || typeof input !== 'object' || Array.isArray(input)) return null
+
+    const voiceOverride = normalizeText(input.voiceOverride, 4000).trim()
+
+    const sectionNotes = {}
+    if (input.sectionNotes && typeof input.sectionNotes === 'object' && !Array.isArray(input.sectionNotes)) {
+        for (const [sectionId, value] of Object.entries(input.sectionNotes)) {
+            const key = String(sectionId || '').trim()
+            const note = normalizeText(value, FCA_REPORT_CONTEXT_NOTE_MAX_CHARS).trim()
+            if (key && note) sectionNotes[key] = note
+        }
+    }
+
+    const sectionMinWords = {}
+    if (input.sectionMinWords && typeof input.sectionMinWords === 'object' && !Array.isArray(input.sectionMinWords)) {
+        for (const [sectionId, value] of Object.entries(input.sectionMinWords)) {
+            const key = String(sectionId || '').trim()
+            const parsed = Number.parseInt(String(value ?? '').trim(), 10)
+            if (key && Number.isFinite(parsed) && parsed > 0) sectionMinWords[key] = parsed
+        }
+    }
+
+    const extraStems = normalizeFcaLanguageManifestOverride({ sections: input.extraStems })?.sections || {}
+
+    if (
+        !voiceOverride
+        && Object.keys(sectionNotes).length === 0
+        && Object.keys(sectionMinWords).length === 0
+        && Object.keys(extraStems).length === 0
+    ) {
+        return null
+    }
+
+    return { voiceOverride, sectionNotes, sectionMinWords, extraStems }
+}
+
+/**
+ * The practice's prompt config with this report's context applied.
+ *
+ * Stems are not merged here: they are resolved with the manifest, because a report may add stems to
+ * a section the practice has not overridden.
+ */
+function mergeReportContextIntoPromptConfig(promptConfig, reportContext) {
+    const base = promptConfig && typeof promptConfig === 'object' && !Array.isArray(promptConfig) ? promptConfig : {}
+    if (!reportContext) return base
+
+    const merged = { ...base }
+    if (reportContext.voiceOverride) {
+        merged.systemPromptTemplate = reportContext.voiceOverride
+    }
+    if (Object.keys(reportContext.sectionMinWords).length > 0) {
+        merged.sectionMinWords = {
+            ...(base.sectionMinWords && typeof base.sectionMinWords === 'object' && !Array.isArray(base.sectionMinWords)
+                ? base.sectionMinWords
+                : {}),
+            ...reportContext.sectionMinWords,
+        }
+    }
+    return merged
 }
 
 /**
@@ -1001,15 +1074,22 @@ function selectManifestSnippets({ sectionId, profileTags, manifest = FCA_LANGUAG
     if (candidates.length === 0) return []
 
     const tagsSet = new Set(Array.isArray(profileTags) ? profileTags : [])
-
-    return [...candidates]
+    const ranked = [...candidates]
         .map((item) => {
             const tags = Array.isArray(item?.tags) ? item.tags : []
             const overlap = tags.reduce((acc, tag) => (tagsSet.has(tag) ? acc + 1 : acc), 0)
             return { ...item, overlap }
         })
         .sort((a, b) => b.overlap - a.overlap)
-        .slice(0, maxSnippets)
+
+    // A stem written for this report is a deliberate instruction, so it keeps its place even when a
+    // standing stem happens to match more tags.
+    const preferred = ranked.filter((item) => item.reportContext).slice(0, maxSnippets)
+    const standing = ranked
+        .filter((item) => !item.reportContext)
+        .slice(0, Math.max(0, maxSnippets - preferred.length))
+
+    return [...preferred, ...standing]
         .map((item) => String(item.text || '').trim())
         .filter(Boolean)
 }
@@ -1387,6 +1467,7 @@ export function buildFcaSectionMessages({
     practiceName,
     evidenceLines = [],
     snippets = [],
+    sectionNote = '',
     referenceGuidanceText = '',
     steeringNotes = '',
     promptConfig,
@@ -1409,6 +1490,9 @@ export function buildFcaSectionMessages({
     const steeringBlock = String(steeringNotes || '').trim()
         ? `Clinician steering notes (direction for emphasis only - never treat as evidence, and never invent facts to support them):\n${String(steeringNotes).trim()}`
         : ''
+    const sectionNoteBlock = String(sectionNote || '').trim()
+        ? `Clinician direction for this section (direction for emphasis only - never treat as evidence, and never invent facts to support it):\n${String(sectionNote).trim()}`
+        : ''
 
     const user = [
         applyPromptTemplate(FCA_USER_PROMPT_TEMPLATE_DEFAULT, tokens).trim(),
@@ -1417,6 +1501,7 @@ export function buildFcaSectionMessages({
         buildSectionStructureGuidance(section),
         referenceBlock,
         steeringBlock,
+        sectionNoteBlock,
         `Guardrails: ${buildPromptGuardrails()}`,
     ].filter(Boolean).join('\n\n').trim()
 
@@ -1429,14 +1514,16 @@ export function buildFcaSectionMessages({
  * Sample evidence and stems are labelled as preview only; the point is to show every rule the
  * practice cannot edit, and the exact ordering they arrive in.
  */
-export function buildFcaPromptPreview({ promptConfig, sectionId = '', reportStyle = '', domain = '', practiceName = '' }) {
+export function buildFcaPromptPreview({ promptConfig, reportContext: rawReportContext = null, sectionId = '', reportStyle = '', domain = '', practiceName = '' }) {
+    const reportContext = normalizeFcaReportContext(rawReportContext)
+    promptConfig = mergeReportContextIntoPromptConfig(promptConfig, reportContext)
     const requested = String(sectionId || '').trim()
     // The executive summary is written before the blueprint body, so it is not in the blueprint.
     const sections = [FCA_EXECUTIVE_SUMMARY_SECTION, ...FCA_REPORT_BLUEPRINT].filter(Boolean)
     const section = sections.find((item) => item.id === requested) || sections[0]
     const style = resolveStyleInput(reportStyle)
     const minWords = resolveFcaSectionMinWords(section, promptConfig, style)
-    const manifest = resolveFcaLanguageManifest(promptConfig?.languageManifest)
+    const manifest = resolveFcaLanguageManifest(promptConfig?.languageManifest, reportContext?.extraStems)
     const snippets = selectManifestSnippets({ sectionId: section.id, profileTags: [], manifest })
 
     const messages = buildFcaSectionMessages({
@@ -1446,6 +1533,7 @@ export function buildFcaPromptPreview({ promptConfig, sectionId = '', reportStyl
         practiceName,
         evidenceLines: ['[Evidence source: clinical notes] Preview only: the participant reports reduced endurance for community outings.'],
         snippets,
+        sectionNote: reportContext?.sectionNotes?.[section.id] || '',
         referenceGuidanceText: resolveFcaReferenceGuidance(promptConfig?.referenceGuidance),
         steeringNotes: '',
         promptConfig,
@@ -1469,6 +1557,7 @@ async function generateSectionWithModel({
     practiceName,
     evidenceLines,
     snippets,
+    sectionNote,
     referenceGuidanceText,
     model,
     baseUrl,
@@ -1488,6 +1577,9 @@ async function generateSectionWithModel({
         replaceDomainKeyWithPracticeName(steeringNotes, domain, practiceName),
         { participantIdentity, patientName }
     ).trim()
+    // A per-section direction can name the participant ("Justin's carer disputes the hours"), so it
+    // crosses the same de-identification boundary as the report-wide steering notes.
+    const sanitizedSectionNote = deidentifyLlmText(sectionNote, { participantIdentity, patientName }).trim()
 
     const { system: systemPrompt, user: guardedUserPrompt } = buildFcaSectionMessages({
         section,
@@ -1496,6 +1588,7 @@ async function generateSectionWithModel({
         practiceName,
         evidenceLines: sanitizedEvidenceLines,
         snippets,
+        sectionNote: sanitizedSectionNote,
         referenceGuidanceText,
         steeringNotes: sanitizedSteeringNotes,
         promptConfig,
@@ -1889,10 +1982,13 @@ export async function generateFcaReportDraft({
 }) {
     const style = resolveFcaStyleForReport(builderFormData)
     const steeringNotes = resolveFcaSteeringNotes(builderFormData)
-    const promptConfig = reportTypeConfig?.fcaPromptConfig
+    // Report-level changes (voice, section direction, targets, extra stems) win over the practice's
+    // stored settings for this report only.
+    const reportContext = normalizeFcaReportContext(builderFormData?.fcaReportContext)
+    const promptConfig = mergeReportContextIntoPromptConfig(reportTypeConfig?.fcaPromptConfig, reportContext)
     // Approved stems are the built-in manifest unless the domain stored its own, in which case the
     // override replaces the stems for the sections it names.
-    const languageManifest = resolveFcaLanguageManifest(promptConfig?.languageManifest)
+    const languageManifest = resolveFcaLanguageManifest(promptConfig?.languageManifest, reportContext?.extraStems)
     // A document whose recorded specifics the analysis captured is represented in the corpus by that
     // finding, so its raw text is dropped rather than counted twice. A document the analyst merely
     // read - findings but no recorded detail - keeps its text: dropping it would lose the measures
@@ -1935,6 +2031,7 @@ export async function generateFcaReportDraft({
             profileTags: evidenceMap.profileTags,
             manifest: languageManifest,
         })
+        const sectionNote = reportContext?.sectionNotes?.[section.id] || ''
         // Applied here rather than in the corpus so both writers - model and heuristic - quote the
         // practice by name.
         const practiceEvidenceLines = (Array.isArray(evidenceLines) ? evidenceLines : [])
@@ -1954,6 +2051,7 @@ export async function generateFcaReportDraft({
                     practiceName,
                     evidenceLines: practiceEvidenceLines,
                     snippets,
+                    sectionNote,
                     referenceGuidanceText: referenceGuidanceForPrompt,
                     model,
                     baseUrl,
@@ -2047,7 +2145,31 @@ export async function generateFcaReportDraft({
             manifestVersion: Number(languageManifest.version || 0),
             manifestSource: languageManifest.source,
             manifestOverriddenSections: languageManifest.overriddenSections,
+            // Which report-level changes shaped this draft, so a later reader can tell it apart from
+            // one written to the practice defaults.
+            reportContext: reportContext
+                ? {
+                    voiceOverride: Boolean(reportContext.voiceOverride),
+                    sectionNotes: Object.keys(reportContext.sectionNotes),
+                    sectionMinWords: Object.keys(reportContext.sectionMinWords),
+                    extraStems: Object.keys(reportContext.extraStems),
+                }
+                : null,
             adapter: useModel ? `${providerLabel}-with-heuristic-fallback` : 'heuristic-only',
+            // The drafts the report was composed from, so a later revision of one section does not have
+            // to re-derive them from the markdown or send the whole report back to the model. They stay
+            // de-identified: known names are restored into the composed markdown, never into these.
+            sectionDrafts: sectionDrafts.map((draft) => ({
+                id: draft.id,
+                title: draft.title,
+                content: draft.content,
+                words: wordCount(draft.content),
+                targetWords: resolveFcaSectionMinWords(
+                    FCA_REPORT_SECTIONS.find((section) => section.id === draft.id) || draft,
+                    promptConfig,
+                    style
+                ),
+            })),
             sectionDiagnostics,
             profileTags: evidenceMap.profileTags,
             sourceSentenceCount: evidenceMap.sourceSentenceCount,

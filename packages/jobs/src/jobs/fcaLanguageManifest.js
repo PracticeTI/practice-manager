@@ -247,10 +247,22 @@ export function normalizeFcaLanguageManifestOverride(input) {
  *
  * @returns {{ version: number, sections: Record<string, Array<{ id: string, tags: string[], text: string }>>, source: 'builtin' | 'domain-override', overriddenSections: string[] }}
  */
-export function resolveFcaLanguageManifest(override) {
+export function resolveFcaLanguageManifest(override, extraSections = null) {
     const normalized = normalizeFcaLanguageManifestOverride(override)
+    const extras = extraSections && typeof extraSections === 'object' && !Array.isArray(extraSections)
+        ? extraSections
+        : {}
 
-    if (!normalized) {
+    // Stems written for one report come first and are marked, so the selector prefers them over the
+    // practice's standing stems instead of letting tag overlap silently drop them.
+    const usableExtras = Object.entries(extras)
+        .map(([sectionId, stems]) => [
+            String(sectionId || '').trim(),
+            Array.isArray(stems) ? stems.filter((stem) => stem && typeof stem === 'object' && stem.text) : [],
+        ])
+        .filter(([sectionId, stems]) => sectionId && stems.length > 0)
+
+    if (!normalized && usableExtras.length === 0) {
         return {
             version: FCA_LANGUAGE_MANIFEST.version,
             sections: FCA_LANGUAGE_MANIFEST.sections,
@@ -259,12 +271,20 @@ export function resolveFcaLanguageManifest(override) {
         }
     }
 
+    const sections = normalized
+        ? { ...FCA_LANGUAGE_MANIFEST.sections, ...normalized.sections }
+        : { ...FCA_LANGUAGE_MANIFEST.sections }
+
+    for (const [sectionId, stems] of usableExtras) {
+        sections[sectionId] = [...stems.map((stem) => ({ ...stem, reportContext: true })), ...(sections[sectionId] || [])]
+    }
+
     return {
         // The version always reports the built-in manifest the override was written against, so a
         // stale override stays visible instead of masking a later manifest revision.
         version: FCA_LANGUAGE_MANIFEST.version,
-        sections: { ...FCA_LANGUAGE_MANIFEST.sections, ...normalized.sections },
-        source: 'domain-override',
-        overriddenSections: Object.keys(normalized.sections),
+        sections,
+        source: normalized ? 'domain-override' : 'builtin',
+        overriddenSections: normalized ? Object.keys(normalized.sections) : [],
     }
 }

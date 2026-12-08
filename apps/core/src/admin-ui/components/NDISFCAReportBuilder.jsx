@@ -16,6 +16,8 @@ import {
     toAttachmentEntry,
 } from '@/lib/fcaAttachments'
 import { FCA_USER_PROMPT_TEMPLATE_DEFAULT, FCA_VOICE_PROMPT_DEFAULT } from '@/lib/fcaPromptDefaults'
+import { FcaPromptSettingsDialog } from '@/admin-ui/components/FcaPromptSetupModal.jsx'
+import FcaReportContextModal from '@/admin-ui/components/FcaReportContextModal.jsx'
 import { buildFcaQueueSummary } from './fcaQueueSummary.js'
 import {
     buildFcaReferenceSourceMetadata,
@@ -108,13 +110,37 @@ const COMMON_GOALS = [
     'Reduce reliance on informal supports through targeted capacity building',
 ]
 
-const ADHD_FRIENDLY_TIPS = [
-    '✓ Save progress frequently',
-    '✓ Each section can be edited later',
-    '✓ Focus on one area at a time',
-    '✓ Take breaks between sections',
-    '✓ Auto-filled suggestions are editable',
-]
+// The background and diagnosis summaries open at about six rows instead of sixteen, then grow with
+// what the record already supplies, up to a height that still leaves the page readable.
+const SUMMARY_FIELD_MIN_HEIGHT_PX = 144
+const SUMMARY_FIELD_MAX_HEIGHT_PX = 360
+
+function SummaryTextarea({ value, onChange, placeholder }) {
+    const textareaRef = useRef(null)
+
+    useEffect(() => {
+        const element = textareaRef.current
+        if (!element) return
+        element.style.height = 'auto'
+        const nextHeight = Math.min(
+            Math.max(element.scrollHeight, SUMMARY_FIELD_MIN_HEIGHT_PX),
+            SUMMARY_FIELD_MAX_HEIGHT_PX
+        )
+        element.style.height = `${nextHeight}px`
+        element.style.overflowY = element.scrollHeight > SUMMARY_FIELD_MAX_HEIGHT_PX ? 'auto' : 'hidden'
+    }, [value])
+
+    return (
+        <textarea
+            ref={textareaRef}
+            value={value}
+            onChange={onChange}
+            rows={6}
+            placeholder={placeholder}
+            className="w-full px-4 py-3 rounded-md border border-gray-300 focus:ring-2 focus:ring-blue-500 focus:border-transparent font-mono text-sm resize-none"
+        />
+    )
+}
 
 const DEFAULT_FORM_DATA = {
     participantName: '',
@@ -1148,6 +1174,11 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
     const [savingDraft, setSavingDraft] = useState(false)
     const [showQueueActionsMenu, setShowQueueActionsMenu] = useState(false)
     const [showQueueContextMenu, setShowQueueContextMenu] = useState(false)
+    // The practice's prompt setup, summarised on the review step. Editing it opens the settings dialog
+    // rather than a second set of prompt controls inside the builder.
+    const [promptSummary, setPromptSummary] = useState({ loading: false, error: '', config: null })
+    const [showPromptSettings, setShowPromptSettings] = useState(false)
+    const [showReportContextModal, setShowReportContextModal] = useState(false)
     const [patientNotes, setPatientNotes] = useState('')
     const [suggestedConcerns, setSuggestedConcerns] = useState([])
     const [suggestedInterventions, setSuggestedInterventions] = useState([])
@@ -2107,6 +2138,114 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
         }
     }, [formData, patientId, patientName, queueContext])
 
+    // Fetches the practice's prompt config without touching state, so the effect and the settings
+    // dialog's onSaved can share it without either tripping the setState-in-effect rule.
+    const fetchPromptSummaryConfig = useCallback(async () => {
+        const token = await getOrCreateAdminTokenForLocalhost()
+        if (!token) throw new Error('Missing admin session token')
+
+        const response = await fetch(`/api/settings/reports?domain=${encodeURIComponent(queueDomain)}`, {
+            headers: { Authorization: `Bearer ${token}` },
+        })
+        const data = await response.json().catch(() => ({}))
+        if (!response.ok) throw new Error(data?.error || 'Failed to load the prompt setup')
+
+        const reportTypes = Array.isArray(data?.settings?.reportTypes) ? data.settings.reportTypes : []
+        const fcaType = reportTypes.find((item) => String(item?.id || '').trim() === 'ndis-functional-capacity-assessment')
+        return fcaType?.config?.fcaPromptConfig && typeof fcaType.config.fcaPromptConfig === 'object'
+            ? fcaType.config.fcaPromptConfig
+            : {}
+    }, [queueDomain])
+
+    useEffect(() => {
+        if (currentStep !== 10) return undefined
+        let cancelled = false
+
+        async function loadSummary() {
+            try {
+                const config = await fetchPromptSummaryConfig()
+                if (cancelled) return
+                setPromptSummary({ loading: false, error: '', config })
+            } catch (error) {
+                if (cancelled) return
+                setPromptSummary({ loading: false, error: error?.message || 'Failed to load the prompt setup', config: null })
+            }
+        }
+
+        loadSummary()
+        return () => {
+            cancelled = true
+        }
+    }, [currentStep, fetchPromptSummaryConfig])
+
+    const reloadPromptSummary = useCallback(async () => {
+        try {
+            const config = await fetchPromptSummaryConfig()
+            setPromptSummary({ loading: false, error: '', config })
+        } catch (error) {
+            setPromptSummary({ loading: false, error: error?.message || 'Failed to load the prompt setup', config: null })
+        }
+    }, [fetchPromptSummaryConfig])
+
+    const reportContext = formData.fcaReportContext && typeof formData.fcaReportContext === 'object' && !Array.isArray(formData.fcaReportContext)
+        ? formData.fcaReportContext
+        : {}
+    const reportContextChanges = [
+        Boolean(String(reportContext.voiceOverride || '').trim()) ? 'voice' : '',
+        Object.keys(reportContext.sectionNotes || {}).length > 0 ? 'section direction' : '',
+        Object.keys(reportContext.sectionMinWords || {}).length > 0 ? 'word targets' : '',
+        Object.keys(reportContext.extraStems || {}).length > 0 ? 'extra stems' : '',
+    ].filter(Boolean)
+
+    /** Edits the report-level context, dropping empty values so "no change" stays the default. */
+    function updateReportContext(mutator) {
+        setFormData((prev) => {
+            const current = prev.fcaReportContext && typeof prev.fcaReportContext === 'object' && !Array.isArray(prev.fcaReportContext)
+                ? prev.fcaReportContext
+                : {}
+            const draft = {
+                voiceOverride: String(current.voiceOverride || ''),
+                sectionNotes: { ...(current.sectionNotes || {}) },
+                sectionMinWords: { ...(current.sectionMinWords || {}) },
+                extraStems: { ...(current.extraStems || {}) },
+            }
+
+            mutator(draft)
+
+            const next = {}
+            if (draft.voiceOverride.trim()) next.voiceOverride = draft.voiceOverride
+            const notes = Object.fromEntries(Object.entries(draft.sectionNotes).filter(([, value]) => String(value || '').trim()))
+            if (Object.keys(notes).length > 0) next.sectionNotes = notes
+            const targets = Object.fromEntries(Object.entries(draft.sectionMinWords).filter(([, value]) => Number(value) > 0))
+            if (Object.keys(targets).length > 0) next.sectionMinWords = targets
+            const stems = Object.fromEntries(Object.entries(draft.extraStems)
+                .filter(([, value]) => Array.isArray(value) && value.some((stem) => String(stem?.text || '').trim())))
+            if (Object.keys(stems).length > 0) next.extraStems = stems
+
+            return { ...prev, fcaReportContext: Object.keys(next).length > 0 ? next : null }
+        })
+    }
+
+    const promptSummaryLines = useMemo(() => {
+        const config = promptSummary.config || {}
+        const voice = String(config.systemPromptTemplate || '').trim()
+        const sectionMinWords = config.sectionMinWords && typeof config.sectionMinWords === 'object' && !Array.isArray(config.sectionMinWords)
+            ? config.sectionMinWords
+            : {}
+        const manifestSections = config.languageManifest?.sections && typeof config.languageManifest.sections === 'object'
+            ? config.languageManifest.sections
+            : {}
+
+        const targetCount = Object.values(sectionMinWords).filter((words) => Number(words) > 0).length
+        const stemCount = Object.keys(manifestSections).length
+
+        return {
+            voice: Boolean(voice) && voice !== FCA_VOICE_PROMPT_DEFAULT ? 'this practice\'s own voice' : 'the approved default voice',
+            targets: targetCount > 0 ? `${targetCount} section target${targetCount === 1 ? '' : 's'} set by this practice` : 'the style\'s word targets',
+            stems: stemCount > 0 ? `${stemCount} section${stemCount === 1 ? '' : 's'} with this practice\'s own stems` : 'the approved language stems',
+        }
+    }, [promptSummary.config])
+
     const queueSummary = useMemo(() => buildFcaQueueSummary({
         patientName,
         formData,
@@ -2303,18 +2442,6 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
             {/* Main Content */}
             <div className="flex-1 overflow-auto">
                 <div className="mx-auto max-w-2xl px-6 py-8">
-                    {/* Tips for Kate */}
-                    {currentStep === 0 && (
-                        <div className="mb-8 rounded-lg border border-purple-200 bg-purple-50 px-4 py-3">
-                            <p className="text-xs font-semibold text-purple-900 uppercase tracking-wide mb-2">💜 Tips for You</p>
-                            <ul className="space-y-1 text-sm text-purple-800">
-                                {ADHD_FRIENDLY_TIPS.map((tip, idx) => (
-                                    <li key={idx}>{tip}</li>
-                                ))}
-                            </ul>
-                        </div>
-                    )}
-
                     {/* Step Content */}
                     {currentStep === 0 && (
                         <div className="space-y-6">
@@ -2463,11 +2590,9 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
                                 <label className="block text-sm font-medium text-gray-700 mb-2">
                                     Background Summary
                                 </label>
-                                <textarea
+                                <SummaryTextarea
                                     value={formData.backgroundSummary}
                                     onChange={(e) => handleInputChange('backgroundSummary', e.target.value)}
-                                    className="w-full px-4 py-3 rounded-md border border-gray-300 focus:ring-2 focus:ring-blue-500 focus:border-transparent font-mono text-sm"
-                                    rows={16}
                                     placeholder="Describe the participant&apos;s background, including relevant history, life context, and key life events that inform their current situation..."
                                 />
                                 <div className="mt-4 grid gap-4 sm:grid-cols-2">
@@ -2567,11 +2692,9 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
                                 <label className="block text-sm font-medium text-gray-700 mb-2">
                                     Diagnosis Summary
                                 </label>
-                                <textarea
+                                <SummaryTextarea
                                     value={formData.diagnosisSummary}
                                     onChange={(e) => handleInputChange('diagnosisSummary', e.target.value)}
-                                    className="w-full px-4 py-3 rounded-md border border-gray-300 focus:ring-2 focus:ring-blue-500 focus:border-transparent font-mono text-sm"
-                                    rows={16}
                                     placeholder="Describe the participant's diagnosis, medical history, and how their condition affects their daily functioning and NDIS support needs..."
                                 />
                                 <p className="mt-2 text-xs text-gray-500">
@@ -3094,6 +3217,72 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
                             </div>
 
                             <div className="rounded-lg border border-gray-200 bg-white p-6 shadow-sm">
+                                <div>
+                                    <h3 className="text-sm font-semibold text-gray-900">Language and prompt</h3>
+                                    <p className="mt-1 max-w-2xl text-xs text-gray-600">
+                                        How this practice&rsquo;s report writer is told to write, and anything set for this report on top of it.
+                                    </p>
+                                </div>
+
+                                {promptSummary.loading && (
+                                    <p className="mt-3 text-xs text-gray-500">Loading this practice&rsquo;s prompt...</p>
+                                )}
+                                {promptSummary.error && (
+                                    <p className="mt-3 text-xs text-rose-700">{promptSummary.error}</p>
+                                )}
+                                {!promptSummary.loading && !promptSummary.error && promptSummary.config && (
+                                    <dl className="mt-3 grid gap-x-4 gap-y-1 text-xs text-gray-700 sm:grid-cols-[7rem_1fr]">
+                                        <dt className="text-gray-500">Voice</dt>
+                                        <dd>{promptSummaryLines.voice}</dd>
+                                        <dt className="text-gray-500">Word targets</dt>
+                                        <dd>{promptSummaryLines.targets}</dd>
+                                        <dt className="text-gray-500">Language stems</dt>
+                                        <dd>{promptSummaryLines.stems}</dd>
+                                    </dl>
+                                )}
+                                <div className="mt-3 space-y-2 border-t border-gray-200 pt-3">
+                                    <div className="flex flex-wrap items-center justify-between gap-2">
+                                        <div>
+                                            <p className="text-xs text-gray-700">Every report for this practice</p>
+                                            <p className="text-[11px] text-gray-500">The standing voice, word targets and stems.</p>
+                                        </div>
+                                        <button
+                                            type="button"
+                                            onClick={() => setShowPromptSettings(true)}
+                                            className="rounded-md border border-gray-300 bg-white px-2.5 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-50"
+                                        >
+                                            Edit practice prompt
+                                        </button>
+                                    </div>
+                                    <div className="flex flex-wrap items-center justify-between gap-2">
+                                        <div>
+                                            <p className="text-xs text-gray-700">This report only</p>
+                                            <p className="text-[11px] text-gray-500">
+                                                {reportContextChanges.length > 0
+                                                    ? `${reportContextChanges.join(', ')} - carried with this report, not saved to the practice.`
+                                                    : 'Direction, a word target or extra stems for this one report.'}
+                                            </p>
+                                        </div>
+                                        <button
+                                            type="button"
+                                            onClick={() => setShowReportContextModal(true)}
+                                            className={`rounded-md border px-2.5 py-1.5 text-xs font-medium ${
+                                                reportContextChanges.length > 0
+                                                    ? 'border-teal-300 bg-teal-50 text-teal-800 hover:bg-teal-100'
+                                                    : 'border-gray-300 bg-white text-gray-700 hover:bg-gray-50'
+                                            }`}
+                                        >
+                                            {reportContextChanges.length > 0 ? `Report changes · ${reportContextChanges.length}` : 'Add report changes'}
+                                        </button>
+                                    </div>
+                                </div>
+                                <p className="mt-3 text-[11px] text-gray-500">
+                                    Length, table placement, attribution and page layout are set by the writer. The prompt used for this
+                                    report is fixed when you queue it.
+                                </p>
+                            </div>
+
+                            <div className="rounded-lg border border-gray-200 bg-white p-6 shadow-sm">
                                 <h2 className="text-lg font-semibold text-gray-900 mb-4">Review & Queue Your Report</h2>
                                 <div className="rounded-lg border border-teal-200 bg-teal-50 p-4">
                                     <p className="text-sm font-semibold text-teal-900">Queued report summary</p>
@@ -3183,6 +3372,23 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
                     )}
                 </div>
             </div>
+
+            {showReportContextModal && (
+                <FcaReportContextModal
+                    context={reportContext}
+                    practiceConfig={promptSummary.config}
+                    onMutate={updateReportContext}
+                    onClose={() => setShowReportContextModal(false)}
+                />
+            )}
+
+            {showPromptSettings && (
+                <FcaPromptSettingsDialog
+                    domain={queueDomain}
+                    onClose={() => setShowPromptSettings(false)}
+                    onSaved={reloadPromptSummary}
+                />
+            )}
 
             {showQueueContextMenu && (
                 <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 px-4" role="dialog" aria-modal="true">

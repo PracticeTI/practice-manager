@@ -12,6 +12,7 @@ import {
     replaceDomainKeyWithPracticeName,
     buildFcaPromptTokens,
     buildFcaPromptPreview,
+    normalizeFcaReportContext,
     buildFcaCalloutGuidance,
     FCA_REPORT_SECTIONS,
     FCA_EXECUTIVE_SUMMARY_SECTION,
@@ -808,7 +809,7 @@ test('a generated draft carries the identity values into the detail table withou
 })
 
 /** Collects the requests the writer makes and answers every one with the same body. */
-async function captureSectionRequests({ reportTypeConfig, reportStyle = '' } = {}) {
+async function captureSectionRequests({ reportTypeConfig, reportStyle = '', builderFormData = null } = {}) {
     const originalFetch = globalThis.fetch
     const requests = []
 
@@ -827,7 +828,7 @@ async function captureSectionRequests({ reportTypeConfig, reportStyle = '' } = {
             notes: 'Participant reports reduced endurance for community outings.',
             transcripts: [],
             additionalContext: '',
-            builderFormData: reportStyle ? { reportStyle } : null,
+            builderFormData: builderFormData || (reportStyle ? { reportStyle } : null),
             provider: 'openai',
             apiKey: 'test-key',
             jobId: 21,
@@ -897,4 +898,168 @@ test('the prompt preview shows the composed prompt a section is written from', (
     assert.match(preview.user, /Length: aim for about 780 words/)
     assert.match(preview.user, /Support \| Frequency or hours \| Functional impact \| Reasonable and necessary rationale/)
     assert.equal(preview.user.includes('Report hierarchy'), false, 'rules that belong on the system message stay there')
+})
+
+test('the finished draft keeps every section so one can be revised later', async () => {
+    const originalFetch = globalThis.fetch
+    globalThis.fetch = async () => ({
+        ok: true,
+        json: async () => ({ choices: [{ message: { content: 'Evidence-led draft.' } }] }),
+    })
+
+    let draft = null
+    try {
+        draft = await generateFcaReportDraft({
+            patientName: 'Justin McAdam',
+            domain: 'example',
+            notes: 'Justin requires assistance with showering.',
+            transcripts: [],
+            additionalContext: '',
+            builderFormData: { participantIdentity: { participantName: 'Justin McAdam' } },
+            provider: 'openai',
+            apiKey: 'test-key',
+            jobId: 31,
+        })
+    } finally {
+        globalThis.fetch = originalFetch
+    }
+
+    const drafts = draft.meta.sectionDrafts
+    assert.equal(drafts.length, FCA_REPORT_SECTIONS.length)
+
+    const summary = drafts.find((item) => item.id === 'executive-summary')
+    assert.ok(summary, 'expected the executive summary draft')
+    assert.ok(summary.content.length > 0)
+    assert.equal(summary.targetWords, 800)
+    assert.ok(summary.words > 0)
+
+    // The drafts are what the model wrote, so they stay de-identified; names arrive at compose time.
+    assert.doesNotMatch(JSON.stringify(drafts), /Justin McAdam/)
+})
+
+test('normalises one report\'s context, dropping empty fields and capping its notes', () => {
+    const context = normalizeFcaReportContext({
+        voiceOverride: '  A voice for this report.  ',
+        sectionNotes: { 'executive-summary': '  Lead with the FIM total.  ', blank: '   ' },
+        sectionMinWords: { 'executive-summary': '620', ignored: '0' },
+        extraStems: { 'executive-summary': [' Report stem. '] },
+    })
+
+    assert.equal(context.voiceOverride, 'A voice for this report.')
+    assert.deepEqual(context.sectionNotes, { 'executive-summary': 'Lead with the FIM total.' })
+    assert.deepEqual(context.sectionMinWords, { 'executive-summary': 620 })
+    assert.deepEqual(context.extraStems['executive-summary'].map((stem) => stem.text), ['Report stem.'])
+
+    assert.equal(normalizeFcaReportContext({}), null)
+    assert.equal(normalizeFcaReportContext({ sectionNotes: { 'executive-summary': '  ' } }), null)
+    assert.equal(normalizeFcaReportContext({ voiceOverride: 'x'.repeat(5000) }).voiceOverride.length, 4000)
+})
+
+test('report context overrides the practice prompt for that report only', async () => {
+    const requests = await captureSectionRequests({
+        reportTypeConfig: {
+            fcaPromptConfig: { systemPromptTemplate: 'Practice voice for every report.' },
+        },
+        builderFormData: {
+            fcaReportContext: {
+                voiceOverride: 'Voice written for this report.',
+                sectionNotes: { 'recommendations-funding': 'Lead with the FIM total and the recorded hours.' },
+                sectionMinWords: { 'recommendations-funding': 500 },
+                extraStems: { 'executive-summary': ['Report-specific executive stem.'] },
+            },
+        },
+    })
+
+    const userMessageFor = (title) => {
+        const request = requests.find((item) => String(item.messages[1].content).includes(`Section: ${title}`))
+        assert.ok(request, `expected a prompt for ${title}`)
+        return request.messages[1].content
+    }
+
+    for (const request of requests) {
+        assert.match(request.messages[0].content, /Voice written for this report\./)
+        assert.doesNotMatch(request.messages[0].content, /Practice voice for every report\./)
+    }
+
+    const funding = userMessageFor('Recommendations and Funding Rationale')
+    assert.match(funding, /Clinician direction for this section/)
+    assert.match(funding, /Lead with the FIM total and the recorded hours\./)
+    assert.match(funding, /aim for about 500 words/)
+
+    assert.match(userMessageFor('Executive Summary'), /Report-specific executive stem\./)
+    // A note for one section is not sent to the others.
+    assert.doesNotMatch(userMessageFor('Referral Context and Report Purpose'), /Lead with the FIM total/)
+})
+
+test('the draft records which report-level changes shaped it', async () => {
+    const originalFetch = globalThis.fetch
+    globalThis.fetch = async () => ({
+        ok: true,
+        json: async () => ({ choices: [{ message: { content: 'Evidence-led draft.' } }] }),
+    })
+
+    let draft = null
+    try {
+        draft = await generateFcaReportDraft({
+            patientName: 'Test Participant',
+            domain: 'example',
+            notes: 'Participant reports reduced endurance for community outings.',
+            transcripts: [],
+            additionalContext: '',
+            builderFormData: {
+                fcaReportContext: {
+                    sectionNotes: { 'executive-summary': 'Lead with the total.' },
+                    extraStems: { 'executive-summary': ['A report stem.'] },
+                },
+            },
+            provider: 'openai',
+            apiKey: 'test-key',
+            jobId: 41,
+        })
+    } finally {
+        globalThis.fetch = originalFetch
+    }
+
+    assert.deepEqual(draft.meta.reportContext, {
+        voiceOverride: false,
+        sectionNotes: ['executive-summary'],
+        sectionMinWords: [],
+        extraStems: ['executive-summary'],
+    })
+})
+
+test('the preview reflects the report context the builder holds', () => {
+    const preview = buildFcaPromptPreview({
+        promptConfig: { systemPromptTemplate: 'Practice voice.' },
+        reportContext: {
+            voiceOverride: 'Preview voice.',
+            sectionNotes: { 'recommendations-funding': 'Keep it to the supported hours.' },
+            sectionMinWords: { 'recommendations-funding': 420 },
+        },
+        sectionId: 'recommendations-funding',
+        reportStyle: 'standard',
+    })
+
+    assert.match(preview.system, /Preview voice\./)
+    assert.match(preview.user, /Keep it to the supported hours\./)
+    assert.match(preview.user, /aim for about 420 words/)
+    assert.equal(preview.minWords, 420)
+})
+
+test('a per-section direction note is de-identified before it reaches the model', async () => {
+    const requests = await captureSectionRequests({
+        builderFormData: {
+            participantIdentity: { participantName: 'Justin McAdam' },
+            fcaReportContext: {
+                sectionNotes: { 'recommendations-funding': 'Justin McAdam disputes the recorded carer hours.' },
+            },
+        },
+    })
+
+    const userPrompt = requests.find((item) => String(item.messages[1].content).includes('Section: Recommendations and Funding Rationale'))
+        ?.messages[1].content || ''
+
+    assert.match(userPrompt, /Clinician direction for this section/)
+    assert.match(userPrompt, /disputes the recorded carer hours/)
+    assert.doesNotMatch(JSON.stringify(requests), /Justin McAdam/)
 })
