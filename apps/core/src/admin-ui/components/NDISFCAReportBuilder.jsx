@@ -15,6 +15,7 @@ import {
     serializeAttachmentContext,
     toAttachmentEntry,
 } from '@/lib/fcaAttachments'
+import { FCA_USER_PROMPT_TEMPLATE_DEFAULT, FCA_VOICE_PROMPT_DEFAULT } from '@/lib/fcaPromptDefaults'
 import { buildFcaQueueSummary } from './fcaQueueSummary.js'
 import {
     buildFcaReferenceSourceMetadata,
@@ -153,39 +154,6 @@ const DEFAULT_FORM_DATA = {
     attachmentFiles: [],
     attachmentContext: '',
 }
-
-const FCA_OPENAI_SYSTEM_PROMPT_TEMPLATE = [
-    'You are an expert occupational therapist writing FCA report sections for NDIS plan review.',
-    'Use only the supplied participant evidence; approved language stems are loose style guidance, never facts.',
-    'Do not invent diagnoses, scores, dates, medications, incidents, support hours, or assessment findings.',
-    'Write in professional Australian clinical English: specific, measured, readable, and grounded in real-world function.',
-    'Aim for about {{MIN_WORDS}} words, but evidence takes priority over length; never pad or repeat content to reach a target.',
-    'The report shell supplies the cover page and starts every numbered section on a new A4 page. Do not add a cover page, a second title, page-break markup, or a horizontal rule yourself.',
-].join(' ')
-
-const FCA_OPENAI_USER_PROMPT_TEMPLATE = [
-    'Section: {{SECTION_TITLE}}',
-    '',
-    // Kept identical to the worker's default so the Payload Preview shows what is actually sent.
-    'Participant: {{PATIENT_NAME}}',
-    '',
-    'Practice: {{PRACTICE_NAME}}',
-    '',
-    'Evidence:',
-    '- {{EVIDENCE_LINES_OR_NO_DIRECT_EVIDENCE}}',
-    '',
-    'Approved language stems (style guidance only):',
-    '- {{APPROVED_SNIPPETS_OR_NONE}}',
-    '',
-    'Output requirements: link each relevant functional impact to practical support implications; attribute sources only as specifically as the evidence permits.',
-    'Evidence may include [Evidence source: ...] labels. Use these to distinguish input categories, but do not copy the labels into the report or treat them as proof of who observed or said something.',
-    'Write in the assessing OT’s clinical voice. Use first person for the OT’s assessment or observations only when the evidence explicitly identifies them; otherwise attribute reports to the named source when available and never invent a speaker.',
-    'Do not claim direct observation, a formal assessment, family or support-worker report, or a clinical-record finding unless the evidence identifies that source.',
-    'Separate current supports from requested supports. State exact hours and schedules only when the evidence supplies them. Include standardised measures only when instrument and result are explicitly documented; preserve scores and comparisons exactly.',
-    'Boxed callouts: open a blockquote with [!summary], [!evidence], [!finding], [!recommendation] or [!opinion]; the system guidance says when each applies. Put the lead-in label in bold at the start of the box, and keep tables and lists outside it.',
-    'Keep the section title as the main heading and use the provided topic headings as level-three headings when supported by evidence. Format the opening executive-summary recommendation as a short standalone callout; use concise lists or tables when they improve scanning. State each finding once, and avoid stock phrases, repetition, filler, template notices, and raw context dumps.',
-    'Layout: the template supplies the cover page and the report assembler starts every numbered section on a new A4 page. Do not add a cover page, duplicate title, page-break markup, or "---" separators to the section body.',
-].join('\n')
 
 // Report styles, mirroring the worker (two/src/lib/jobs/fcaReportGeneration.js). The review step's
 // length estimate is computed from the same targets the worker writes each section to.
@@ -2126,8 +2094,10 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
                 worker: 'two/src/lib/jobs/fcaReportGeneration.js',
                 mode: promptMode.mode,
                 modeReason: promptMode.reason,
-                systemPromptTemplate: FCA_OPENAI_SYSTEM_PROMPT_TEMPLATE,
-                userPromptTemplate: FCA_OPENAI_USER_PROMPT_TEMPLATE,
+                // Only the voice block is editable; the worker appends the section rules, guardrails
+                // and NDIS reference. Admin -> Reports -> Settings -> Voice shows the composed prompt.
+                voicePromptTemplate: FCA_VOICE_PROMPT_DEFAULT,
+                userMessageTemplate: FCA_USER_PROMPT_TEMPLATE_DEFAULT,
                 referenceGuidance: buildFcaReferenceSourceMetadata(),
                 sectionPlan: buildFcaSectionPlan(formData.reportStyle),
                 reportStyle: resolveFcaReportStyle(formData.reportStyle),
@@ -3222,7 +3192,7 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
                             <p className="mt-1 text-xs text-gray-600">Optional advanced check before queueing. You can close this and use one-click queue as normal.</p>
                         </div>
                         <div className="p-5 space-y-3">
-                            <p className="text-xs font-medium uppercase tracking-wide text-gray-500">FCA Worker Prompt Preview</p>
+                            <p className="text-xs font-medium uppercase tracking-wide text-gray-500">FCA Worker Prompt Inputs (composed by the worker)</p>
                             <div className="max-h-64 overflow-auto rounded-md border border-gray-200 bg-gray-50 p-3">
                                 <pre className="text-xs text-gray-800 whitespace-pre-wrap break-words font-mono">
                                     {JSON.stringify(queuePreviewPayload.backendPromptPreview, null, 2)}

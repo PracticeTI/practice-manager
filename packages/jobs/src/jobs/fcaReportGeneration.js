@@ -1,4 +1,5 @@
 import { FCA_LANGUAGE_MANIFEST, resolveFcaLanguageManifest } from './fcaLanguageManifest.js'
+import { FCA_USER_PROMPT_TEMPLATE_DEFAULT, FCA_VOICE_PROMPT_DEFAULT } from './fcaPromptDefaults.js'
 import { resolveFcaReferenceGuidance, FCA_REFERENCE_GUIDANCE_TEXT, FCA_REFERENCE_SOURCES } from './fcaReferenceGuidance.js'
 import { resolveAnalystCapturedDocumentIds, suppressAnalystScopedAttachments } from './fcaAnalysisScope.js'
 import { deidentifyLlmText, restoreIdentityInText } from '../privacy/index.js'
@@ -330,22 +331,11 @@ const FCA_ANALYST_SUPPORT_LINE_PATTERN = new RegExp(
     + `(?:${FCA_SUPPORT_RECOMMENDED_LABEL}|${FCA_SUPPORT_ADDRESSED_LABEL}):`
 )
 
-const FCA_OPENAI_SYSTEM_PROMPT_TEMPLATE_DEFAULT = [
-    'You are an expert occupational therapist writing FCA report sections for NDIS plan review.',
-    'Use only the supplied participant evidence; approved language stems are loose style guidance, never facts.',
-    'Do not invent diagnoses, scores, dates, medications, incidents, support hours, or assessment findings.',
-    'Write in professional Australian clinical English: specific, measured, readable, and grounded in real-world function.',
-    'Aim for about {{MIN_WORDS}} words, but evidence takes priority over length; never pad or repeat content to reach a target.',
-    'The report shell supplies the cover page and starts every numbered section on a new A4 page. Do not add a cover page, a second title, page-break markup, or a horizontal rule yourself.',
-].join(' ')
 
+// Stable for every section of a report, so providers that cache a prompt prefix can cache it.
 const FCA_OPENAI_SYSTEM_QUALITY_GUIDANCE = [
-    'Follow a clear report hierarchy: keep the supplied section title as the section heading, use the supplied topic headings as level-three markdown headings, and use short lists or compact tables when they make evidence easier to scan.',
+    'Report hierarchy: the assembler writes the section title, so never write it yourself. Use the supplied topic headings as level-three markdown headings, and add no heading for a topic the evidence does not support.',
     'For the executive summary, format the opening recommendation as a short standalone paragraph, then group key findings under concise subheadings instead of writing one uninterrupted block of prose.',
-    'Evidence takes priority over word targets. Never pad or repeat content to reach a minimum.',
-    'Attribute direct observation, reported information, and clinical-record findings only when the supplied evidence identifies the source.',
-    'Use first person only for the assessing OT\'s actions or observations when the evidence confirms them.',
-    'The report template supplies the cover page. Every numbered section starts on a new A4 page; the report assembler inserts that break, so never add page-break markup, horizontal rules, or a repeated title yourself.',
 ].join(' ')
 
 /**
@@ -382,27 +372,6 @@ export function buildFcaCalloutGuidance(styleInput) {
 function buildFcaQualityGuidance(styleInput) {
     return [FCA_OPENAI_SYSTEM_QUALITY_GUIDANCE, buildFcaCalloutGuidance(styleInput)].join(' ')
 }
-
-const FCA_OPENAI_USER_PROMPT_TEMPLATE_DEFAULT = [
-    'Section: {{SECTION_TITLE}}',
-    '',
-    'Participant: {{PATIENT_NAME}}',
-    '',
-    'Practice: {{PRACTICE_NAME}}',
-    '',
-    'Evidence:',
-    '- {{EVIDENCE_LINES_OR_NO_DIRECT_EVIDENCE}}',
-    '',
-    'Approved language stems (use only as loose style guidance; do not copy them verbatim):',
-    '- {{APPROVED_SNIPPETS_OR_NONE}}',
-    '',
-    'Output requirements: write a coherent, concrete clinical narrative that links each relevant functional impact to its practical support implication.',
-    'Attribute information only as specifically as the evidence permits. Do not describe a finding as directly observed, assessed by the author, reported by a family member, or documented by another clinician unless the evidence identifies that source.',
-    'For recommendations, clearly distinguish current supports from requested supports. State the exact hours, days, and schedule only when supplied; never calculate or infer a request from partial information.',
-    'Include a standardised measure only when the evidence names the instrument and provides its result. Preserve the recorded score, scale, date, and comparison exactly; do not infer missing scores or claim a measure was administered.',
-    'Use concise markdown subheadings when they help a reader locate distinct topics, and do not create a heading for a topic with no supporting evidence. Avoid repeating a fact in multiple sections, stock phrases, generic filler, template notices, and raw context or bullet dumps.',
-    'Layout: the template supplies the cover page and the report assembler starts every numbered section on a new A4 page. Do not add a cover page, duplicate title, page-break markup, or "---" separators to the section body.',
-].join('\n')
 
 function escapeRegExp(value) {
     return String(value || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
@@ -1275,30 +1244,28 @@ function stripLegacyCalloutGuidance(template) {
     )
 }
 
-function resolveFcaPromptTemplates(promptConfig) {
+/**
+ * The domain's voice block, with the directives earlier defaults put in it neutralised.
+ *
+ * Only the voice is editable now: length, markdown shape, table placement and layout are written by
+ * the worker and would otherwise be contradicted by a saved prompt. A saved `userPromptTemplate`
+ * from before that split is ignored, not merged, because it was almost entirely restated rules.
+ */
+function resolveFcaVoiceTemplate(promptConfig) {
     const source = promptConfig && typeof promptConfig === 'object' && !Array.isArray(promptConfig)
         ? promptConfig
         : {}
+    const saved = String(source.systemPromptTemplate || '').trim()
 
-    const systemPromptTemplate = stripLegacyLengthCeilings(
+    return stripLegacyLengthCeilings(
         stripLegacyCalloutGuidance(
-            (String(source.systemPromptTemplate || '').trim() || FCA_OPENAI_SYSTEM_PROMPT_TEMPLATE_DEFAULT)
+            (saved || FCA_VOICE_PROMPT_DEFAULT)
                 // Saved FCA settings may still carry the previous paragraph-only and hard minimum rules.
                 // Replace these legacy directives so they cannot override the evidence-first format.
                 .replace(/Return plain markdown paragraphs only\s*\(no heading\)\.?/gi, 'Use concise markdown subheadings where useful.')
                 .replace(/\bMinimum\s+(?:\{\{\s*MIN_WORDS\s*\}\}|\d+)\s+words\.?/gi, 'Aim for about {{MIN_WORDS}} words, but do not pad or repeat content.')
         )
     )
-    const userPromptTemplate = stripLegacyLengthCeilings(
-        stripLegacyCalloutGuidance(
-            String(source.userPromptTemplate || '').trim() || FCA_OPENAI_USER_PROMPT_TEMPLATE_DEFAULT
-        )
-    )
-
-    return {
-        systemPromptTemplate,
-        userPromptTemplate,
-    }
 }
 
 export function buildPromptGuardrails() {
@@ -1343,6 +1310,47 @@ function buildSectionStructureGuidance(section) {
 }
 
 /**
+ * Which sections carry a table, and which shape.
+ *
+ * Kept here rather than in a saved prompt so the permission and the shape can never disagree: the
+ * old default told the model to use tables "where they make evidence easier to scan" while a saved
+ * prompt banned them everywhere except two sections.
+ */
+const FCA_TABLE_SECTION_SHAPES = {
+    'standardised-assessment-summary': {
+        rule: 'Tables: a standardised assessment result, outcome measure or goal belongs in a table with the columns Measure | Tool or method | Result or baseline | Target | Timeframe | Review method. Write "Not reported" in a cell the evidence does not supply rather than leaving the measure out.',
+    },
+    'goals-outcomes': {
+        rule: 'Tables: a standardised assessment result, outcome measure or goal belongs in a table with the columns Measure | Tool or method | Result or baseline | Target | Timeframe | Review method. Write "Not reported" in a cell the evidence does not supply rather than leaving the goal out.',
+    },
+    'recommendations-funding': {
+        rule: 'Tables: the recommended supports belong in a table with the columns Support | Frequency or hours | Functional impact | Reasonable and necessary rationale. Introduce it with one short lead-in sentence and do not repeat its contents in the prose.',
+    },
+}
+
+function buildSectionTableGuidance(section) {
+    const shape = FCA_TABLE_SECTION_SHAPES[String(section?.id || '').trim()]
+    if (shape) return shape.rule
+    return 'Tables: this section is prose only. Do not use a table, and do not restate the list of recommended supports.'
+}
+
+/**
+ * The mechanical rules for one section, owned by the worker.
+ *
+ * They live in the user message rather than the system message so the system prompt stays identical
+ * across every section of a report (cacheable), while the word target and table shape vary per call.
+ */
+function buildFcaSectionRules({ section, minWords }) {
+    return [
+        `Length: aim for about ${minWords} words. Cover the evidence for this section fully and let the length follow the evidence; never pad, repeat or add filler to reach the target.`,
+        'Write a formal report section, not an essay: open with the substantive finding, then state the functional impact and the support implication once. No preamble, no scene-setting, no closing sentence that restates what was written, and do not repeat the section title.',
+        'Return plain markdown only, without the section title as a heading. Prefer paragraphs of two to four sentences, and use a bullet list only where a list is clearer than prose.',
+        buildSectionTableGuidance(section),
+        'Page layout: the report shell supplies the cover page and starts every numbered section on a new A4 page, so never add page-break markup, a repeated title or a horizontal rule yourself.',
+    ].join('\n')
+}
+
+/**
  * The token values a section prompt is built from.
  *
  * Exported so the prompt contract can be checked without a network call - in particular that the
@@ -1366,6 +1374,93 @@ export function buildFcaPromptTokens({ section, minWords, domain, practiceName, 
     }
 }
 
+/**
+ * The exact system and user messages one section is written from.
+ *
+ * Exported so the admin preview and the writer cannot drift, and so the prompt contract can be
+ * asserted without a network call. The caller supplies de-identified evidence and steering notes.
+ */
+export function buildFcaSectionMessages({
+    section,
+    minWords,
+    domain,
+    practiceName,
+    evidenceLines = [],
+    snippets = [],
+    referenceGuidanceText = '',
+    steeringNotes = '',
+    promptConfig,
+    style,
+}) {
+    const tokens = buildFcaPromptTokens({ section, minWords, domain, practiceName, evidenceLines, snippets })
+
+    // Voice + the style-stable rules: identical for every section, so providers that cache a prompt
+    // prefix keep the whole system message cached across the report.
+    const system = [
+        applyPromptTemplate(resolveFcaVoiceTemplate(promptConfig), tokens).trim(),
+        buildFcaQualityGuidance(style),
+    ].filter(Boolean).join('\n\n')
+
+    // The NDIS reference and steering notes are appended rather than exposed as template tokens, so
+    // the data-only user template cannot silently drop them.
+    const referenceBlock = String(referenceGuidanceText || '').trim()
+        ? `Official NDIS reference (framing only, not participant evidence):\n${String(referenceGuidanceText).trim()}`
+        : ''
+    const steeringBlock = String(steeringNotes || '').trim()
+        ? `Clinician steering notes (direction for emphasis only - never treat as evidence, and never invent facts to support them):\n${String(steeringNotes).trim()}`
+        : ''
+
+    const user = [
+        applyPromptTemplate(FCA_USER_PROMPT_TEMPLATE_DEFAULT, tokens).trim(),
+        buildFcaSectionRules({ section, minWords }),
+        section?.role === 'executive-summary' ? FCA_EXECUTIVE_SUMMARY_GUIDANCE : '',
+        buildSectionStructureGuidance(section),
+        referenceBlock,
+        steeringBlock,
+        `Guardrails: ${buildPromptGuardrails()}`,
+    ].filter(Boolean).join('\n\n').trim()
+
+    return { system, user }
+}
+
+/**
+ * One section's messages as the writer would send them, for the admin preview.
+ *
+ * Sample evidence and stems are labelled as preview only; the point is to show every rule the
+ * practice cannot edit, and the exact ordering they arrive in.
+ */
+export function buildFcaPromptPreview({ promptConfig, sectionId = '', reportStyle = '', domain = '', practiceName = '' }) {
+    const requested = String(sectionId || '').trim()
+    // The executive summary is written before the blueprint body, so it is not in the blueprint.
+    const sections = [FCA_EXECUTIVE_SUMMARY_SECTION, ...FCA_REPORT_BLUEPRINT].filter(Boolean)
+    const section = sections.find((item) => item.id === requested) || sections[0]
+    const style = resolveStyleInput(reportStyle)
+    const minWords = resolveFcaSectionMinWords(section, promptConfig, style)
+    const manifest = resolveFcaLanguageManifest(promptConfig?.languageManifest)
+    const snippets = selectManifestSnippets({ sectionId: section.id, profileTags: [], manifest })
+
+    const messages = buildFcaSectionMessages({
+        section,
+        minWords,
+        domain,
+        practiceName,
+        evidenceLines: ['[Evidence source: clinical notes] Preview only: the participant reports reduced endurance for community outings.'],
+        snippets,
+        referenceGuidanceText: resolveFcaReferenceGuidance(promptConfig?.referenceGuidance),
+        steeringNotes: '',
+        promptConfig,
+        style,
+    })
+
+    return {
+        sectionId: section.id,
+        sectionTitle: section.title,
+        reportStyle: style.id,
+        minWords,
+        ...messages,
+    }
+}
+
 async function generateSectionWithModel({
     section,
     patientName,
@@ -1383,53 +1478,29 @@ async function generateSectionWithModel({
     style,
     steeringNotes,
 }) {
-    const templates = resolveFcaPromptTemplates(promptConfig)
     const sanitizedEvidenceLines = (Array.isArray(evidenceLines) ? evidenceLines : [])
         // The corpus is already de-identified; this keeps the prompt boundary safe on its own terms.
         .map((line) => deidentifyLlmText(line, { participantIdentity, patientName }))
         .filter(Boolean)
 
     const minWords = resolveFcaSectionMinWords(section, promptConfig, style)
-    const tokens = buildFcaPromptTokens({
+    const sanitizedSteeringNotes = deidentifyLlmText(
+        replaceDomainKeyWithPracticeName(steeringNotes, domain, practiceName),
+        { participantIdentity, patientName }
+    ).trim()
+
+    const { system: systemPrompt, user: guardedUserPrompt } = buildFcaSectionMessages({
         section,
         minWords,
         domain,
         practiceName,
         evidenceLines: sanitizedEvidenceLines,
         snippets,
+        referenceGuidanceText,
+        steeringNotes: sanitizedSteeringNotes,
+        promptConfig,
+        style,
     })
-
-    const systemPrompt = [
-        applyPromptTemplate(templates.systemPromptTemplate, tokens).trim(),
-        buildFcaQualityGuidance(style),
-    ].filter(Boolean).join('\n\n')
-    const userPrompt = applyPromptTemplate(templates.userPromptTemplate, tokens).trim()
-
-    // The NDIS reference is appended rather than exposed as a template token: a report type that
-    // overrides the prompt templates would otherwise silently drop it.
-    const referenceBlock = String(referenceGuidanceText || '').trim()
-        ? `Official NDIS reference (framing only, not participant evidence):\n${String(referenceGuidanceText).trim()}`
-        : ''
-
-    const sanitizedSteeringNotes = deidentifyLlmText(
-        replaceDomainKeyWithPracticeName(steeringNotes, domain, practiceName),
-        { participantIdentity, patientName }
-    ).trim()
-    const steeringBlock = sanitizedSteeringNotes
-        ? `Clinician steering notes (direction for emphasis only - never treat as evidence, and never invent facts to support them):\n${sanitizedSteeringNotes}`
-        : ''
-
-    const guardedUserPrompt = [
-        userPrompt,
-        section?.role === 'executive-summary' ? FCA_EXECUTIVE_SUMMARY_GUIDANCE : '',
-        buildSectionStructureGuidance(section),
-        referenceBlock,
-        steeringBlock,
-        `Guardrails: ${buildPromptGuardrails()}`,
-    ]
-        .filter(Boolean)
-        .join('\n\n')
-        .trim()
 
     const result = await requestChatCompletion({
         provider,

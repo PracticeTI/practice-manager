@@ -11,6 +11,7 @@ import {
     resolveFcaSteeringNotes,
     replaceDomainKeyWithPracticeName,
     buildFcaPromptTokens,
+    buildFcaPromptPreview,
     buildFcaCalloutGuidance,
     FCA_REPORT_SECTIONS,
     FCA_EXECUTIVE_SUMMARY_SECTION,
@@ -465,7 +466,7 @@ test('rewrites a saved callout instruction that predates the four box treatments
             jobId: 12,
             reportTypeConfig: {
                 fcaPromptConfig: {
-                    userPromptTemplate: 'Section: {{SECTION_TITLE}}\n\nBoxed callouts: open a blockquote with [!evidence] to render a weight-of-evidence box, or with [!opinion] to render a clinical-opinion box. Put the lead-in label in bold at the start of the box, use at most one per section, and keep tables and lists outside it.',
+                    systemPromptTemplate: 'You are an expert occupational therapist. Boxed callouts: open a blockquote with [!evidence] to render a weight-of-evidence box, or with [!opinion] to render a clinical-opinion box. Put the lead-in label in bold at the start of the box, use at most one per section, and keep tables and lists outside it.',
                 },
             },
         })
@@ -473,11 +474,11 @@ test('rewrites a saved callout instruction that predates the four box treatments
         globalThis.fetch = originalFetch
     }
 
-    const userPrompt = requests[0].messages[1].content
-    assert.doesNotMatch(userPrompt, /at most one per section/i)
-    assert.match(userPrompt, /\[!summary\], \[!evidence\], \[!finding\], \[!recommendation\] or \[!opinion\]/)
+    const systemPrompt = requests[0].messages[0].content
+    assert.doesNotMatch(systemPrompt, /at most one per section/i)
+    assert.match(systemPrompt, /\[!summary\], \[!evidence\], \[!finding\], \[!recommendation\] or \[!opinion\]/)
     // The style-specific rules ride on the system prompt, so the saved template cannot override them.
-    assert.match(requests[0].messages[0].content, /\[!finding\] for a clinical determination/)
+    assert.match(systemPrompt, /\[!finding\] for a clinical determination/)
 })
 
 test('a saved prompt length ceiling cannot shorten a section below its target', async () => {
@@ -804,4 +805,96 @@ test('a generated draft carries the identity values into the detail table withou
     assert.match(draft.markdown, /^\| Primary disability \| Myotonic Dystrophy Type 1 \|$/m)
     // The identity block is the practice's own record; it must not be handed to the model as prompt text.
     assert.doesNotMatch(JSON.stringify(requests), /431874971/)
+})
+
+/** Collects the requests the writer makes and answers every one with the same body. */
+async function captureSectionRequests({ reportTypeConfig, reportStyle = '' } = {}) {
+    const originalFetch = globalThis.fetch
+    const requests = []
+
+    globalThis.fetch = async (_url, options) => {
+        requests.push(JSON.parse(options.body))
+        return {
+            ok: true,
+            json: async () => ({ choices: [{ message: { content: 'Evidence-led draft.' } }] }),
+        }
+    }
+
+    try {
+        await generateFcaReportDraft({
+            patientName: 'Test Participant',
+            domain: 'example',
+            notes: 'Participant reports reduced endurance for community outings.',
+            transcripts: [],
+            additionalContext: '',
+            builderFormData: reportStyle ? { reportStyle } : null,
+            provider: 'openai',
+            apiKey: 'test-key',
+            jobId: 21,
+            reportTypeConfig,
+        })
+    } finally {
+        globalThis.fetch = originalFetch
+    }
+
+    return requests
+}
+
+test('a saved user prompt template is ignored: only the voice block is editable', async () => {
+    const requests = await captureSectionRequests({
+        reportTypeConfig: {
+            fcaPromptConfig: {
+                systemPromptTemplate: 'You are an expert occupational therapist who writes for Example Practice.',
+                userPromptTemplate: 'UNIQUE-LEGACY-USER-TEMPLATE for {{SECTION_TITLE}}',
+            },
+        },
+    })
+
+    assert.doesNotMatch(JSON.stringify(requests), /UNIQUE-LEGACY-USER-TEMPLATE/)
+    assert.match(requests[0].messages[0].content, /Example Practice/)
+})
+
+test('the system message is identical across every section so a provider can cache it', async () => {
+    const requests = await captureSectionRequests()
+
+    assert.equal(requests.length, FCA_REPORT_SECTIONS.length)
+    const systemMessages = new Set(requests.map((request) => request.messages[0].content))
+    assert.equal(systemMessages.size, 1)
+})
+
+test('each section states its own word target and table shape, and the cover-page rule once', async () => {
+    const requests = await captureSectionRequests()
+
+    const userMessageFor = (title) => {
+        const request = requests.find((item) => String(item.messages[1].content).includes(`Section: ${title}`))
+        assert.ok(request, `expected a prompt for ${title}`)
+        return request.messages[1].content
+    }
+
+    assert.match(userMessageFor('Recommendations and Funding Rationale'), /Support \| Frequency or hours \| Functional impact \| Reasonable and necessary rationale/)
+    assert.match(userMessageFor('Assessment Findings and Clinical Interpretation'), /Measure \| Tool or method \| Result or baseline/)
+    assert.match(userMessageFor('Executive Summary'), /prose only\. Do not use a table/)
+    assert.doesNotMatch(userMessageFor('Executive Summary'), /Measure \| Tool or method/)
+
+    for (const request of requests) {
+        const combined = `${request.messages[0].content}\n${request.messages[1].content}`
+        assert.equal((combined.match(/cover page/gi) || []).length, 1)
+        assert.match(combined, /Length: aim for about \d+ words/)
+    }
+})
+
+test('the prompt preview shows the composed prompt a section is written from', () => {
+    const preview = buildFcaPromptPreview({
+        promptConfig: {},
+        sectionId: 'recommendations-funding',
+        reportStyle: 'standard',
+    })
+
+    assert.equal(preview.sectionId, 'recommendations-funding')
+    assert.equal(preview.reportStyle, 'standard')
+    assert.match(preview.system, /Report hierarchy/)
+    assert.match(preview.user, /Section: Recommendations and Funding Rationale/)
+    assert.match(preview.user, /Length: aim for about 780 words/)
+    assert.match(preview.user, /Support \| Frequency or hours \| Functional impact \| Reasonable and necessary rationale/)
+    assert.equal(preview.user.includes('Report hierarchy'), false, 'rules that belong on the system message stay there')
 })
