@@ -71,10 +71,46 @@ const STEPS = [
     { id: 'interventions', label: 'Interventions', title: 'Interventions & Supports' },
     { id: 'goals', label: 'Goals', title: 'Goals & Objectives' },
     { id: 'additional-notes', label: 'Report Focus', title: 'Report Focus' },
+    { id: 'assessments', label: 'Assessments', title: 'Standardised Assessments' },
     { id: 'attachments', label: 'Files', title: 'Attachments & Supporting Documents' },
     { id: 'transcripts', label: 'Transcripts', title: 'Transcripts & Summaries' },
     { id: 'review', label: 'Review', title: 'Review & Queue Your Report' },
 ]
+
+// The standardised assessments a report can quote. The drafts are transcript summaries in these
+// styles; the builder can also link or upload a score sheet from the participant's files.
+const ASSESSMENT_INSTRUMENTS = [
+    { key: 'whodas', instrument: 'WHODAS 2.0', summaryStyle: 'whodas-draft', hint: 'WHO Disability Assessment Schedule' },
+    { key: 'cans', instrument: 'CANS', summaryStyle: 'cans-draft', hint: 'Care and Needs Scale' },
+    { key: 'fim', instrument: 'FIM', summaryStyle: 'fim-draft', hint: 'Functional Independence Measure' },
+]
+
+const ASSESSMENT_SHEET_MAX_CHARS = 8000
+
+/** When a draft was written, to the minute: a participant can have several drafts from one day. */
+function describeAssessmentDraftTime(draft) {
+    const created = draft?.createdAt || draft?.updatedAt
+    if (!created) return ''
+    const date = new Date(created)
+    if (Number.isNaN(date.getTime())) return ''
+    return `${date.toLocaleDateString()}, ${date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`
+}
+
+/** The opening of a draft, so drafts written the same day can be told apart. */
+function describeAssessmentDraftGist(draft, max = 90) {
+    // Drafts open with a participant detail table, which says nothing about the draft's content, so
+    // table rows, table dividers and headings are skipped before taking the first text.
+    const text = String(draft?.summaryText || '')
+        .split('\n')
+        .map((line) => line.trim())
+        .filter((line) => line && !line.startsWith('|') && !line.startsWith('#') && !/^[-:|\s]+$/.test(line))
+        .join(' ')
+        .replace(/[*_`>]/g, '')
+        .replace(/\s+/g, ' ')
+        .trim()
+    if (!text) return ''
+    return text.length > max ? `${text.slice(0, max)}…` : text
+}
 
 const COMMON_CONCERNS = [
     'Mobility limitations',
@@ -664,6 +700,15 @@ function generateMarkdownReport(data) {
         md += `\n`
     }
 
+    // Linked score sheets are reproduced unedited at the end, the same way the worker's appendix
+    // renders them: they are the source record for the measures, not report copy to paraphrase.
+    const assessmentSheets = Array.isArray(doc.assessmentSheets) ? doc.assessmentSheets.filter((sheet) => sheet?.instrument && sheet?.content) : []
+    assessmentSheets.forEach((sheet, index) => {
+        md += `## Appendix ${String.fromCharCode(65 + index)}. ${sheet.instrument} score sheet\n\n`
+        if (sheet.source) md += `Source: ${sheet.source}\n\n`
+        md += `${String(sheet.content).trim()}\n\n`
+    })
+
     return md
 }
 
@@ -1189,6 +1234,10 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
     const [interventionInfoSuggestion, setInterventionInfoSuggestion] = useState(null)
     const [patientFiles, setPatientFiles] = useState([])
     const [patientFilesLoading, setPatientFilesLoading] = useState(false)
+    const [assessmentDrafts, setAssessmentDrafts] = useState([])
+    const [assessmentStepLoadedFor, setAssessmentStepLoadedFor] = useState('')
+    const [assessmentSheetsError, setAssessmentSheetsError] = useState('')
+    const [assessmentSheetBusy, setAssessmentSheetBusy] = useState('')
     // Which participant the file list was loaded for, so switching participant
     // inside an open builder refetches rather than showing the previous list.
     const [patientFilesLoadedFor, setPatientFilesLoadedFor] = useState('')
@@ -1872,6 +1921,129 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
         if (failure) setAttachmentsError(failure)
     }, [getAttachmentRequestHeaders, handleToggleAttachment, patientId, queueDomain])
 
+    const assessmentSheets = useMemo(
+        () => (Array.isArray(formData.assessmentSheets) ? formData.assessmentSheets.filter((sheet) => sheet && sheet.instrument) : []),
+        [formData.assessmentSheets]
+    )
+
+    const sheetForInstrument = useCallback(
+        (instrument) => assessmentSheets.find((sheet) => sheet.instrument === instrument) || null,
+        [assessmentSheets]
+    )
+
+    /** Links, replaces or clears one instrument's score sheet for this report. */
+    const setAssessmentSheet = useCallback((instrument, sheet) => {
+        setFormData((prev) => {
+            const current = Array.isArray(prev.assessmentSheets) ? prev.assessmentSheets.filter(Boolean) : []
+            const next = current.filter((item) => item.instrument !== instrument)
+            if (sheet) next.push(sheet)
+            const order = ASSESSMENT_INSTRUMENTS.map((item) => item.instrument)
+            next.sort((a, b) => order.indexOf(a.instrument) - order.indexOf(b.instrument))
+            return { ...prev, assessmentSheets: next }
+        })
+    }, [])
+
+    const loadAssessmentDrafts = useCallback(async () => {
+        if (!patientId) {
+            setAssessmentDrafts([])
+            setAssessmentStepLoadedFor('')
+            return
+        }
+
+        setAssessmentSheetsError('')
+        try {
+            const headers = await getAttachmentRequestHeaders()
+            const query = new URLSearchParams({ domain: queueDomain, patient_id: String(patientId) })
+            const response = await fetch(`/api/database/patients/scribe-summary?${query.toString()}`, { cache: 'no-store', headers })
+            const data = await response.json().catch(() => ({}))
+            if (!response.ok) throw new Error(data?.error || 'Failed to load assessment drafts')
+
+            const styles = new Set(ASSESSMENT_INSTRUMENTS.map((item) => item.summaryStyle))
+            const drafts = (Array.isArray(data?.summaries) ? data.summaries : [])
+                .filter((row) => styles.has(String(row?.summaryStyle || '').trim()) && String(row?.summaryText || '').trim())
+            setAssessmentDrafts(drafts)
+        } catch (error) {
+            setAssessmentDrafts([])
+            setAssessmentSheetsError(error?.message || 'Failed to load assessment drafts')
+        } finally {
+            setAssessmentStepLoadedFor(String(patientId))
+        }
+    }, [getAttachmentRequestHeaders, patientId, queueDomain])
+
+    const linkAssessmentDraft = useCallback((instrument, draft) => {
+        const timeLabel = describeAssessmentDraftTime(draft)
+        setAssessmentSheet(instrument, {
+            instrument,
+            source: `${instrument} draft${timeLabel ? `, ${timeLabel}` : ''}`,
+            content: String(draft?.summaryText || '').slice(0, ASSESSMENT_SHEET_MAX_CHARS),
+        })
+    }, [setAssessmentSheet])
+
+    const linkAssessmentFile = useCallback(async (instrument, fileId) => {
+        const file = (Array.isArray(patientFiles) ? patientFiles : []).find((item) => String(item?.id || '') === String(fileId))
+        if (!file) return
+
+        setAssessmentSheetBusy(instrument)
+        setAssessmentSheetsError('')
+        try {
+            const text = await fetchAttachmentText(fileId)
+            if (!String(text || '').trim()) {
+                setAssessmentSheetsError(`${file.file_name || 'That file'} has no readable text. Link a text-based score sheet or upload one.`)
+                return
+            }
+            setAssessmentSheet(instrument, {
+                instrument,
+                source: String(file.file_name || 'Patient file').trim(),
+                content: String(text).slice(0, ASSESSMENT_SHEET_MAX_CHARS),
+            })
+        } catch (error) {
+            setAssessmentSheetsError(error?.message || 'Failed to read that file')
+        } finally {
+            setAssessmentSheetBusy('')
+        }
+    }, [fetchAttachmentText, patientFiles, setAssessmentSheet])
+
+    const uploadAssessmentSheet = useCallback(async (instrument, file) => {
+        if (!file) return
+        if (!patientId) {
+            setAssessmentSheetsError('Uploads are stored against the participant, so this report needs a saved participant first.')
+            return
+        }
+
+        setAssessmentSheetBusy(instrument)
+        setAssessmentSheetsError('')
+        try {
+            const headers = await getAttachmentRequestHeaders()
+            const body = new FormData()
+            body.set('domain', queueDomain)
+            body.set('patient_id', String(patientId))
+            body.set('file', file)
+
+            const response = await fetch('/api/database/patient-files', { method: 'POST', headers, body })
+            const data = await response.json().catch(() => ({}))
+            if (!response.ok) throw new Error(data?.error || 'Failed to upload that file')
+
+            const uploaded = toAttachmentEntry(data?.file)
+            if (!uploaded) throw new Error('The uploaded file could not be read')
+
+            setPatientFiles((prev) => [
+                { id: uploaded.id, file_name: uploaded.fileName, mime_type: uploaded.mimeType, file_size: uploaded.fileSize, created_at: uploaded.createdAt },
+                ...(Array.isArray(prev) ? prev : []),
+            ])
+
+            const text = await fetchAttachmentText(uploaded.id)
+            setAssessmentSheet(instrument, {
+                instrument,
+                source: String(uploaded.fileName || 'Uploaded score sheet').trim(),
+                content: String(text || '').slice(0, ASSESSMENT_SHEET_MAX_CHARS),
+            })
+        } catch (error) {
+            setAssessmentSheetsError(error?.message || 'Failed to upload that file')
+        } finally {
+            setAssessmentSheetBusy('')
+        }
+    }, [fetchAttachmentText, getAttachmentRequestHeaders, patientId, queueDomain, setAssessmentSheet])
+
     const loadTranscriptStep = useCallback(async ({ includeTranscripts = false } = {}) => {
         if (!patientId) return null
 
@@ -2011,7 +2183,7 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
     // Attachments step lists the participant's stored
     // files, so the list is fetched the first time that step is opened.
     useEffect(() => {
-        if (currentStep !== 8 || patientFilesLoadedFor === String(patientId || '')) return
+        if ((currentStep !== 8 && currentStep !== 9) || patientFilesLoadedFor === String(patientId || '')) return
 
         const timeoutId = window.setTimeout(() => {
             loadPatientFiles()
@@ -2020,10 +2192,21 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
         return () => window.clearTimeout(timeoutId)
     }, [currentStep, loadPatientFiles, patientFilesLoadedFor, patientId])
 
+    // The assessments step offers the participant's WHODAS/CANS/FIM drafts, loaded when it opens.
+    useEffect(() => {
+        if (currentStep !== 8 || assessmentStepLoadedFor === String(patientId || '')) return
+
+        const timeoutId = window.setTimeout(() => {
+            loadAssessmentDrafts()
+        }, 0)
+
+        return () => window.clearTimeout(timeoutId)
+    }, [assessmentStepLoadedFor, currentStep, loadAssessmentDrafts, patientId])
+
     // The transcripts step lists the participant's stored transcripts, so both the
     // transcript list and the FCA summary state are fetched the first time that step is opened.
     useEffect(() => {
-        if (currentStep !== 9 || transcriptStepLoadedFor === String(patientId || '')) return
+        if (currentStep !== 10 || transcriptStepLoadedFor === String(patientId || '')) return
 
         const timeoutId = window.setTimeout(() => {
             setTranscriptStepLoading(true)
@@ -2158,7 +2341,7 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
     }, [queueDomain])
 
     useEffect(() => {
-        if (currentStep !== 10) return undefined
+        if (currentStep !== 11) return undefined
         let cancelled = false
 
         async function loadSummary() {
@@ -2849,6 +3032,132 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
                     {currentStep === 8 && (
                         <div className="space-y-6">
                             <div className="rounded-lg border border-gray-200 bg-white p-6 shadow-sm">
+                                <h3 className="text-sm font-semibold text-gray-900">Standardised assessments</h3>
+                                <p className="mt-1 max-w-2xl text-xs text-gray-600">
+                                    Link the score sheet for each assessment. A linked sheet is quoted in the sections that interpret
+                                    measures and in the executive summary, and reproduced unedited in the report&apos;s appendix.
+                                </p>
+
+                                {!patientId && (
+                                    <p className="mt-3 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+                                        This report is not linked to a stored participant yet, so drafts, files and uploads are unavailable.
+                                    </p>
+                                )}
+                                {assessmentSheetsError && (
+                                    <p className="mt-3 rounded-md border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800">{assessmentSheetsError}</p>
+                                )}
+
+                                <div className="mt-4 space-y-3">
+                                    {ASSESSMENT_INSTRUMENTS.map((item) => {
+                                        const linked = sheetForInstrument(item.instrument)
+                                        const drafts = assessmentDrafts.filter((draft) => String(draft?.summaryStyle || '') === item.summaryStyle)
+                                        const busy = assessmentSheetBusy === item.instrument
+
+                                        return (
+                                            <div key={item.key} className="rounded-md border border-gray-200 bg-gray-50 px-3 py-3">
+                                                <div className="flex flex-wrap items-start justify-between gap-2">
+                                                    <div>
+                                                        <p className="text-sm font-medium text-gray-900">{item.instrument}</p>
+                                                        <p className="text-[11px] text-gray-500">{item.hint}</p>
+                                                    </div>
+                                                    {linked && (
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => setAssessmentSheet(item.instrument, null)}
+                                                            className="rounded-md border border-gray-300 bg-white px-2 py-1 text-[11px] font-medium text-gray-700 hover:bg-gray-50"
+                                                        >
+                                                            Remove
+                                                        </button>
+                                                    )}
+                                                </div>
+
+                                                {linked ? (
+                                                    <div className="mt-2">
+                                                        <p className="text-xs text-gray-700">Linked: {linked.source || 'score sheet'}</p>
+                                                        <details className="mt-1">
+                                                            <summary className="cursor-pointer text-[11px] font-medium text-gray-700">Read the score sheet</summary>
+                                                            <pre className="mt-1 max-h-64 overflow-auto whitespace-pre-wrap text-[11px] text-gray-700">{linked.content}</pre>
+                                                        </details>
+                                                    </div>
+                                                ) : (
+                                                    <div className="mt-2 space-y-2">
+                                                        {drafts.length > 0 ? (
+                                                            <div className="space-y-1">
+                                                                {drafts.map((draft) => {
+                                                                    const timeLabel = describeAssessmentDraftTime(draft)
+                                                                    const gist = describeAssessmentDraftGist(draft)
+                                                                    return (
+                                                                        <button
+                                                                            key={draft.id}
+                                                                            type="button"
+                                                                            onClick={() => linkAssessmentDraft(item.instrument, draft)}
+                                                                            className="block w-full rounded-md border border-blue-300 bg-blue-50 px-2 py-1.5 text-left hover:bg-blue-100"
+                                                                        >
+                                                                            <span className="block text-xs font-medium text-blue-700">
+                                                                                Use the {item.instrument} draft{timeLabel ? ` from ${timeLabel}` : ''}
+                                                                            </span>
+                                                                            {gist && (
+                                                                                <span className="mt-0.5 block truncate text-[11px] font-normal text-blue-700/80">{gist}</span>
+                                                                            )}
+                                                                        </button>
+                                                                    )
+                                                                })}
+                                                            </div>
+                                                        ) : (
+                                                            <p className="text-[11px] text-gray-500">No {item.instrument} draft for this participant yet.</p>
+                                                        )}
+
+                                                        <div className="flex flex-wrap items-center gap-2">
+                                                            <select
+                                                                value=""
+                                                                disabled={!patientId || busy || patientFiles.length === 0}
+                                                                onChange={(event) => {
+                                                                    const fileId = event.target.value
+                                                                    event.target.value = ''
+                                                                    if (fileId) linkAssessmentFile(item.instrument, fileId)
+                                                                }}
+                                                                className="min-w-0 flex-1 rounded-md border border-gray-300 bg-white px-2 py-1.5 text-xs disabled:opacity-60"
+                                                            >
+                                                                <option value="">
+                                                                    {patientFilesLoading ? 'Loading files...' : 'Link a score sheet from the participant\'s files'}
+                                                                </option>
+                                                                {patientFiles.map((file) => (
+                                                                    <option key={file.id} value={file.id}>{file.file_name || `File ${file.id}`}</option>
+                                                                ))}
+                                                            </select>
+
+                                                            <label
+                                                                className={`inline-flex shrink-0 items-center gap-2 rounded-md border px-2 py-1.5 text-xs font-medium ${busy || !patientId
+                                                                    ? 'cursor-not-allowed border-gray-200 bg-gray-100 text-gray-400'
+                                                                    : 'cursor-pointer border-gray-300 bg-white text-gray-700 hover:bg-gray-50'
+                                                                    }`}
+                                                            >
+                                                                {busy ? 'Reading...' : 'Upload'}
+                                                                <input
+                                                                    type="file"
+                                                                    className="hidden"
+                                                                    disabled={busy || !patientId}
+                                                                    onChange={(event) => {
+                                                                        const file = event.target.files?.[0]
+                                                                        event.target.value = ''
+                                                                        if (file) uploadAssessmentSheet(item.instrument, file)
+                                                                    }}
+                                                                />
+                                                            </label>
+                                                        </div>
+                                                    </div>
+                                                )}
+                                            </div>
+                                        )
+                                    })}
+                                </div>
+                            </div>
+                        </div>
+                    )}
+
+                    {currentStep === 9 && (
+                        <div className="space-y-6">
+                            <div className="rounded-lg border border-gray-200 bg-white p-6 shadow-sm">
                                 <div className="flex flex-wrap items-start justify-between gap-3">
                                     <div>
                                         <h3 className="text-sm font-semibold text-gray-900">Attached files</h3>
@@ -3004,7 +3313,7 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
                         </div>
                     )}
 
-                    {currentStep === 9 && (
+                    {currentStep === 10 && (
                         <div className="space-y-6">
                             <div className="rounded-lg border border-gray-200 bg-white p-6 shadow-sm">
                                 <h2 className="text-lg font-semibold text-gray-900 mb-2">Transcripts &amp; Summaries</h2>
@@ -3180,7 +3489,7 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
                         </div>
                     )}
 
-                    {currentStep === 10 && (
+                    {currentStep === 11 && (
                         <div className="space-y-6">
                             <div className="rounded-lg border border-gray-200 bg-white p-6 shadow-sm">
                                 <h3 className="text-sm font-semibold text-gray-900">Report style</h3>

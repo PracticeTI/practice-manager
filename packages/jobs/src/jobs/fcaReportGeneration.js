@@ -229,6 +229,67 @@ function scaleWordsForStyle(words, multiplier) {
     return Math.round((base * factor) / 10) * 10
 }
 
+/** Cap on one linked score sheet, and on how many can ride with a report. */
+export const FCA_ASSESSMENT_SHEET_MAX_CHARS = 8000
+export const FCA_ASSESSMENT_SHEET_LIMIT = 3
+
+/**
+ * Sections that are given the linked assessment score sheets.
+ *
+ * The sheets are quoting material, not narrative evidence, so they are handed to the sections that
+ * interpret measures and to the executive summary - which may be the only part a planner reads.
+ */
+export const FCA_ASSESSMENT_SHEET_SECTIONS = [
+    'standardised-assessment-summary',
+    'goals-outcomes',
+    'current-functioning',
+]
+
+/**
+ * The standardised assessment score sheets linked to a report (WHODAS 2.0, CANS, FIM).
+ *
+ * Each sheet is either an assessment draft produced for the participant or a file from their record.
+ * They are reproduced in the appendix and given to the sections that interpret measures.
+ */
+export function normalizeFcaAssessmentSheets(input) {
+    if (!Array.isArray(input)) return []
+
+    const sheets = []
+    for (const item of input) {
+        if (!item || typeof item !== 'object' || Array.isArray(item)) continue
+
+        const instrument = normalizeText(item.instrument, 40).trim()
+        const content = normalizeText(item.content, FCA_ASSESSMENT_SHEET_MAX_CHARS).trim()
+        if (!instrument || !content) continue
+
+        sheets.push({
+            instrument,
+            source: normalizeText(item.source, 120).trim(),
+            content,
+        })
+        if (sheets.length >= FCA_ASSESSMENT_SHEET_LIMIT) break
+    }
+
+    return sheets
+}
+
+/** The score sheets as a prompt block; empty when none are linked. */
+function buildAssessmentEvidenceBlock(sheets) {
+    if (!Array.isArray(sheets) || sheets.length === 0) return ''
+
+    const body = sheets
+        .map((sheet) => [
+            `${sheet.instrument} score sheet${sheet.source ? ` (${sheet.source})` : ''}:`,
+            sheet.content,
+        ].join('\n'))
+        .join('\n\n')
+
+    return [
+        'Standardised assessment score sheets supplied by the clinician. Quote the recorded scores, levels and totals exactly, and never infer or complete a missing item:',
+        body,
+    ].join('\n\n')
+}
+
 /** Cap on one per-section direction note, so one field cannot flood a section prompt. */
 export const FCA_REPORT_CONTEXT_NOTE_MAX_CHARS = 800
 
@@ -1468,6 +1529,7 @@ export function buildFcaSectionMessages({
     evidenceLines = [],
     snippets = [],
     sectionNote = '',
+    assessmentBlock = '',
     referenceGuidanceText = '',
     steeringNotes = '',
     promptConfig,
@@ -1496,6 +1558,7 @@ export function buildFcaSectionMessages({
 
     const user = [
         applyPromptTemplate(FCA_USER_PROMPT_TEMPLATE_DEFAULT, tokens).trim(),
+        String(assessmentBlock || '').trim(),
         buildFcaSectionRules({ section, minWords }),
         section?.role === 'executive-summary' ? FCA_EXECUTIVE_SUMMARY_GUIDANCE : '',
         buildSectionStructureGuidance(section),
@@ -1558,6 +1621,7 @@ async function generateSectionWithModel({
     evidenceLines,
     snippets,
     sectionNote,
+    assessmentBlock,
     referenceGuidanceText,
     model,
     baseUrl,
@@ -1580,6 +1644,9 @@ async function generateSectionWithModel({
     // A per-section direction can name the participant ("Justin's carer disputes the hours"), so it
     // crosses the same de-identification boundary as the report-wide steering notes.
     const sanitizedSectionNote = deidentifyLlmText(sectionNote, { participantIdentity, patientName }).trim()
+    // A linked score sheet is record text and can name the participant, so it crosses the same
+    // boundary. The appendix keeps the original, because it is the participant's own document.
+    const sanitizedAssessmentBlock = deidentifyLlmText(assessmentBlock, { participantIdentity, patientName }).trim()
 
     const { system: systemPrompt, user: guardedUserPrompt } = buildFcaSectionMessages({
         section,
@@ -1589,6 +1656,7 @@ async function generateSectionWithModel({
         evidenceLines: sanitizedEvidenceLines,
         snippets,
         sectionNote: sanitizedSectionNote,
+        assessmentBlock: sanitizedAssessmentBlock,
         referenceGuidanceText,
         steeringNotes: sanitizedSteeringNotes,
         promptConfig,
@@ -1683,7 +1751,7 @@ function buildReportDetailsTable(detailsRows) {
     return ['| Item | Detail |', '| --- | --- |', ...body].join('\n')
 }
 
-export function composeReport({ patientName, domain, practiceName, jobId, detailsRows, sectionDrafts }) {
+export function composeReport({ patientName, domain, practiceName, jobId, detailsRows, sectionDrafts, assessmentSheets = [] }) {
     // Reports name the practice, never the domain key it is stored under.
     const practice = String(practiceName || '').trim() || String(domain || '').trim() || 'unknown'
     const header = [
@@ -1704,10 +1772,22 @@ export function composeReport({ patientName, domain, practiceName, jobId, detail
         return [`## ${index + 1}. ${item.title}`, '', formattedContent, ''].join('\n')
     })
 
+    // Score sheets are reproduced after the body, unedited: they are the source record for the
+    // measures the report relies on, not something the writer should paraphrase.
+    const appendixBlocks = (Array.isArray(assessmentSheets) ? assessmentSheets : []).map((sheet, index) => [
+        `## Appendix ${String.fromCharCode(65 + index)}. ${sheet.instrument} score sheet`,
+        '',
+        sheet.source ? `Source: ${sheet.source}` : '',
+        '',
+        String(sheet.content || '').trim(),
+        '',
+    ].filter((line) => line !== '').join('\n'))
+
     return [
         ...header,
         ...(detailsTable ? [detailsTable, ''] : []),
         ...sectionBlocks,
+        ...appendixBlocks,
     ].join('\n')
 }
 
@@ -1984,6 +2064,10 @@ export async function generateFcaReportDraft({
     const steeringNotes = resolveFcaSteeringNotes(builderFormData)
     // Report-level changes (voice, section direction, targets, extra stems) win over the practice's
     // stored settings for this report only.
+    // Score sheets linked on the builder's assessments step: quoted in the sections that interpret
+    // measures, and reproduced in the appendix.
+    const assessmentSheets = normalizeFcaAssessmentSheets(builderFormData?.assessmentSheets)
+    const assessmentBlock = buildAssessmentEvidenceBlock(assessmentSheets)
     const reportContext = normalizeFcaReportContext(builderFormData?.fcaReportContext)
     const promptConfig = mergeReportContextIntoPromptConfig(reportTypeConfig?.fcaPromptConfig, reportContext)
     // Approved stems are the built-in manifest unless the domain stored its own, in which case the
@@ -2032,6 +2116,11 @@ export async function generateFcaReportDraft({
             manifest: languageManifest,
         })
         const sectionNote = reportContext?.sectionNotes?.[section.id] || ''
+        // Only the sections that interpret measures (and the summary) see the score sheets.
+        const sectionAssessmentBlock = assessmentBlock
+            && (section?.role === 'executive-summary' || FCA_ASSESSMENT_SHEET_SECTIONS.includes(section.id))
+            ? assessmentBlock
+            : ''
         // Applied here rather than in the corpus so both writers - model and heuristic - quote the
         // practice by name.
         const practiceEvidenceLines = (Array.isArray(evidenceLines) ? evidenceLines : [])
@@ -2052,6 +2141,7 @@ export async function generateFcaReportDraft({
                     evidenceLines: practiceEvidenceLines,
                     snippets,
                     sectionNote,
+                    assessmentBlock: sectionAssessmentBlock,
                     referenceGuidanceText: referenceGuidanceForPrompt,
                     model,
                     baseUrl,
@@ -2134,6 +2224,7 @@ export async function generateFcaReportDraft({
             practiceName,
         }),
         sectionDrafts,
+        assessmentSheets,
     })
     const markdown = restoreFcaIdentityReferences(composedMarkdown, participantIdentity)
     const qa = runFcaQa({ markdown, blueprint: FCA_REPORT_SECTIONS, promptConfig, style })
@@ -2145,6 +2236,12 @@ export async function generateFcaReportDraft({
             manifestVersion: Number(languageManifest.version || 0),
             manifestSource: languageManifest.source,
             manifestOverriddenSections: languageManifest.overriddenSections,
+            // Which score sheets fed this report, so the appendix and the measured claims can be traced.
+            assessmentSheets: assessmentSheets.map((sheet) => ({
+                instrument: sheet.instrument,
+                source: sheet.source,
+                characters: sheet.content.length,
+            })),
             // Which report-level changes shaped this draft, so a later reader can tell it apart from
             // one written to the practice defaults.
             reportContext: reportContext

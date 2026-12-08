@@ -1063,3 +1063,74 @@ test('a per-section direction note is de-identified before it reaches the model'
     assert.match(userPrompt, /disputes the recorded carer hours/)
     assert.doesNotMatch(JSON.stringify(requests), /Justin McAdam/)
 })
+
+test('linked score sheets reach the measuring sections, the summary and the appendix', async () => {
+    const requests = await captureSectionRequests({
+        builderFormData: {
+            assessmentSheets: [
+                {
+                    instrument: 'WHODAS 2.0',
+                    source: 'WHODAS 2.0 draft, 6 Aug 2026',
+                    content: 'Domain 1 Cognition: 3\nDomain 2 Mobility: 4\nTotal: 34/48',
+                },
+            ],
+        },
+    })
+
+    const userMessageFor = (title) => {
+        const request = requests.find((item) => String(item.messages[1].content).includes(`Section: ${title}`))
+        assert.ok(request, `expected a prompt for ${title}`)
+        return request.messages[1].content
+    }
+
+    assert.match(userMessageFor('Assessment Findings and Clinical Interpretation'), /WHODAS 2\.0 score sheet/)
+    assert.match(userMessageFor('Executive Summary'), /Domain 2 Mobility: 4/)
+    // A section that does not interpret measures is left alone.
+    assert.doesNotMatch(userMessageFor('Referral Context and Report Purpose'), /WHODAS 2\.0 score sheet/)
+})
+
+test('the appendix reproduces each score sheet after the body', () => {
+    const markdown = composeReport({
+        patientName: 'Sarah Chen',
+        domain: 'example',
+        practiceName: 'Example Practice',
+        jobId: '58',
+        sectionDrafts: [{ id: 'executive-summary', title: 'Executive Summary', content: 'A short summary.' }],
+        assessmentSheets: [
+            { instrument: 'WHODAS 2.0', source: 'WHODAS 2.0 draft', content: 'Total: 34/48' },
+            { instrument: 'FIM', source: 'fim-scores.pdf', content: 'Motor subtotal 62/91' },
+        ],
+    })
+
+    assert.match(markdown, /^## Appendix A\. WHODAS 2\.0 score sheet$/m)
+    assert.match(markdown, /^Source: WHODAS 2\.0 draft$/m)
+    assert.match(markdown, /^Total: 34\/48$/m)
+    assert.match(markdown, /^## Appendix B\. FIM score sheet$/m)
+    assert.match(markdown, /^Motor subtotal 62\/91$/m)
+    // The appendix comes after the numbered body.
+    assert.ok(markdown.indexOf('## 1. Executive Summary') < markdown.indexOf('## Appendix A.'))
+})
+
+test('a linked score sheet is de-identified for the model but kept verbatim in the appendix', async () => {
+    const requests = await captureSectionRequests({
+        builderFormData: {
+            participantIdentity: { participantName: 'Justin McAdam' },
+            assessmentSheets: [
+                { instrument: 'FIM', source: 'fim-scores.pdf', content: 'Justin McAdam: motor subtotal 62/91' },
+            ],
+        },
+    })
+
+    assert.doesNotMatch(JSON.stringify(requests), /Justin McAdam/)
+
+    const markdown = composeReport({
+        patientName: 'Justin McAdam',
+        domain: 'example',
+        practiceName: 'Example Practice',
+        jobId: '59',
+        sectionDrafts: [{ id: 'executive-summary', title: 'Executive Summary', content: 'Summary.' }],
+        assessmentSheets: [{ instrument: 'FIM', source: 'fim-scores.pdf', content: 'Justin McAdam: motor subtotal 62/91' }],
+    })
+
+    assert.match(markdown, /Justin McAdam: motor subtotal 62\/91/)
+})
