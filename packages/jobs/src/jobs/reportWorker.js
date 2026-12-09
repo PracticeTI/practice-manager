@@ -1727,6 +1727,7 @@ async function processReportJobLocally(connection, dbType, formalReportsTable, r
     let otf10GeneratedFields = null
     let generationMetadata = null
     let generationEngine = 'two-report-worker-mvp'
+    let reportOutput = null
 
     const isFca = isFcaReportType(queuedReportTypeId) || isFcaReportType(queuedReportTypeName)
     const isOtf10 = isOtf10ReportType(queuedReportTypeId) || isOtf10ReportType(queuedReportTypeName)
@@ -1734,6 +1735,14 @@ async function processReportJobLocally(connection, dbType, formalReportsTable, r
     if (isFca) {
         try {
             const builderFormData = extractBuilderFormData(queuedMetadata)
+            const reportTocOverride = builderFormData?.fcaReportContext?.includeTableOfContents
+            const practiceTocDefault = queuedMetadata?.reportTypeConfig?.fcaPromptConfig
+                ?.includeTableOfContentsByDefault !== false
+            reportOutput = {
+                includeTableOfContents: typeof reportTocOverride === 'boolean'
+                    ? reportTocOverride
+                    : practiceTocDefault,
+            }
             const hasTranscriptText = hasAnyTranscriptText(transcripts)
             // FCA evidence now comes from the FCA-specific summary style, so a report cannot be
             // generated until every included transcript has one (or the clinician supplied it at
@@ -1905,6 +1914,7 @@ async function processReportJobLocally(connection, dbType, formalReportsTable, r
         reportTemplateId: String(queuedMetadata.reportTemplateId || resolvedTemplate?.id || '').trim() || null,
         templateApplied: Boolean(queuedTemplateContent),
         additionalContext: String(queuedMetadata.additionalContext || '').trim() || null,
+        reportOutput,
         generationMetadata,
         transcriptEvidenceSource: generationMetadata?.transcriptEvidenceSource || null,
         usage

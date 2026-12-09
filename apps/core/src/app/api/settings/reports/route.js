@@ -138,6 +138,7 @@ function normalizeFcaPromptConfig(input) {
 		systemPromptTemplate,
 		minWords: Number.isFinite(minWords) && minWords > 0 ? minWords : null,
 		sectionMinWords,
+		includeTableOfContentsByDefault: source.includeTableOfContentsByDefault !== false,
 		// Absent means the domain uses the built-in approved stems; a stored override replaces the
 		// stems for the sections it names.
 		...(languageManifest ? { languageManifest } : {}),

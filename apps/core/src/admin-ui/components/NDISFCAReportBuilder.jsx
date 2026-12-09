@@ -2508,6 +2508,7 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
         Object.keys(reportContext.sectionNotes || {}).length > 0 ? 'section direction' : '',
         Object.keys(reportContext.sectionMinWords || {}).length > 0 ? 'word targets' : '',
         Object.keys(reportContext.extraStems || {}).length > 0 ? 'extra stems' : '',
+        typeof reportContext.includeTableOfContents === 'boolean' ? 'table of contents' : '',
     ].filter(Boolean)
 
     /** Edits the report-level context, dropping empty values so "no change" stays the default. */
@@ -2521,6 +2522,7 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
                 sectionNotes: { ...(current.sectionNotes || {}) },
                 sectionMinWords: { ...(current.sectionMinWords || {}) },
                 extraStems: { ...(current.extraStems || {}) },
+                includeTableOfContents: current.includeTableOfContents,
             }
 
             mutator(draft)
@@ -2534,6 +2536,10 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
             const stems = Object.fromEntries(Object.entries(draft.extraStems)
                 .filter(([, value]) => Array.isArray(value) && value.some((stem) => String(stem?.text || '').trim())))
             if (Object.keys(stems).length > 0) next.extraStems = stems
+            if (typeof draft.includeTableOfContents === 'boolean'
+                && draft.includeTableOfContents !== (promptSummary.config?.includeTableOfContentsByDefault !== false)) {
+                next.includeTableOfContents = draft.includeTableOfContents
+            }
 
             return { ...prev, fcaReportContext: Object.keys(next).length > 0 ? next : null }
         })
@@ -3805,7 +3811,7 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
                                             <p className="text-[11px] text-gray-500">
                                                 {reportContextChanges.length > 0
                                                     ? `${reportContextChanges.join(', ')} - carried with this report, not saved to the practice.`
-                                                    : 'Direction, a word target or extra stems for this one report.'}
+                                                    : 'Direction, Word contents or extra report-specific settings.'}
                                             </p>
                                         </div>
                                         <button
@@ -3822,8 +3828,8 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
                                     </div>
                                 </div>
                                 <p className="mt-3 text-[11px] text-gray-500">
-                                    Length, table placement, attribution and page layout are set by the writer. The prompt used for this
-                                    report is fixed when you queue it.
+                                    Length, table placement, attribution and page layout are set by the writer. The prompt and
+                                    Word table-of-contents choice are fixed when you queue it.
                                 </p>
                             </div>
 

@@ -20,10 +20,14 @@ import {
     wrapWordTableXml,
 } from '@/lib/docxTableLayout'
 import { buildWordImageParagraphXml, imageLeadsLine } from '@/lib/docxImageParagraph'
+import {
+    configureWordFieldsOnOpen,
+    insertWordTableOfContents,
+} from '@/lib/docxTableOfContents'
 import { buildReportHeaderXml } from '@/lib/docxReportHeader'
 import { buildReportBranding } from '@/lib/reportBranding'
 import { buildWordCoverParagraphXml, buildWordCoverRuleXml } from '@/lib/reportCover'
-import { isNumberedSectionHeading, isReportPageBreak, stripReportPageBreaks } from '@/lib/reportPageBreaks'
+import { isReportPageBreak, isReportSectionHeading, stripReportPageBreaks } from '@/lib/reportPageBreaks'
 import {
     buildWordStylesXml,
     WORD_DOCUMENT_GRID_LINE_PITCH_TWIPS,
@@ -309,7 +313,7 @@ function toWordParagraphXmlFromBlocks(markdown) {
             }
             if (level === 2 && pendingTacSectionTitle) {
                 paragraphs.push(
-                    `<w:p><w:pPr><w:spacing w:before="0" w:after="200"/><w:pBdr><w:bottom w:val="single" w:sz="24" w:space="6" w:color="C8C8C8"/></w:pBdr></w:pPr>${buildWordRunXml(normalizeTacHeading(text), { bold: true, smallCaps: true, color: '1E2850', size: 28 })}</w:p>`
+                    `<w:p><w:pPr><w:pageBreakBefore/><w:spacing w:before="0" w:after="200"/><w:pBdr><w:bottom w:val="single" w:sz="24" w:space="6" w:color="C8C8C8"/></w:pBdr></w:pPr>${buildWordRunXml(normalizeTacHeading(text), { bold: true, smallCaps: true, color: '1E2850', size: 28 })}</w:p>`
                 )
                 pendingTacSectionTitle = false
                 index += 1
@@ -317,9 +321,9 @@ function toWordParagraphXmlFromBlocks(markdown) {
             }
             pendingTacSectionTitle = false
             const styleId = level <= 1 ? 'Heading1' : level === 2 ? 'Heading2' : 'Heading3'
-            // Every numbered section starts on a new A4 page. `pageBreakBefore` on the
+            // Every report section starts on a new A4 page. `pageBreakBefore` on the
             // heading avoids a leading blank page when the heading is the first block.
-            const pageBreakBefore = level === 2 && isNumberedSectionHeading(text)
+            const pageBreakBefore = isReportSectionHeading(level, text)
                 ? '<w:pageBreakBefore/>'
                 : ''
             paragraphs.push(`<w:p><w:pPr><w:pStyle w:val="${styleId}"/>${pageBreakBefore}</w:pPr>${toWordInlineRunsXml(text)}</w:p>`)
@@ -333,7 +337,7 @@ function toWordParagraphXmlFromBlocks(markdown) {
         if (boldHeadingMatch) {
             const headingText = normalizeDanglingEmphasis(String(boldHeadingMatch[2] || '').trim())
             if (headingText) {
-                const pageBreakBefore = isNumberedSectionHeading(headingText)
+                const pageBreakBefore = isReportSectionHeading(2, headingText)
                     ? '<w:pageBreakBefore/>'
                     : ''
                 paragraphs.push(`<w:p><w:pPr><w:pStyle w:val="Heading2"/>${pageBreakBefore}</w:pPr>${toWordInlineRunsXml(headingText)}</w:p>`)
@@ -469,7 +473,7 @@ function getWordImageExtentForHeader(imageAsset) {
     }
 }
 
-async function buildSimpleDocxFromText(markdown, { branding = null } = {}) {
+async function buildSimpleDocxFromText(markdown, { branding = null, includeTableOfContents = false } = {}) {
     const zip = new JSZip()
     const header = branding && (branding.text || branding.logoUrl) ? branding : null
     const headerLogoAsset = header?.logoUrl ? await resolveImageAsset(header.logoUrl) : null
@@ -477,7 +481,9 @@ async function buildSimpleDocxFromText(markdown, { branding = null } = {}) {
     const hasHeader = Boolean(header && (header.text || headerLogoExtent))
 
     const docxBody = await buildWordBodyXmlWithImages(markdown, { skipTemplateHeaderImages: hasHeader })
-    const paragraphXml = docxBody.xml
+    const paragraphXml = includeTableOfContents
+        ? insertWordTableOfContents(docxBody.xml)
+        : docxBody.xml
 
     for (const mediaFile of docxBody.mediaFiles) {
         zip.file(mediaFile.path, mediaFile.buffer)
@@ -584,6 +590,10 @@ ${imageRelationshipXml ? `${imageRelationshipXml}\n` : ''}${headerRelationshipXm
         </w:sectPr>
     </w:body>
 </w:document>`)
+
+    if (includeTableOfContents) {
+        await configureWordFieldsOnOpen(zip)
+    }
 
     return zip.generateAsync({ type: 'nodebuffer' })
 }
@@ -1718,13 +1728,15 @@ function resolveLinkedTemplate(settings, reportType) {
     return template
 }
 
-function appendWordParagraphs(documentXml, markdown) {
+function appendWordParagraphs(documentXml, markdown, includeTableOfContents = false) {
     const source = String(markdown || '').trim()
     if (!source) return documentXml
 
     const paragraphs = [
         '<w:p><w:r><w:t>Generated Report</w:t></w:r></w:p>',
-        toWordParagraphXmlFromBlocks(source),
+        includeTableOfContents
+            ? insertWordTableOfContents(toWordParagraphXmlFromBlocks(source))
+            : toWordParagraphXmlFromBlocks(source),
     ].join('')
 
     if (!documentXml.includes('</w:body>')) {
@@ -1840,8 +1852,10 @@ function buildMarkdownFromTemplate({ templateText, reportType, patientName, pati
     return merged.replace(/\n{3,}/g, '\n\n').trim()
 }
 
-function injectReportBodyBlocks(documentXml, markdown) {
-    const blocksXml = toWordParagraphXmlFromBlocks(markdown)
+function injectReportBodyBlocks(documentXml, markdown, includeTableOfContents = false) {
+    const blocksXml = includeTableOfContents
+        ? insertWordTableOfContents(toWordParagraphXmlFromBlocks(markdown))
+        : toWordParagraphXmlFromBlocks(markdown)
     if (!blocksXml) {
         return {
             documentXml,
@@ -1863,7 +1877,7 @@ function injectReportBodyBlocks(documentXml, markdown) {
     }
 }
 
-async function buildDocxFromStrictTemplate({ template, reportType, patientName, patientId, domain, practiceName = '', reportText, reportMarkdown, patientProfile = null, reportConfig = null }) {
+async function buildDocxFromStrictTemplate({ template, reportType, patientName, patientId, domain, practiceName = '', reportText, reportMarkdown, patientProfile = null, reportConfig = null, includeTableOfContents = false }) {
     const templateBuffer = Buffer.from(String(template.contentBase64 || '').trim(), 'base64')
     if (!templateBuffer || templateBuffer.length === 0) {
         throw new Error('Linked DOCX template is empty')
@@ -1910,7 +1924,7 @@ async function buildDocxFromStrictTemplate({ template, reportType, patientName, 
     let replacedReportBody = false
 
     if (documentXml.includes('{{report_body}}')) {
-        const injected = injectReportBodyBlocks(documentXml, reportMarkdown)
+        const injected = injectReportBodyBlocks(documentXml, reportMarkdown, includeTableOfContents)
         documentXml = injected.documentXml
         replacedReportBody = injected.replaced
     }
@@ -1928,11 +1942,32 @@ async function buildDocxFromStrictTemplate({ template, reportType, patientName, 
     }
 
     if (!replacedReportBody) {
-        documentXml = appendWordParagraphs(documentXml, reportMarkdown)
+        documentXml = appendWordParagraphs(documentXml, reportMarkdown, includeTableOfContents)
     }
 
     zip.file('word/document.xml', documentXml)
+    if (includeTableOfContents) {
+        await configureWordFieldsOnOpen(zip)
+    }
     return zip.generateAsync({ type: 'nodebuffer' })
+}
+
+function resolveTableOfContentsForExport({ payload, settings, reportTypeId }) {
+    const requestedOverride = payload?.include_table_of_contents ?? payload?.includeTableOfContents
+    if (typeof requestedOverride === 'boolean') return requestedOverride
+
+    const reportTypes = Array.isArray(settings?.settings?.reportTypes)
+        ? settings.settings.reportTypes
+        : []
+    const selectedTypeId = String(
+        reportTypeId
+        || settings?.settings?.config?.defaultReportTypeId
+        || ''
+    ).trim()
+    const reportType = reportTypes.find((item) => String(item?.id || '').trim() === selectedTypeId)
+    if (selectedTypeId !== 'ndis-functional-capacity-assessment') return false
+
+    return reportType?.config?.fcaPromptConfig?.includeTableOfContentsByDefault !== false
 }
 
 function toWordFileName({ patientName, patientId }) {
@@ -1992,10 +2027,17 @@ export async function POST(request) {
             return NextResponse.json({ success: false, error: 'Report content is empty' }, { status: 400 })
         }
 
+        const reportSettings = await readReportSettingsForDomain(domain)
+        const requestedReportTypeId = String(payload?.report_type_id || payload?.reportTypeId || '').trim()
+        const includeTableOfContents = resolveTableOfContentsForExport({
+            payload,
+            settings: reportSettings,
+            reportTypeId: requestedReportTypeId,
+        })
+
         if (format === 'template-docx') {
-            const settings = await readReportSettingsForDomain(domain)
-            const reportType = resolveReportTypeForTemplateExport(settings, payload?.report_type_id || payload?.reportTypeId)
-            const linkedTemplate = resolveLinkedDocxTemplate(settings, reportType)
+            const reportType = resolveReportTypeForTemplateExport(reportSettings, requestedReportTypeId)
+            const linkedTemplate = resolveLinkedDocxTemplate(reportSettings, reportType)
             const patientProfile = await readPatientTemplateProfile({
                 domain,
                 patientId,
@@ -2011,7 +2053,8 @@ export async function POST(request) {
                 reportText,
                 reportMarkdown,
                 patientProfile,
-                reportConfig: settings?.settings?.config,
+                reportConfig: reportSettings?.settings?.config,
+                includeTableOfContents,
             })
 
             const fileName = toTemplateWordFileName({ patientName, patientId })
@@ -2026,9 +2069,8 @@ export async function POST(request) {
         }
 
         if (format === 'template-markdown') {
-            const settings = await readReportSettingsForDomain(domain)
-            const reportType = resolveReportTypeForTemplateExport(settings, payload?.report_type_id || payload?.reportTypeId)
-            const linkedTemplate = resolveLinkedTemplate(settings, reportType)
+            const reportType = resolveReportTypeForTemplateExport(reportSettings, requestedReportTypeId)
+            const linkedTemplate = resolveLinkedTemplate(reportSettings, reportType)
             const patientProfile = await readPatientTemplateProfile({
                 domain,
                 patientId,
@@ -2056,7 +2098,7 @@ export async function POST(request) {
                 practiceName,
                 reportMarkdown,
                 patientProfile,
-                reportConfig: settings?.settings?.config,
+                reportConfig: reportSettings?.settings?.config,
             })
 
             return NextResponse.json({
@@ -2074,13 +2116,15 @@ export async function POST(request) {
             const fileName = toWordFileName({ patientName, patientId })
             let branding = null
             try {
-                const settings = await readReportSettingsForDomain(domain)
-                branding = buildReportBranding({ domain, settings, practiceName })
+                branding = buildReportBranding({ domain, settings: reportSettings, practiceName })
             } catch {
                 // A settings read failure must not block the export; the domain logo still applies.
                 branding = buildReportBranding({ domain, practiceName })
             }
-            const docxBuffer = await buildSimpleDocxFromText(reportMarkdown, { branding })
+            const docxBuffer = await buildSimpleDocxFromText(reportMarkdown, {
+                branding,
+                includeTableOfContents,
+            })
             return new NextResponse(docxBuffer, {
                 status: 200,
                 headers: {

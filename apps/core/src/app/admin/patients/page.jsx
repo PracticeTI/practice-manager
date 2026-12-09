@@ -18,6 +18,7 @@ import { DEFAULT_WORKER_VISIBILITY, readWorkerVisibility } from '@/lib/aiWorkers
 import { DEFAULT_QUOTE_WRITER_AGENT_CONFIG } from '@/lib/patientQuoteDrafting'
 import { isQuoteWriterQuote, isUnreviewedWorkerQuote } from '@/lib/workerProvenance'
 import { buildWorkerReviewItems, summarizeWorkerReviewItems } from '@/lib/workerReviewQueue'
+import { resolveFcaReportExportOptions } from '@/lib/fcaReportExportOptions'
 import { summarizeAnalysisDocuments } from '@/lib/patientAnalysisDisplay'
 import { DEFAULT_DOMAIN_MODE, getEffectiveDomainMode } from '@/lib/domainMode'
 import { readStoredDefaultDomain } from '@/lib/defaultDomainPreference'
@@ -1157,6 +1158,7 @@ function PatientModal({
                     patient_id: patientId,
                     patient_name: patientName || null,
                     report_markdown: String(reportMarkdown || ''),
+                    ...resolveFcaReportExportOptions(openReport),
                 }),
             })
 
@@ -3621,7 +3623,7 @@ function PatientsPageContent() {
         return fallbackName
     }, [])
 
-    const downloadFormalReportForWord = useCallback(async ({ patientId, domain, patientName, reportMarkdown }) => {
+    const downloadFormalReportForWord = useCallback(async ({ patientId, domain, patientName, reportMarkdown, report }) => {
         const numericPatientId = String(patientId || '').trim()
         if (!numericPatientId || !domain) {
             throw new Error('Missing patient context for report download')
@@ -3642,6 +3644,7 @@ function PatientsPageContent() {
                     patient_id: numericPatientId,
                     patient_name: String(patientName || '').trim() || null,
                     report_markdown: String(reportMarkdown || ''),
+                    ...resolveFcaReportExportOptions(report),
                 }),
             })
 
@@ -3679,7 +3682,7 @@ function PatientsPageContent() {
         }
     }, [getAdminAuthHeaders, parseDownloadFileName])
 
-    const exportFormalReportUsingTemplate = useCallback(async ({ patientId, domain, patientName, reportMarkdown }) => {
+    const exportFormalReportUsingTemplate = useCallback(async ({ patientId, domain, patientName, reportMarkdown, report }) => {
         const numericPatientId = String(patientId || '').trim()
         if (!numericPatientId || !domain) {
             throw new Error('Missing patient context for template export')
@@ -3700,6 +3703,7 @@ function PatientsPageContent() {
                     patient_id: numericPatientId,
                     patient_name: String(patientName || '').trim() || null,
                     report_markdown: String(reportMarkdown || ''),
+                    ...resolveFcaReportExportOptions(report),
                 }),
             })
 
@@ -6340,12 +6344,14 @@ function PatientsPageContent() {
                     domain: activeDomain,
                     patientName: derivePatientName(schemaFields, draft?.answers, draft?.patient_name),
                     reportMarkdown,
+                    report: formalReport,
                 })}
                 onExportFormalReportTemplateDocx={(reportMarkdown) => exportFormalReportUsingTemplate({
                     patientId: draft?.id,
                     domain: activeDomain,
                     patientName: derivePatientName(schemaFields, draft?.answers, draft?.patient_name),
                     reportMarkdown,
+                    report: formalReport,
                 })}
                 onChangeBillingForm={updateBillingFormField}
                 onAddBillingRecord={handleAddBillingRecord}

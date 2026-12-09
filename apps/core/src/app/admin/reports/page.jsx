@@ -5,6 +5,7 @@ import { useRouter, useSearchParams } from 'next/navigation'
 import AdminHeader from '@/admin-ui/components/AdminHeader'
 import NDISFCAReportBuilder from '@/admin-ui/components/NDISFCAReportBuilder'
 import { splitAttachmentContextFromBuilderFormData } from '@/lib/fcaAttachments'
+import { resolveFcaReportExportOptions } from '@/lib/fcaReportExportOptions'
 import { getCurrentUser, getOrCreateAdminTokenForLocalhost } from '@/lib/clientAdminAuth'
 import { getEffectiveDomainMode } from '@/lib/domainMode'
 import ReportViewerPanel from '@/admin-ui/components/ReportViewerPanel'
@@ -1169,6 +1170,10 @@ export default function ReportsPage() {
                     patient_id: String(selectedReport.patientId),
                     patient_name: String(selectedReport.patientName || '').trim() || null,
                     report_markdown: String(reportMarkdown || ''),
+                    ...resolveFcaReportExportOptions(
+                        selectedReport,
+                        resolveReportTypeIdFromReport(selectedReport)
+                    ),
                 }),
             })
 

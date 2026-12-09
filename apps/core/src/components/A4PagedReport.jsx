@@ -18,7 +18,7 @@ import {
     REPORT_PAGE_SCOPE_CLASS,
     REPORT_PAGE_WIDTH_PX,
 } from '@/lib/reportPageMetrics'
-import { isNumberedSectionHeading, isReportPageBreakElement } from '@/lib/reportPageBreaks'
+import { isReportPageBreakElement, isReportSectionHeading } from '@/lib/reportPageBreaks'
 
 export const REPORT_A4_PAGE_WIDTH = REPORT_PAGE_WIDTH_PX
 export const REPORT_A4_PAGE_HEIGHT = REPORT_PAGE_HEIGHT_PX
@@ -93,11 +93,11 @@ function isHeading(node) {
     return node?.nodeType === 1 && /^H[1-6]$/.test(node.tagName)
 }
 
-/** A level-two numbered heading is a report section and starts a new page. */
+/** A level-two heading is a report section and starts a new page. */
 function startsReportSection(node) {
     return node?.nodeType === 1
         && node.tagName === 'H2'
-        && isNumberedSectionHeading(node.textContent)
+        && isReportSectionHeading(2, node.textContent)
 }
 
 /**

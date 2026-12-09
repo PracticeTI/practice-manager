@@ -56,6 +56,7 @@ export function normalizeFcaPromptConfig(input) {
         systemPromptTemplate: String(source.systemPromptTemplate || '').trim() || FCA_VOICE_PROMPT_DEFAULT,
         minWords: Number.isFinite(globalMinWords) && globalMinWords > 0 ? globalMinWords : null,
         sectionMinWords: Object.keys(sectionMinWords).length > 0 ? sectionMinWords : {},
+        includeTableOfContentsByDefault: source.includeTableOfContentsByDefault !== false,
         ...(languageManifest ? { languageManifest } : {}),
     }
 }
@@ -412,7 +413,7 @@ export function FcaPromptSetupModal({ promptConfig: rawPromptConfig, domainLabel
                     <div>
                         <h3 className="text-base font-semibold text-gray-900">NDIS FCA Prompt Setup</h3>
                         <p className="mt-0.5 text-sm text-gray-600">
-                            Voice, section word targets and approved stems for {subtitle || 'this report type'}.
+                            Voice, section word targets, approved stems and Word output for {subtitle || 'this report type'}.
                         </p>
                     </div>
                     <div className="flex shrink-0 items-center gap-2">
@@ -520,6 +521,26 @@ export function FcaPromptSetupModal({ promptConfig: rawPromptConfig, domainLabel
                                         Applies to any section without its own target. Per-section targets are in the rail.
                                     </span>
                                 </label>
+
+                                <div className="mt-4 rounded-md border border-gray-200 bg-gray-50 p-3">
+                                    <label className="flex items-start gap-2 text-sm text-gray-800">
+                                        <input
+                                            type="checkbox"
+                                            checked={promptConfig.includeTableOfContentsByDefault !== false}
+                                            onChange={(event) => updatePromptConfig({
+                                                includeTableOfContentsByDefault: event.target.checked,
+                                            })}
+                                            className="mt-0.5 h-4 w-4 rounded border-gray-300"
+                                        />
+                                        <span>
+                                            <span className="font-medium">Include a table of contents by default</span>
+                                            <span className="mt-0.5 block text-[11px] text-gray-500">
+                                                Word updates its heading list and page numbers automatically when the document opens.
+                                                A practitioner can override this for one report in the FCA Builder.
+                                            </span>
+                                        </span>
+                                    </label>
+                                </div>
 
                                 <div className="mt-5 border-t border-gray-200 pt-4">
                                     {previewControls}
