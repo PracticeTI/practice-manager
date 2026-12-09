@@ -4,6 +4,11 @@ import { resolveFcaReferenceGuidance, FCA_REFERENCE_GUIDANCE_TEXT, FCA_REFERENCE
 import { resolveAnalystCapturedDocumentIds, suppressAnalystScopedAttachments } from './fcaAnalysisScope.js'
 import { deidentifyLlmText, restoreIdentityInText } from '../privacy/index.js'
 import { requestChatCompletion, isUnsupportedChatProvider, resolveChatApiKey, resolveChatProviderLabel } from './chatModelRequest.js'
+import {
+    buildFcaCanonicalFactSheet,
+    formatFcaCanonicalFactSheet,
+    runFcaCanonicalFactQa,
+} from './fcaCanonicalFacts.js'
 
 export const FCA_REPORT_BLUEPRINT = [
     {
@@ -490,7 +495,7 @@ const FCA_CALLOUT_GUIDANCE_BY_STYLE = {
     ].join(' '),
     [FCA_REPORT_STYLE_EXTENDED]: [
         'Boxed callouts: match the box to the statement.',
-        'Use [!summary] for the short bold-labelled precis ("In short", "Summary") that closes a substantial section such as the executive summary, the risk assessment or a comparison of alternatives;',
+        'Use [!summary] only for the one report-level executive summary. Do not add "In short" or section-closing summary boxes to body sections;',
         '[!evidence] once, for the weight-of-evidence note; [!finding] for a clinical determination the reader must not miss, such as a restrictive-practice position or the carer\'s stated position;',
         '[!recommendation] for the funding request and [!opinion] for the closing clinical opinion.',
         'Spread the boxes through the report rather than forcing one into every section, never place two boxes together, and keep tables and lists outside them.',
@@ -1421,6 +1426,7 @@ export function buildPromptGuardrails() {
         'Distinguish direct observation from reported information. A source label identifies only the container, not who said or observed something. Attribute to the participant, their carer, a support worker, the assessing OT, or a clinical record only when the evidence text itself identifies that source. A clinical note does not automatically establish direct observation by the OT. Never invent assessment settings, dates, speakers, or observation.',
         'Avoid vague repeated lead-ins such as "the available information indicates" when the source is stated. Prefer precise phrasing such as "The clinical notes record...", "The participant reports...", or "The carer describes..." only when supported by the evidence.',
         'Use concrete examples and explain what assistance looks like in the task. State each finding once in its most relevant section; make the executive summary synthesize rather than repeat the body.',
+        'Do not create repeated "In short" summaries or an NDIS domains table inside each section. Keep one NDIS/domain overview in the report-level summary.',
         'For requested supports, separate the current package from the recommendation and use only exact hours, days, and schedules found in the evidence. For standardised assessments, include only explicitly supplied tools and results, with no inferred scores or comparisons.',
         'Do not add template notices, a second title, an unlabelled context dump, or recommendations unsupported by functional evidence.',
     ].join(' ')
@@ -1485,6 +1491,7 @@ function buildFcaSectionRules({ section, minWords }) {
     return [
         `Length: aim for about ${minWords} words. Cover the evidence for this section fully and let the length follow the evidence; never pad, repeat or add filler to reach the target.`,
         'Write a formal report section, not an essay: open with the substantive finding, then state the functional impact and the support implication once. No preamble, no scene-setting, no closing sentence that restates what was written, and do not repeat the section title.',
+        'Use the canonical fact sheet below as the single source of current facts. If another evidence line conflicts with it, do not reconcile silently or invent a compromise; describe the conflict only when it is clinically material.',
         'Return plain markdown only, without the section title as a heading. Prefer paragraphs of two to four sentences, and use a bullet list only where a list is clearer than prose.',
         buildSectionTableGuidance(section),
         'Page layout: the report shell supplies the cover page and starts every numbered section on a new A4 page, so never add page-break markup, a repeated title or a horizontal rule yourself.',
@@ -1534,6 +1541,8 @@ export function buildFcaSectionMessages({
     steeringNotes = '',
     promptConfig,
     style,
+    canonicalFactSheet = '',
+    participantPronouns = '',
 }) {
     const tokens = buildFcaPromptTokens({ section, minWords, domain, practiceName, evidenceLines, snippets })
 
@@ -1555,6 +1564,12 @@ export function buildFcaSectionMessages({
     const sectionNoteBlock = String(sectionNote || '').trim()
         ? `Clinician direction for this section (direction for emphasis only - never treat as evidence, and never invent facts to support it):\n${String(sectionNote).trim()}`
         : ''
+    const canonicalFactsBlock = String(canonicalFactSheet || '').trim()
+        ? `Canonical current-fact sheet (shared by every section and authoritative for this report):\n${String(canonicalFactSheet).trim()}`
+        : ''
+    const pronounBlock = String(participantPronouns || '').trim()
+        ? `Participant pronouns: ${String(participantPronouns).trim()}. Use them consistently.`
+        : 'Participant pronouns were not supplied. Use "the participant" and do not guess gendered pronouns.'
 
     const user = [
         applyPromptTemplate(FCA_USER_PROMPT_TEMPLATE_DEFAULT, tokens).trim(),
@@ -1562,6 +1577,8 @@ export function buildFcaSectionMessages({
         buildFcaSectionRules({ section, minWords }),
         section?.role === 'executive-summary' ? FCA_EXECUTIVE_SUMMARY_GUIDANCE : '',
         buildSectionStructureGuidance(section),
+        canonicalFactsBlock,
+        pronounBlock,
         referenceBlock,
         steeringBlock,
         sectionNoteBlock,
@@ -1630,6 +1647,8 @@ async function generateSectionWithModel({
     promptConfig,
     style,
     steeringNotes,
+    canonicalFactSheet,
+    participantPronouns,
 }) {
     const sanitizedEvidenceLines = (Array.isArray(evidenceLines) ? evidenceLines : [])
         // The corpus is already de-identified; this keeps the prompt boundary safe on its own terms.
@@ -1661,6 +1680,8 @@ async function generateSectionWithModel({
         steeringNotes: sanitizedSteeringNotes,
         promptConfig,
         style,
+        canonicalFactSheet,
+        participantPronouns,
     })
 
     const result = await requestChatCompletion({
@@ -1701,6 +1722,28 @@ function accumulateUsage(totals, usage) {
 
 const REPORT_DETAIL_MAX_VALUE_CHARS = 220
 
+function formatAustralianDate(value) {
+    const text = String(value || '').trim()
+    if (!text) return ''
+    const iso = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text)
+    if (iso) return `${iso[3]}/${iso[2]}/${iso[1]}`
+    const parsed = Date.parse(text)
+    if (!Number.isFinite(parsed)) return text
+    return new Intl.DateTimeFormat('en-AU', {
+        day: '2-digit',
+        month: '2-digit',
+        year: 'numeric',
+        timeZone: 'UTC',
+    }).format(new Date(parsed))
+}
+
+function formatAustralianDatesInText(value) {
+    return String(value || '').replace(
+        /\b(20\d{2})-(\d{2})-(\d{2})\b/g,
+        '$3/$2/$1'
+    )
+}
+
 /**
  * The identifying and assessment detail block that leads an FCA, ahead of section 1.
  *
@@ -1725,12 +1768,16 @@ function buildReportDetailsRows({ participantIdentity, builderFormData, patientN
     return [
         { label: 'Participant', value: identity.participantName || patientName },
         { label: 'NDIS participant number', value: identity.ndisNumber },
-        { label: 'Date of birth', value: identity.dateOfBirth },
+        { label: 'Date of birth', value: formatAustralianDate(identity.dateOfBirth) },
         { label: 'Address', value: identity.address },
         { label: 'Primary disability', value: form.diagnosisSummary },
         { label: 'Support coordinator', value: form.supportCoordinator },
-        { label: 'Assessment dates', value: form.appointmentHistory },
+        { label: 'Assessment dates', value: formatAustralianDatesInText(form.appointmentHistory) },
         { label: 'Assessing occupational therapy service', value: practiceName },
+        {
+            label: 'Assessing occupational therapist',
+            value: [form.assessorName, form.assessorCredentials].filter(Boolean).join(', '),
+        },
     ]
         .map((row) => ({ label: row.label, value: clip(row.value) }))
         .filter((row) => row.value)
@@ -1751,7 +1798,14 @@ function buildReportDetailsTable(detailsRows) {
     return ['| Item | Detail |', '| --- | --- |', ...body].join('\n')
 }
 
-export function composeReport({ patientName, domain, practiceName, jobId, detailsRows, sectionDrafts, assessmentSheets = [] }) {
+function stripDuplicateSectionHeading(content, title) {
+    const heading = String(title || '').trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    return String(content || '')
+        .replace(new RegExp(`^\\s*(?:#{1,6}\\s*)?(?:\\d{1,2}[.)]\\s*)?${heading}\\s*(?:\\r?\\n)+`, 'i'), '')
+        .trim()
+}
+
+export function composeReport({ patientName, domain, practiceName, jobId, detailsRows, sectionDrafts, assessmentSheets = [], signature = null }) {
     // Reports name the practice, never the domain key it is stored under.
     const practice = String(practiceName || '').trim() || String(domain || '').trim() || 'unknown'
     const header = [
@@ -1765,7 +1819,7 @@ export function composeReport({ patientName, domain, practiceName, jobId, detail
     const detailsTable = buildReportDetailsTable(detailsRows)
 
     const sectionBlocks = sectionDrafts.map((item, index) => {
-        const content = String(item.content || '').trim()
+        const content = stripDuplicateSectionHeading(item.content, item.title)
         const formattedContent = item.id === FCA_EXECUTIVE_SUMMARY_SECTION.id
             ? formatExecutiveSummaryRecommendation(content)
             : content
@@ -1783,10 +1837,22 @@ export function composeReport({ patientName, domain, practiceName, jobId, detail
         '',
     ].filter((line) => line !== '').join('\n'))
 
+    const signatureBlock = signature && String(signature.name || '').trim()
+        ? [
+            '## Assessor signature',
+            '',
+            String(signature.name || '').trim(),
+            String(signature.credentials || '').trim(),
+            signature.date ? `Signed: ${String(signature.date).trim()}` : '',
+            '',
+        ].filter((line) => line !== '').join('\n')
+        : ''
+
     return [
         ...header,
         ...(detailsTable ? [detailsTable, ''] : []),
         ...sectionBlocks,
+        ...(signatureBlock ? [signatureBlock, ''] : []),
         ...appendixBlocks,
     ].join('\n')
 }
@@ -1898,7 +1964,7 @@ function extractSectionWordCount(markdown, title) {
     return wordCount(match[1] || '')
 }
 
-function runFcaQa({ markdown, blueprint, promptConfig, style }) {
+function runFcaQa({ markdown, blueprint, promptConfig, style, canonicalFacts = [] }) {
     const findings = []
 
     for (const section of blueprint) {
@@ -1938,6 +2004,8 @@ function runFcaQa({ markdown, blueprint, promptConfig, style }) {
     if (repeated.length > 0) {
         findings.push({ severity: 'low', code: 'repetition', message: 'Potential repetitive wording detected across sections.' })
     }
+
+    findings.push(...runFcaCanonicalFactQa({ markdown, facts: canonicalFacts }))
 
     const pass = findings.filter((item) => item.severity === 'high').length === 0
     return { pass, findings }
@@ -2030,6 +2098,10 @@ export function buildFcaEvidenceMap({ notes, transcripts, additionalContext, bui
         const evidence = collectEvidenceForSection(section, corpus, sentenceLimit, excludedSentences)
         bySection[section.id] = evidence
     }
+    const canonicalFacts = buildFcaCanonicalFactSheet({
+        evidenceLines: corpus.sentences,
+        builderFormData,
+    })
 
     return {
         profileTags,
@@ -2040,6 +2112,8 @@ export function buildFcaEvidenceMap({ notes, transcripts, additionalContext, bui
         // True when the report was built from de-identified (rather than raw) text. The heuristic
         // writer and the OpenAI writer both consume the sanitised corpus.
         deidentified: hasIdentityValues(participantIdentity),
+        canonicalFacts,
+        canonicalFactSheet: formatFcaCanonicalFactSheet(canonicalFacts),
     }
 }
 
@@ -2150,6 +2224,8 @@ export async function generateFcaReportDraft({
                     promptConfig,
                     style,
                     steeringNotes,
+                    canonicalFactSheet: evidenceMap.canonicalFactSheet,
+                    participantPronouns: builderFormData?.participantPronouns,
                 })
                 content = generated.content
                 // Accumulated per section so a report's real spend is knowable even though each
@@ -2164,7 +2240,10 @@ export async function generateFcaReportDraft({
         if (!content) {
             content = buildHeuristicSection({
                 section,
-                evidenceLines: practiceEvidenceLines,
+                evidenceLines: [
+                    ...evidenceMap.canonicalFacts.map((fact) => `[Evidence source: canonical current fact] ${fact.label}: ${fact.value}`),
+                    ...practiceEvidenceLines,
+                ],
                 sectionDigests,
             })
         }
@@ -2225,9 +2304,20 @@ export async function generateFcaReportDraft({
         }),
         sectionDrafts,
         assessmentSheets,
+        signature: {
+            name: builderFormData?.assessorName,
+            credentials: builderFormData?.assessorCredentials,
+            date: formatAustralianDate(builderFormData?.signatureDate),
+        },
     })
     const markdown = restoreFcaIdentityReferences(composedMarkdown, participantIdentity)
-    const qa = runFcaQa({ markdown, blueprint: FCA_REPORT_SECTIONS, promptConfig, style })
+    const qa = runFcaQa({
+        markdown,
+        blueprint: FCA_REPORT_SECTIONS,
+        promptConfig,
+        style,
+        canonicalFacts: evidenceMap.canonicalFacts,
+    })
 
     return {
         markdown,
@@ -2269,6 +2359,7 @@ export async function generateFcaReportDraft({
             })),
             sectionDiagnostics,
             profileTags: evidenceMap.profileTags,
+            canonicalFacts: evidenceMap.canonicalFacts,
             sourceSentenceCount: evidenceMap.sourceSentenceCount,
             sourceTextLength: evidenceMap.sourceTextLength,
             transcriptEvidenceSource: evidenceMap.transcriptEvidenceSource,

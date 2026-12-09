@@ -11,6 +11,7 @@ import {
     resolveFcaSteeringNotes,
     replaceDomainKeyWithPracticeName,
     buildFcaPromptTokens,
+    buildFcaSectionMessages,
     buildFcaPromptPreview,
     normalizeFcaReportContext,
     buildFcaCalloutGuidance,
@@ -97,6 +98,22 @@ test('composes a numbered report hierarchy and highlights the executive recommen
     assert.match(markdown, /> \[!recommendation\] \*\*Recommendation — plan review:\*\*/m)
     assert.match(markdown, /^## 2\. Referral Context and Report Purpose$/m)
     assert.match(markdown, /Justin requires support with daily routines\./)
+})
+
+test('composes one heading when generated section content repeats its title', () => {
+    const markdown = composeReport({
+        patientName: 'Participant',
+        domain: 'southeastot',
+        practiceName: 'South East OT',
+        detailsRows: [],
+        sectionDrafts: [{
+            id: 'referral-purpose',
+            title: 'Referral Context and Report Purpose',
+            content: '## Referral Context and Report Purpose\n\nThe assessment considers current function.',
+        }],
+    })
+
+    assert.equal((markdown.match(/Referral Context and Report Purpose/g) || []).length, 1)
 })
 
 test('boxes the recommendation however the model labels it', () => {
@@ -882,6 +899,21 @@ test('each section states its own word target and table shape, and the cover-pag
         assert.equal((combined.match(/cover page/gi) || []).length, 1)
         assert.match(combined, /Length: aim for about \d+ words/)
     }
+})
+
+test('section prompts carry one authoritative fact sheet and explicit pronouns', () => {
+    const messages = buildFcaSectionMessages({
+        section: FCA_REPORT_SECTIONS.find((item) => item.id === 'referral-purpose'),
+        minWords: 300,
+        evidenceLines: ['[Evidence source: clinical notes] Current support is recorded.'],
+        canonicalFactSheet: '[Canonical fact: support-hours] Current support hours: 6 hours per day.',
+        participantPronouns: 'she/her',
+        style: 'standard',
+    })
+
+    assert.match(messages.user, /authoritative for this report/)
+    assert.match(messages.user, /6 hours per day/)
+    assert.match(messages.user, /Participant pronouns: she\/her/)
 })
 
 test('the prompt preview shows the composed prompt a section is written from', () => {

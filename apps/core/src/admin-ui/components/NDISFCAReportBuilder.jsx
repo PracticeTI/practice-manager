@@ -20,6 +20,7 @@ import { FcaPromptSettingsDialog } from '@/admin-ui/components/FcaPromptSetupMod
 import FcaReportContextModal from '@/admin-ui/components/FcaReportContextModal.jsx'
 import { buildFcaQueueSummary } from './fcaQueueSummary.js'
 import { WORKER_DEFINITIONS } from '@/lib/aiWorkers'
+import AssessmentMarkdownPreview from '@/admin-ui/components/AssessmentMarkdownPreview'
 import {
     buildFcaReferenceSourceMetadata,
     FCA_REFERENCE_DOCUMENTS,
@@ -220,6 +221,21 @@ const DEFAULT_FORM_DATA = {
     currentInterventions: ['', '', ''],
     recommendedInterventions: ['', '', ''],
     goals: ['', '', ''],
+    participantPronouns: '',
+    currentSupportSchedule: '',
+    currentHospitalStatus: '',
+    feedingAssistance: '',
+    homeModificationStatus: '',
+    communicationStatus: '',
+    equipmentStatus: '',
+    transferAssistance: '',
+    bedAndPositioning: '',
+    fallsHistory: '',
+    fundingRequests: [{ support: '', currentSchedule: '', requestedSchedule: '', rationale: '' }],
+    assessmentStatuses: {},
+    assessorName: '',
+    assessorCredentials: '',
+    signatureDate: '',
     // Report shape, chosen on the review step: how long the worker writes each section.
     reportStyle: 'standard',
     // Clinician steering notes. Direction for emphasis only - see the worker's
@@ -566,6 +582,11 @@ function buildInitialFormData(patientName, initialFormData) {
     const source = initialFormData && typeof initialFormData === 'object' && !Array.isArray(initialFormData)
         ? initialFormData
         : {}
+    const linkedAssessmentStatuses = Object.fromEntries(
+        (Array.isArray(source.assessmentSheets) ? source.assessmentSheets : [])
+            .filter((sheet) => sheet?.instrument && String(sheet?.content || '').trim())
+            .map((sheet) => [sheet.instrument, 'completed'])
+    )
 
     return {
         ...DEFAULT_FORM_DATA,
@@ -580,6 +601,17 @@ function buildInitialFormData(patientName, initialFormData) {
         transcriptSelection: normalizeTranscriptSelection(source.transcriptSelection),
         attachmentFiles: normalizeAttachmentFiles(source.attachmentFiles),
         attachmentContext: String(source.attachmentContext || ''),
+        fundingRequests: Array.isArray(source.fundingRequests) && source.fundingRequests.length > 0
+            ? source.fundingRequests.map((request) => ({
+                support: String(request?.support || ''),
+                currentSchedule: String(request?.currentSchedule || ''),
+                requestedSchedule: String(request?.requestedSchedule || ''),
+                rationale: String(request?.rationale || ''),
+            }))
+            : DEFAULT_FORM_DATA.fundingRequests,
+        assessmentStatuses: source.assessmentStatuses && typeof source.assessmentStatuses === 'object'
+            ? { ...linkedAssessmentStatuses, ...source.assessmentStatuses }
+            : linkedAssessmentStatuses,
         appointmentHistory: String(source.appointmentHistory || ''),
     }
 }
@@ -1256,6 +1288,7 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
     const [assessmentStepLoadedFor, setAssessmentStepLoadedFor] = useState('')
     const [assessmentSheetsError, setAssessmentSheetsError] = useState('')
     const [assessmentSheetBusy, setAssessmentSheetBusy] = useState('')
+    const [assessmentSheetPreview, setAssessmentSheetPreview] = useState(null)
     // Which drafting request is in flight, and its result, keyed by instrument so the notice
     // appears on the card it belongs to.
     const [assessmentDraftBusy, setAssessmentDraftBusy] = useState('')
@@ -1274,6 +1307,15 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
     const [attachmentBusyId, setAttachmentBusyId] = useState('')
     const [attachmentUploading, setAttachmentUploading] = useState(false)
     const [attachmentPreviewId, setAttachmentPreviewId] = useState('')
+
+    useEffect(() => {
+        if (!assessmentSheetPreview) return undefined
+        const closeOnEscape = (event) => {
+            if (event.key === 'Escape') setAssessmentSheetPreview(null)
+        }
+        window.addEventListener('keydown', closeOnEscape)
+        return () => window.removeEventListener('keydown', closeOnEscape)
+    }, [assessmentSheetPreview])
     const [showRecordingFiles, setShowRecordingFiles] = useState(false)
     const [transcriptSummaryError, setTranscriptSummaryError] = useState('')
     // Transcripts step: the participant's stored transcripts, the FCA-style
@@ -1967,7 +2009,13 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
             if (sheet) next.push(sheet)
             const order = ASSESSMENT_INSTRUMENTS.map((item) => item.instrument)
             next.sort((a, b) => order.indexOf(a.instrument) - order.indexOf(b.instrument))
-            return { ...prev, assessmentSheets: next }
+            return {
+                ...prev,
+                assessmentSheets: next,
+                assessmentStatuses: sheet
+                    ? { ...(prev.assessmentStatuses || {}), [instrument]: 'completed' }
+                    : prev.assessmentStatuses,
+            }
         })
     }, [])
 
@@ -2644,6 +2692,24 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
     const handleSaveAndClose = useCallback(async () => {
         if (savingDraft || queuePreparation) return
 
+        const missingAssessmentChoices = ASSESSMENT_INSTRUMENTS.filter(
+            (item) => !String(formData.assessmentStatuses?.[item.instrument] || '').trim()
+        )
+        const missingCompletedSheets = ASSESSMENT_INSTRUMENTS.filter(
+            (item) => formData.assessmentStatuses?.[item.instrument] === 'completed'
+                && !assessmentSheets.some((sheet) => sheet.instrument === item.instrument && String(sheet.content || '').trim())
+        )
+        if (missingAssessmentChoices.length > 0 || missingCompletedSheets.length > 0) {
+            setPrepareTone('error')
+            setPrepareMessage(
+                missingAssessmentChoices.length > 0
+                    ? 'Review the assessment step and select a status for WHODAS 2.0, CANS and FIM before queueing.'
+                    : 'A completed assessment is marked, but its score sheet is not linked. Link the sheet or change its status before queueing.'
+            )
+            setCurrentStep(8)
+            return
+        }
+
         // Readiness depends on the transcript list, which is normally loaded when the transcript
         // step opens. Queueing straight from Review must not skip the check, so load it first.
         let rows = transcriptRows
@@ -2673,6 +2739,8 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
         await loadTranscriptStep()
     }, [
         loadTranscriptStep,
+        assessmentSheets,
+        formData.assessmentStatuses,
         patientId,
         proceedWithQueue,
         queuePreparation,
@@ -3188,19 +3256,20 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
                                         const linked = sheetForInstrument(item.instrument)
                                         const drafts = assessmentDrafts.filter((draft) => String(draft?.summaryStyle || '') === item.summaryStyle)
                                         const busy = assessmentSheetBusy === item.instrument
+                                        const status = String(formData.assessmentStatuses?.[item.instrument] || '')
 
                                         return (
                                             <div key={item.key} className="rounded-md border border-gray-200 bg-gray-50 px-3 py-3">
                                                 <div className="flex flex-wrap items-start justify-between gap-2">
                                                     <div>
-                                                        <p className="text-sm font-medium text-gray-900">{item.instrument}</p>
-                                                        <p className="text-[11px] text-gray-500">{item.hint}</p>
+                                                        <p className="text-base font-semibold text-gray-900">{item.instrument}</p>
+                                                        <p className="mt-0.5 text-sm text-gray-600">{item.hint}</p>
                                                     </div>
                                                     {linked && (
                                                         <button
                                                             type="button"
                                                             onClick={() => setAssessmentSheet(item.instrument, null)}
-                                                            className="rounded-md border border-gray-300 bg-white px-2 py-1 text-[11px] font-medium text-gray-700 hover:bg-gray-50"
+                                                            className="rounded-md border border-gray-300 bg-white px-3 py-1.5 text-sm font-medium text-gray-700 hover:bg-gray-50"
                                                         >
                                                             Remove
                                                         </button>
@@ -3209,28 +3278,35 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
 
                                                 {linked ? (
                                                     <div className="mt-2">
-                                                        <p className="text-xs text-gray-700">Linked: {linked.source || 'score sheet'}</p>
-                                                        <details className="mt-1">
-                                                            <summary className="cursor-pointer text-[11px] font-medium text-gray-700">Read the score sheet</summary>
-                                                            <pre className="mt-1 max-h-64 overflow-auto whitespace-pre-wrap text-[11px] text-gray-700">{linked.content}</pre>
-                                                        </details>
+                                                        <p className="text-sm text-gray-700">Linked: {linked.source || 'score sheet'}</p>
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => setAssessmentSheetPreview({
+                                                                instrument: item.instrument,
+                                                                source: linked.source,
+                                                                content: linked.content,
+                                                            })}
+                                                            className="mt-1 text-sm font-medium text-blue-700 hover:underline"
+                                                        >
+                                                            Read the score sheet
+                                                        </button>
                                                     </div>
                                                 ) : (
                                                     <div className="mt-2 space-y-2">
                                                         {drafts.length === 0 && (
-                                                            <p className="text-[11px] text-gray-500">No assessment from the {assessmentDraftAuthor(item)} for this participant yet.</p>
+                                                            <p className="text-sm text-gray-600">No assessment from the {assessmentDraftAuthor(item)} for this participant yet.</p>
                                                         )}
 
                                                         {drafts.length === 1 && (
                                                             <button
                                                                 type="button"
                                                                 onClick={() => linkAssessmentDraft(item, drafts[0])}
-                                                                className="block w-full rounded-md border border-blue-300 bg-blue-50 px-2 py-1.5 text-left hover:bg-blue-100"
+                                                                className="block w-full rounded-md border border-blue-300 bg-blue-50 px-3 py-2 text-left hover:bg-blue-100"
                                                             >
-                                                                <span className="block text-xs font-medium text-blue-700">
+                                                                <span className="block text-sm font-medium text-blue-700">
                                                                     Use the assessment from the {assessmentDraftAuthor(item)}
                                                                 </span>
-                                                                <span className="mt-0.5 block truncate text-[11px] font-normal text-blue-700/80">
+                                                                <span className="mt-0.5 block truncate text-xs font-normal text-blue-700/80">
                                                                     {[describeAssessmentDraftTime(drafts[0]), describeAssessmentDraftGist(drafts[0])].filter(Boolean).join(' · ')}
                                                                 </span>
                                                             </button>
@@ -3248,7 +3324,7 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
                                                                     event.target.value = ''
                                                                     if (Number.isInteger(index) && drafts[index]) linkAssessmentDraft(item, drafts[index])
                                                                 }}
-                                                                className="w-full min-w-0 rounded-md border border-blue-300 bg-blue-50 px-2 py-1.5 text-xs font-medium text-blue-700 disabled:opacity-60"
+                                                                className="w-full min-w-0 rounded-md border border-blue-300 bg-blue-50 px-3 py-2 text-sm font-medium text-blue-700 disabled:opacity-60"
                                                             >
                                                                 <option value="">
                                                                     {`Choose an assessment from the ${assessmentDraftAuthor(item)} (${drafts.length} available)`}
@@ -3274,7 +3350,7 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
                                                                     event.target.value = ''
                                                                     if (fileId) linkAssessmentFile(item.instrument, fileId)
                                                                 }}
-                                                                className="min-w-0 flex-1 rounded-md border border-gray-300 bg-white px-2 py-1.5 text-xs disabled:opacity-60"
+                                                                className="min-w-0 flex-1 rounded-md border border-gray-300 bg-white px-3 py-2 text-sm disabled:opacity-60"
                                                             >
                                                                 <option value="">
                                                                     {patientFilesLoading ? 'Loading files...' : 'Link a score sheet from the participant\'s files'}
@@ -3285,7 +3361,7 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
                                                             </select>
 
                                                             <label
-                                                                className={`inline-flex shrink-0 items-center gap-2 rounded-md border px-2 py-1.5 text-xs font-medium ${busy || !patientId
+                                                                className={`inline-flex shrink-0 items-center gap-2 rounded-md border px-3 py-2 text-sm font-medium ${busy || !patientId
                                                                     ? 'cursor-not-allowed border-gray-200 bg-gray-100 text-gray-400'
                                                                     : 'cursor-pointer border-gray-300 bg-white text-gray-700 hover:bg-gray-50'
                                                                     }`}
@@ -3308,7 +3384,7 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
                                                             transcript predates the agent being switched on has no draft to link.
                                                             This asks the agent to run again from the builder. */}
                                                         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-gray-200 pt-2">
-                                                            <p className="text-[11px] text-gray-500">
+                                                            <p className="text-sm text-gray-600">
                                                                 {drafts.length > 0
                                                                     ? `Ask for a newer assessment from the latest transcript.`
                                                                     : `Ask the ${assessmentDraftAuthor(item)} to draft one from the latest transcript.`}
@@ -3317,7 +3393,7 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
                                                                 type="button"
                                                                 onClick={() => requestAssessmentDraft(item)}
                                                                 disabled={!patientId || assessmentDraftBusy === item.instrument || assessmentDraftAwaiting === item.instrument}
-                                                                className="shrink-0 rounded-md border border-gray-300 bg-white px-2.5 py-1.5 text-[11px] font-medium text-gray-700 hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-60"
+                                                                className="shrink-0 rounded-md border border-gray-300 bg-white px-3 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-60"
                                                             >
                                                                 {assessmentDraftBusy === item.instrument
                                                                     ? 'Asking...'
@@ -3331,13 +3407,13 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
                                                             accept the generic structure, before a draft is spent. */}
                                                         {assessmentTemplatePrompt?.instrument === item.instrument && (
                                                             <div className="space-y-2 rounded-md border border-amber-200 bg-amber-50 px-2.5 py-2">
-                                                                <p className="text-[11px] text-amber-900">{assessmentTemplatePrompt.message}</p>
+                                                                <p className="text-sm text-amber-900">{assessmentTemplatePrompt.message}</p>
                                                                 {assessmentTemplatePrompt.templates.length > 0 ? (
                                                                     <select
                                                                         value={assessmentTemplateChoice}
                                                                         onChange={(event) => setAssessmentTemplateChoice(event.target.value)}
                                                                         aria-label={`Template for the ${assessmentDraftAuthor(item)}`}
-                                                                        className="w-full min-w-0 rounded-md border border-amber-300 bg-white px-2 py-1.5 text-xs"
+                                                                        className="w-full min-w-0 rounded-md border border-amber-300 bg-white px-3 py-2 text-sm"
                                                                     >
                                                                         <option value="">Select a template from the practice library</option>
                                                                         {assessmentTemplatePrompt.templates.map((template) => (
@@ -3345,7 +3421,7 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
                                                                         ))}
                                                                     </select>
                                                                 ) : (
-                                                                    <p className="text-[11px] text-amber-900">
+                                                                    <p className="text-sm text-amber-900">
                                                                         This practice&rsquo;s Template Library has no templates yet. Add one in Report Settings, or draft without a template.
                                                                     </p>
                                                                 )}
@@ -3354,7 +3430,7 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
                                                                         type="button"
                                                                         disabled={!assessmentTemplateChoice || assessmentDraftBusy === item.instrument}
                                                                         onClick={() => requestAssessmentDraft(item, { templateId: assessmentTemplateChoice })}
-                                                                        className="rounded-md border border-amber-400 bg-white px-2.5 py-1.5 text-[11px] font-medium text-amber-900 hover:bg-amber-100 disabled:cursor-not-allowed disabled:opacity-60"
+                                                                        className="rounded-md border border-amber-400 bg-white px-3 py-2 text-sm font-medium text-amber-900 hover:bg-amber-100 disabled:cursor-not-allowed disabled:opacity-60"
                                                                     >
                                                                         Use this template for every participant
                                                                     </button>
@@ -3362,14 +3438,14 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
                                                                         type="button"
                                                                         disabled={assessmentDraftBusy === item.instrument}
                                                                         onClick={() => requestAssessmentDraft(item, { withoutTemplate: true })}
-                                                                        className="rounded-md px-2 py-1.5 text-[11px] font-medium text-amber-900 underline-offset-2 hover:underline disabled:opacity-60"
+                                                                        className="rounded-md px-3 py-2 text-sm font-medium text-amber-900 underline-offset-2 hover:underline disabled:opacity-60"
                                                                     >
                                                                         Draft without a template
                                                                     </button>
                                                                     <button
                                                                         type="button"
                                                                         onClick={() => setAssessmentTemplatePrompt(null)}
-                                                                        className="rounded-md px-2 py-1.5 text-[11px] text-gray-600 hover:text-gray-900"
+                                                                        className="rounded-md px-3 py-2 text-sm text-gray-600 hover:text-gray-900"
                                                                     >
                                                                         Cancel
                                                                     </button>
@@ -3378,7 +3454,7 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
                                                         )}
 
                                                         {assessmentDraftNotices[item.instrument] && (
-                                                            <p className={`rounded-md border px-2 py-1.5 text-[11px] ${assessmentDraftNotices[item.instrument].tone === 'error'
+                                                            <p className={`rounded-md border px-3 py-2 text-sm ${assessmentDraftNotices[item.instrument].tone === 'error'
                                                                 ? 'border-rose-200 bg-rose-50 text-rose-800'
                                                                 : assessmentDraftNotices[item.instrument].tone === 'success'
                                                                     ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
@@ -3388,6 +3464,39 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
                                                             </p>
                                                         )}
                                                     </div>
+                                                )}
+
+                                                <label className="mt-3 block border-t border-gray-200 pt-3">
+                                                    <span className="text-sm font-semibold text-gray-700">Status in this report</span>
+                                                    <select
+                                                        value={status}
+                                                        onChange={(event) => {
+                                                            const nextStatus = event.target.value
+                                                            setFormData((prev) => ({
+                                                                ...prev,
+                                                                assessmentStatuses: {
+                                                                    ...(prev.assessmentStatuses || {}),
+                                                                    [item.instrument]: nextStatus,
+                                                                },
+                                                            }))
+                                                        }}
+                                                        className="mt-1 w-full rounded-md border border-gray-300 bg-white px-3 py-2 text-sm"
+                                                    >
+                                                        <option value="">Choose after reviewing the evidence</option>
+                                                        <option value="completed">Completed for this report</option>
+                                                        <option value="not-completed">Not completed</option>
+                                                        <option value="unavailable">Completed elsewhere / unavailable</option>
+                                                    </select>
+                                                    <span className="mt-1 block text-xs text-gray-600">
+                                                        {linked
+                                                            ? 'A score sheet is linked. Confirm that it should be used for this report.'
+                                                            : 'Link a score sheet above if completed, or select why no sheet is included.'}
+                                                    </span>
+                                                </label>
+                                                {status === 'completed' && !linked && (
+                                                    <p className="mt-1 text-sm text-amber-700">
+                                                        Link or upload the completed score sheet before queueing.
+                                                    </p>
                                                 )}
                                             </div>
                                         )
@@ -3834,6 +3943,161 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
                             </div>
 
                             <div className="rounded-lg border border-gray-200 bg-white p-6 shadow-sm">
+                                <h3 className="text-sm font-semibold text-gray-900">Current facts and request</h3>
+                                <p className="mt-1 text-xs text-gray-600">
+                                    These clinician-confirmed facts become the canonical record used by every report section.
+                                    Leave a field blank when the record genuinely does not establish it.
+                                </p>
+
+                                <div className="mt-4 grid gap-3 md:grid-cols-2">
+                                    <label className="block">
+                                        <span className="text-xs font-medium text-gray-700">Participant pronouns</span>
+                                        <input
+                                            value={formData.participantPronouns}
+                                            onChange={(event) => handleInputChange('participantPronouns', event.target.value)}
+                                            className="mt-1 w-full rounded-md border border-gray-300 px-3 py-2 text-sm"
+                                            placeholder="e.g. she/her; blank uses the participant"
+                                        />
+                                    </label>
+                                    <label className="block">
+                                        <span className="text-xs font-medium text-gray-700">Current support hours and schedule</span>
+                                        <input
+                                            value={formData.currentSupportSchedule}
+                                            onChange={(event) => handleInputChange('currentSupportSchedule', event.target.value)}
+                                            className="mt-1 w-full rounded-md border border-gray-300 px-3 py-2 text-sm"
+                                            placeholder="e.g. 6 hours/day: 4 hours morning + 2 hours afternoon"
+                                        />
+                                    </label>
+                                    <label className="block md:col-span-2">
+                                        <span className="text-xs font-medium text-gray-700">Current hospital / rehab status</span>
+                                        <input
+                                            value={formData.currentHospitalStatus}
+                                            onChange={(event) => handleInputChange('currentHospitalStatus', event.target.value)}
+                                            className="mt-1 w-full rounded-md border border-gray-300 px-3 py-2 text-sm"
+                                            placeholder="Include relevant dates and current status"
+                                        />
+                                    </label>
+                                    {[
+                                        ['feedingAssistance', 'Feeding assistance'],
+                                        ['communicationStatus', 'Communication / access method'],
+                                        ['transferAssistance', 'Transfer assistance'],
+                                        ['bedAndPositioning', 'Bed and positioning'],
+                                        ['equipmentStatus', 'Current equipment status'],
+                                        ['homeModificationStatus', 'Home modifications / quotes'],
+                                        ['fallsHistory', 'Falls history and count'],
+                                    ].map(([key, label]) => (
+                                        <label key={key} className="block">
+                                            <span className="text-xs font-medium text-gray-700">{label}</span>
+                                            <textarea
+                                                rows={2}
+                                                value={formData[key]}
+                                                onChange={(event) => handleInputChange(key, event.target.value)}
+                                                className="mt-1 w-full rounded-md border border-gray-300 px-3 py-2 text-sm"
+                                            />
+                                        </label>
+                                    ))}
+                                </div>
+
+                                <div className="mt-4 rounded-md border border-teal-200 bg-teal-50 p-3">
+                                    <p className="text-xs font-semibold text-teal-900">Funding request</p>
+                                    {(Array.isArray(formData.fundingRequests) ? formData.fundingRequests : []).map((request, index) => (
+                                        <div key={`funding-request-${index}`} className="mt-2 grid gap-2 md:grid-cols-2">
+                                            <label className="block">
+                                                <span className="text-[11px] font-medium text-teal-900">Support requested</span>
+                                                <input
+                                                    value={request.support}
+                                                    onChange={(event) => {
+                                                        const requests = [...formData.fundingRequests]
+                                                        requests[index] = { ...requests[index], support: event.target.value }
+                                                        handleInputChange('fundingRequests', requests)
+                                                    }}
+                                                    className="mt-1 w-full rounded-md border border-teal-200 px-2 py-1.5 text-sm"
+                                                />
+                                            </label>
+                                            <label className="block">
+                                                <span className="text-[11px] font-medium text-teal-900">Current schedule</span>
+                                                <input
+                                                    value={request.currentSchedule}
+                                                    onChange={(event) => {
+                                                        const requests = [...formData.fundingRequests]
+                                                        requests[index] = { ...requests[index], currentSchedule: event.target.value }
+                                                        handleInputChange('fundingRequests', requests)
+                                                    }}
+                                                    className="mt-1 w-full rounded-md border border-teal-200 px-2 py-1.5 text-sm"
+                                                />
+                                            </label>
+                                            <label className="block">
+                                                <span className="text-[11px] font-medium text-teal-900">Requested schedule</span>
+                                                <input
+                                                    value={request.requestedSchedule}
+                                                    onChange={(event) => {
+                                                        const requests = [...formData.fundingRequests]
+                                                        requests[index] = { ...requests[index], requestedSchedule: event.target.value }
+                                                        handleInputChange('fundingRequests', requests)
+                                                    }}
+                                                    className="mt-1 w-full rounded-md border border-teal-200 px-2 py-1.5 text-sm"
+                                                />
+                                            </label>
+                                            <label className="block">
+                                                <span className="text-[11px] font-medium text-teal-900">Rationale</span>
+                                                <input
+                                                    value={request.rationale}
+                                                    onChange={(event) => {
+                                                        const requests = [...formData.fundingRequests]
+                                                        requests[index] = { ...requests[index], rationale: event.target.value }
+                                                        handleInputChange('fundingRequests', requests)
+                                                    }}
+                                                    className="mt-1 w-full rounded-md border border-teal-200 px-2 py-1.5 text-sm"
+                                                />
+                                            </label>
+                                        </div>
+                                    ))}
+                                    <button
+                                        type="button"
+                                        onClick={() => handleInputChange('fundingRequests', [
+                                            ...(formData.fundingRequests || []),
+                                            { support: '', currentSchedule: '', requestedSchedule: '', rationale: '' },
+                                        ])}
+                                        className="mt-2 rounded-md border border-teal-300 bg-white px-2.5 py-1.5 text-xs font-medium text-teal-800"
+                                    >
+                                        Add another request
+                                    </button>
+                                    <p className="mt-2 text-[11px] text-teal-800">
+                                        The generated wording can also be edited manually in the report editor after generation.
+                                    </p>
+                                </div>
+
+                                <div className="mt-4 grid gap-3 md:grid-cols-3">
+                                    <label className="block">
+                                        <span className="text-xs font-medium text-gray-700">Assessing OT</span>
+                                        <input
+                                            value={formData.assessorName}
+                                            onChange={(event) => handleInputChange('assessorName', event.target.value)}
+                                            className="mt-1 w-full rounded-md border border-gray-300 px-3 py-2 text-sm"
+                                        />
+                                    </label>
+                                    <label className="block">
+                                        <span className="text-xs font-medium text-gray-700">Credentials</span>
+                                        <input
+                                            value={formData.assessorCredentials}
+                                            onChange={(event) => handleInputChange('assessorCredentials', event.target.value)}
+                                            className="mt-1 w-full rounded-md border border-gray-300 px-3 py-2 text-sm"
+                                            placeholder="e.g. Occupational Therapist"
+                                        />
+                                    </label>
+                                    <label className="block">
+                                        <span className="text-xs font-medium text-gray-700">Signature date</span>
+                                        <input
+                                            type="date"
+                                            value={formData.signatureDate}
+                                            onChange={(event) => handleInputChange('signatureDate', event.target.value)}
+                                            className="mt-1 w-full rounded-md border border-gray-300 px-3 py-2 text-sm"
+                                        />
+                                    </label>
+                                </div>
+                            </div>
+
+                            <div className="rounded-lg border border-gray-200 bg-white p-6 shadow-sm">
                                 <h2 className="text-lg font-semibold text-gray-900 mb-4">Review & Queue Your Report</h2>
                                 <div className="rounded-lg border border-teal-200 bg-teal-50 p-4">
                                     <p className="text-sm font-semibold text-teal-900">Queued report summary</p>
@@ -3931,6 +4195,44 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
                     onMutate={updateReportContext}
                     onClose={() => setShowReportContextModal(false)}
                 />
+            )}
+
+            {assessmentSheetPreview && (
+                <div
+                    className="fixed inset-0 z-[80] flex items-center justify-center bg-gray-900/50 p-4"
+                    role="dialog"
+                    aria-modal="true"
+                    aria-label={`${assessmentSheetPreview.instrument} score sheet`}
+                    onClick={() => setAssessmentSheetPreview(null)}
+                >
+                    <div
+                        className="flex max-h-[90vh] w-full max-w-5xl flex-col overflow-hidden rounded-lg border border-gray-300 bg-white shadow-2xl"
+                        onClick={(event) => event.stopPropagation()}
+                    >
+                        <div className="flex items-start justify-between gap-3 border-b border-gray-200 px-5 py-4">
+                            <div className="min-w-0">
+                                <h3 className="text-base font-semibold text-gray-900">
+                                    {assessmentSheetPreview.instrument} score sheet
+                                </h3>
+                                {assessmentSheetPreview.source && (
+                                    <p className="mt-0.5 truncate text-xs text-gray-500">{assessmentSheetPreview.source}</p>
+                                )}
+                            </div>
+                            <button
+                                type="button"
+                                onClick={() => setAssessmentSheetPreview(null)}
+                                className="rounded-md border border-gray-300 bg-white px-3 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-50"
+                            >
+                                Close
+                            </button>
+                        </div>
+                        <div className="min-h-0 flex-1 overflow-y-auto bg-gray-50 p-6">
+                            <article className="mx-auto max-w-4xl rounded-md border border-gray-200 bg-white p-6 shadow-sm">
+                                <AssessmentMarkdownPreview text={assessmentSheetPreview.content} />
+                            </article>
+                        </div>
+                    </div>
+                </div>
             )}
 
             {showPromptSettings && (

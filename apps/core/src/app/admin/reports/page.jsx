@@ -133,6 +133,10 @@ function getReportStatusBadgeClasses(statusLabel) {
         return 'border-red-200 bg-red-50 text-red-700'
     }
 
+    if (normalized === 'needs_review' || normalized === 'needs review') {
+        return 'border-amber-200 bg-amber-50 text-amber-800'
+    }
+
     if (normalized === 'updating' || normalized === 'update pending') {
         return 'border-amber-200 bg-amber-50 text-amber-700'
     }
@@ -147,6 +151,7 @@ function getReportSortPriority(report) {
 
     if (value === 'creating' || value === 'queued' || value === 'waiting') return 0
     if (value === 'updating' || value === 'update pending' || value === 'processing') return 1
+    if (value === 'needs_review' || value === 'needs review') return 1
     if (value === 'failed') return 2
     if (value === 'ready' || value === 'completed') return 3
     return 4
@@ -160,6 +165,7 @@ function mapStatusValueToLabel(statusValue) {
     if (normalized === 'processing') return 'Creating'
     if (normalized === 'failed') return 'Failed'
     if (normalized === 'completed' || normalized === 'ready') return 'Ready'
+    if (normalized === 'needs_review' || normalized === 'needs review') return 'Needs review'
     if (normalized === 'waiting') return 'Waiting'
 
     return String(statusValue || '').trim()

@@ -1500,7 +1500,7 @@ async function upsertFormalReportPostgres(connection, table, report) {
                                 $6::integer,
                                 $7::text,
                                 $8::bigint,
-        'ready',
+        $9::text,
         NOW(),
         NOW()
       )
@@ -1512,7 +1512,7 @@ async function upsertFormalReportPostgres(connection, table, report) {
         transcript_count = EXCLUDED.transcript_count,
         source_metadata_json = EXCLUDED.source_metadata_json,
         last_job_id = EXCLUDED.last_job_id,
-        status = 'ready',
+        status = EXCLUDED.status,
         updated_at = NOW()
       RETURNING id
     `,
@@ -1524,7 +1524,8 @@ async function upsertFormalReportPostgres(connection, table, report) {
             report.sourceNotes,
             report.transcriptCount,
             JSON.stringify(report.sourceMetadata),
-            report.lastJobId
+            report.lastJobId,
+            report.reviewRequired ? 'needs_review' : 'ready'
         ]
     )
 
@@ -1546,7 +1547,7 @@ async function upsertFormalReportMySql(connection, table, report) {
         status,
         created_at,
         updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'ready', UTC_TIMESTAMP(), UTC_TIMESTAMP())
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, UTC_TIMESTAMP(), UTC_TIMESTAMP())
       ON DUPLICATE KEY UPDATE
         patient_name = VALUES(patient_name),
         report_markdown = VALUES(report_markdown),
@@ -1554,7 +1555,7 @@ async function upsertFormalReportMySql(connection, table, report) {
         transcript_count = VALUES(transcript_count),
         source_metadata_json = VALUES(source_metadata_json),
         last_job_id = VALUES(last_job_id),
-        status = 'ready',
+        status = VALUES(status),
         updated_at = UTC_TIMESTAMP()
     `,
         [
@@ -1565,7 +1566,8 @@ async function upsertFormalReportMySql(connection, table, report) {
             report.sourceNotes,
             report.transcriptCount,
             JSON.stringify(report.sourceMetadata),
-            report.lastJobId
+            report.lastJobId,
+            report.reviewRequired ? 'needs_review' : 'ready'
         ]
     )
 
@@ -1596,7 +1598,7 @@ async function insertFormalReportDraftPostgres(connection, table, report) {
                 $6::integer,
                 $7::text,
                 $8::bigint,
-                'ready',
+                $9::text,
                 NOW(),
                 NOW()
             )
@@ -1611,7 +1613,8 @@ async function insertFormalReportDraftPostgres(connection, table, report) {
             report.sourceNotes,
             report.transcriptCount,
             JSON.stringify(report.sourceMetadata),
-            report.lastJobId
+            report.lastJobId,
+            report.reviewRequired ? 'needs_review' : 'ready'
         ]
     )
 
@@ -1633,7 +1636,7 @@ async function insertFormalReportDraftMySql(connection, table, report) {
                 status,
                 created_at,
                 updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'ready', UTC_TIMESTAMP(), UTC_TIMESTAMP())
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, UTC_TIMESTAMP(), UTC_TIMESTAMP())
         `,
         [
             report.domain,
@@ -1643,7 +1646,8 @@ async function insertFormalReportDraftMySql(connection, table, report) {
             report.sourceNotes,
             report.transcriptCount,
             JSON.stringify(report.sourceMetadata),
-            report.lastJobId
+            report.lastJobId,
+            report.reviewRequired ? 'needs_review' : 'ready'
         ]
     )
 
@@ -1896,6 +1900,10 @@ async function processReportJobLocally(connection, dbType, formalReportsTable, r
         model: resolveUsageModel(payload),
         providerUsage: generationMetadata?.usage || null,
     })
+    const generationQa = generationMetadata && typeof generationMetadata === 'object'
+        ? generationMetadata.qa
+        : null
+    const reviewRequired = isFca && generationQa?.pass === false
 
     const sourceMetadata = {
         generatedAt: new Date().toISOString(),
@@ -1928,7 +1936,8 @@ async function processReportJobLocally(connection, dbType, formalReportsTable, r
         sourceNotes: notes || null,
         transcriptCount: transcripts.length,
         sourceMetadata,
-        lastJobId: row.id
+        lastJobId: row.id,
+        reviewRequired,
     }
 
     if (dbType === 'postgresql') {
