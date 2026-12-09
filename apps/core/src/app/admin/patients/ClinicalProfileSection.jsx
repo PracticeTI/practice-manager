@@ -1,7 +1,7 @@
 'use client'
 
-import { useState } from 'react'
-import { ChevronDown, Plus, Trash2 } from 'lucide-react'
+import { useEffect, useState } from 'react'
+import { ChevronDown, FileText, FileUp, Loader2, Plus, Trash2 } from 'lucide-react'
 
 const CLINICAL_PROFILE_TYPES = [
     'Diagnosis',
@@ -24,11 +24,48 @@ function createProfileEntry(label, index) {
     }
 }
 
-export default function ClinicalProfileSection({ entries, onChange }) {
+function describeFile(file) {
+    const size = Number(file?.file_size)
+    if (!Number.isFinite(size) || size <= 0) return String(file?.mime_type || '')
+    if (size < 1024) return `${size} B`
+    if (size < 1024 * 1024) return `${Math.round(size / 1024)} KB`
+    return `${(size / (1024 * 1024)).toFixed(1)} MB`
+}
+
+export default function ClinicalProfileSection({
+    entries,
+    onChange,
+    patientFiles,
+    patientFilesLoading,
+    onLoadPatientFileObjectives,
+}) {
     const profile = Array.isArray(entries) ? entries : []
+    const files = Array.isArray(patientFiles) ? patientFiles : []
+    const [menuOpen, setMenuOpen] = useState(false)
     const [adding, setAdding] = useState(false)
+    const [pickerOpen, setPickerOpen] = useState(false)
+    const [importingFileId, setImportingFileId] = useState('')
+    const [importError, setImportError] = useState('')
+    const [importNotice, setImportNotice] = useState('')
     const [selectedType, setSelectedType] = useState(CLINICAL_PROFILE_TYPES[0])
     const [customType, setCustomType] = useState('')
+
+    useEffect(() => {
+        if (!menuOpen) return undefined
+
+        const closeMenu = (event) => {
+            if (event.type === 'keydown' && event.key !== 'Escape') return
+            if (event.type === 'pointerdown' && event.target.closest('[data-clinical-profile-menu]')) return
+            setMenuOpen(false)
+        }
+
+        document.addEventListener('pointerdown', closeMenu)
+        document.addEventListener('keydown', closeMenu)
+        return () => {
+            document.removeEventListener('pointerdown', closeMenu)
+            document.removeEventListener('keydown', closeMenu)
+        }
+    }, [menuOpen])
 
     const updateEntry = (index, patch) => {
         onChange(profile.map((entry, entryIndex) => (
@@ -48,6 +85,79 @@ export default function ClinicalProfileSection({ entries, onChange }) {
 
     const removeEntry = (index) => {
         onChange(profile.filter((_, entryIndex) => entryIndex !== index))
+    }
+
+    const closeMenuAnd = (open) => {
+        setMenuOpen(false)
+        setImportError('')
+        setImportNotice('')
+        open()
+    }
+
+    const startManualAdd = () => closeMenuAnd(() => {
+        setPickerOpen(false)
+        setAdding((current) => !current)
+    })
+
+    const startFileImport = () => closeMenuAnd(() => {
+        setAdding(false)
+        setPickerOpen(true)
+    })
+
+    const importFromFile = async (file) => {
+        if (!file?.id || !onLoadPatientFileObjectives) return
+
+        const fileName = String(file.file_name || 'this file')
+        setImportingFileId(String(file.id))
+        setImportError('')
+        setImportNotice('')
+        try {
+            const result = await onLoadPatientFileObjectives(file.id)
+            const objectives = Array.isArray(result?.objectives) ? result.objectives : []
+            if (objectives.length === 0) {
+                setImportError(`No objectives were found in ${fileName}. Add them manually instead.`)
+                return
+            }
+
+            const knownValues = new Set(
+                profile
+                    .map((entry) => String(entry?.value || '').trim().toLowerCase())
+                    .filter(Boolean)
+            )
+            const source = `Patient file: ${fileName}`
+            const additions = []
+            objectives.forEach((objective) => {
+                const key = String(objective).toLowerCase()
+                if (knownValues.has(key)) return
+                knownValues.add(key)
+                additions.push({
+                    ...createProfileEntry('NDIS objective', profile.length + additions.length),
+                    value: objective,
+                    source,
+                })
+            })
+
+            if (additions.length === 0) {
+                setImportNotice(`Every objective in ${fileName} is already listed.`)
+                return
+            }
+
+            onChange([...profile, ...additions])
+            setPickerOpen(false)
+            const aiNote = result?.source === 'local'
+                ? ' AI was unavailable, so they were read from the document itself.'
+                : ''
+            setImportNotice(
+                `Added ${additions.length} ${additions.length === 1 ? 'objective' : 'objectives'} from ${fileName}.${aiNote}`
+            )
+        } catch (error) {
+            const message = error?.unsupported
+                ? `${fileName} cannot be read as text, so no objectives could be pulled from it.`
+                : error?.message || `Failed to read ${fileName}`
+            setImportError([message, error?.aiError].filter(Boolean).join(' '))
+        } finally {
+            setImportingFileId('')
+        }
     }
 
     return (
@@ -70,16 +180,131 @@ export default function ClinicalProfileSection({ entries, onChange }) {
                     <p className="max-w-2xl text-xs text-gray-500">
                         Add diagnoses, NDIS objectives, or other clinical information that applies to this patient.
                     </p>
-                    <button
-                        type="button"
-                        onClick={() => setAdding((current) => !current)}
-                        className="inline-flex items-center gap-1.5 rounded-md border border-gray-300 bg-white px-3 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-50"
-                        aria-expanded={adding}
-                    >
-                        <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-                        Add information
-                    </button>
+                    <div className="relative" data-clinical-profile-menu="">
+                        <button
+                            type="button"
+                            onClick={() => setMenuOpen((current) => !current)}
+                            className="inline-flex items-center gap-1.5 rounded-md border border-gray-300 bg-white px-3 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-50"
+                            aria-expanded={menuOpen}
+                            aria-haspopup="menu"
+                        >
+                            <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                            Add information
+                        </button>
+
+                        {menuOpen && (
+                            <div
+                                role="menu"
+                                className="absolute right-0 z-20 mt-1 w-52 rounded-lg border border-gray-200 bg-white p-1 text-left shadow-lg"
+                            >
+                                <button
+                                    type="button"
+                                    role="menuitem"
+                                    onClick={startFileImport}
+                                    className="flex w-full items-start gap-2 rounded px-3 py-2 text-left text-xs font-medium text-gray-700 hover:bg-gray-50"
+                                >
+                                    <FileUp className="mt-0.5 h-3.5 w-3.5 shrink-0 text-gray-400" aria-hidden="true" />
+                                    <span>
+                                        Add from file
+                                        <span className="mt-0.5 block text-[10px] font-normal text-gray-500">
+                                            Pull objectives from a patient file
+                                        </span>
+                                    </span>
+                                </button>
+                                <button
+                                    type="button"
+                                    role="menuitem"
+                                    onClick={startManualAdd}
+                                    className="flex w-full items-start gap-2 rounded px-3 py-2 text-left text-xs font-medium text-gray-700 hover:bg-gray-50"
+                                >
+                                    <Plus className="mt-0.5 h-3.5 w-3.5 shrink-0 text-gray-400" aria-hidden="true" />
+                                    <span>
+                                        Add manually
+                                        <span className="mt-0.5 block text-[10px] font-normal text-gray-500">
+                                            Enter information yourself
+                                        </span>
+                                    </span>
+                                </button>
+                            </div>
+                        )}
+                    </div>
                 </div>
+
+                {importNotice && (
+                    <p className="mt-3 rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-800">
+                        {importNotice}
+                    </p>
+                )}
+                {importError && (
+                    <p className="mt-3 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
+                        {importError}
+                    </p>
+                )}
+
+                {pickerOpen && (
+                    <div className="mt-3 rounded-md border border-gray-200 bg-gray-50 p-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div>
+                                <p className="text-xs font-medium text-gray-700">Add from a patient file</p>
+                                <p className="mt-0.5 text-[10px] text-gray-500">
+                                    Objectives are read from the file and added as editable entries.
+                                </p>
+                            </div>
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    setPickerOpen(false)
+                                    setImportError('')
+                                }}
+                                className="rounded-md border border-gray-300 bg-white px-3 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-50"
+                            >
+                                Cancel
+                            </button>
+                        </div>
+
+                        {patientFilesLoading ? (
+                            <p className="mt-3 flex items-center gap-2 text-xs text-gray-500">
+                                <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                                Loading patient files...
+                            </p>
+                        ) : files.length === 0 ? (
+                            <p className="mt-3 rounded-md border border-dashed border-gray-300 bg-white px-3 py-4 text-center text-xs text-gray-500">
+                                This patient has no uploaded files yet. Upload one from the Files tab, then come back here.
+                            </p>
+                        ) : (
+                            <ul className="mt-3 max-h-56 space-y-1.5 overflow-y-auto">
+                                {files.map((file) => {
+                                    const busy = importingFileId === String(file.id)
+                                    const disabled = Boolean(importingFileId)
+                                    return (
+                                        <li key={file.id}>
+                                            <button
+                                                type="button"
+                                                onClick={() => importFromFile(file)}
+                                                disabled={disabled}
+                                                className="flex w-full items-center gap-2 rounded-md border border-gray-200 bg-white px-3 py-2 text-left text-xs text-gray-700 hover:border-gray-300 hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-60"
+                                            >
+                                                {busy ? (
+                                                    <Loader2 className="h-4 w-4 shrink-0 animate-spin text-gray-400" aria-hidden="true" />
+                                                ) : (
+                                                    <FileText className="h-4 w-4 shrink-0 text-gray-400" aria-hidden="true" />
+                                                )}
+                                                <span className="min-w-0 flex-1">
+                                                    <span className="block truncate font-medium text-gray-800">
+                                                        {file.file_name || 'Untitled file'}
+                                                    </span>
+                                                    <span className="block text-[10px] text-gray-500">
+                                                        {busy ? 'Reading file...' : describeFile(file)}
+                                                    </span>
+                                                </span>
+                                            </button>
+                                        </li>
+                                    )
+                                })}
+                            </ul>
+                        )}
+                    </div>
+                )}
 
                 {adding && (
                     <div className="mt-3 rounded-md border border-gray-200 bg-gray-50 p-3">

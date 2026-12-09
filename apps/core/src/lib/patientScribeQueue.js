@@ -1,7 +1,14 @@
 import { enqueueScribeTask } from '@/lib/serviceClient'
+import { TEMPLATE_LIBRARY_ID_PREFIX } from '@/lib/templateLibrary'
+import { listTemplateLibraryTemplates } from '@/lib/templateLibraryServer'
 import { missingTables, runOptionalDdl } from './pgOptionalDdl.js'
 
 const DEFAULT_SCRIBE_QUEUE_TABLE = 'patient_transcript_scribe_jobs'
+const ASSESSMENT_STYLE_CONFIG_KEYS = {
+    'cans-draft': 'cansBuilderConfig',
+    'fim-draft': 'fimBuilderConfig',
+    'whodas-draft': 'whodasBuilderConfig',
+}
 
 function isSafeSqlIdentifier(value) {
     return /^[A-Za-z_][A-Za-z0-9_]*$/.test(String(value || ''))
@@ -75,6 +82,54 @@ function normalizeDelaySeconds(value) {
     const parsed = Number(value)
     if (!Number.isFinite(parsed)) return 0
     return Math.max(0, Math.floor(parsed))
+}
+
+function resolveAssessmentTemplateId(scribeConfig, metadata) {
+    const explicit = String(scribeConfig?.templateId || '').trim()
+    if (explicit) return explicit
+
+    const style = String(scribeConfig?.summaryStyle || '').trim().toLowerCase()
+    const configKey = ASSESSMENT_STYLE_CONFIG_KEYS[style]
+    const patientAgents = metadata?.patientAgents && typeof metadata.patientAgents === 'object' && !Array.isArray(metadata.patientAgents)
+        ? metadata.patientAgents
+        : {}
+    return configKey
+        ? String(patientAgents?.[configKey]?.templateId || '').trim()
+        : ''
+}
+
+export async function attachAssessmentTemplateSnapshot(
+    domain,
+    scribeConfig,
+    metadata,
+    loadLibraryTemplates = listTemplateLibraryTemplates
+) {
+    const config = scribeConfig && typeof scribeConfig === 'object' && !Array.isArray(scribeConfig)
+        ? { ...scribeConfig }
+        : {}
+    const templateId = resolveAssessmentTemplateId(config, metadata)
+    if (!templateId.startsWith(TEMPLATE_LIBRARY_ID_PREFIX)) return config
+
+    const templates = await loadLibraryTemplates(domain)
+    const selected = (Array.isArray(templates) ? templates : [])
+        .find((template) => String(template?.id || '').trim() === templateId)
+    if (!selected) {
+        throw new Error(`Assessment template "${templateId}" was not found in the Template Library`)
+    }
+    const contentBase64 = String(selected.contentBase64 || '').trim()
+    if (!contentBase64) {
+        throw new Error(`Assessment template "${templateId}" could not be read from the Template Library`)
+    }
+
+    config.templateId = templateId
+    config.templateSnapshot = {
+        id: templateId,
+        name: String(selected.name || '').trim(),
+        fileName: String(selected.fileName || '').trim(),
+        mimeType: String(selected.mimeType || 'text/markdown').trim(),
+        contentBase64,
+    }
+    return config
 }
 
 export function isScribeAgentEnabled(metadata) {
@@ -189,6 +244,7 @@ export async function enqueuePatientScribeJob({
     delaySeconds = 0,
     scribeConfig = null,
 }) {
+    const queuedScribeConfig = await attachAssessmentTemplateSnapshot(domain, scribeConfig, metadata)
     let upstreamResult = null
     try {
         upstreamResult = await enqueueScribeTask({
@@ -205,7 +261,7 @@ export async function enqueuePatientScribeJob({
                 patientName,
                 metadata,
                 transcriptionId,
-                scribeConfig,
+                scribeConfig: queuedScribeConfig,
                 source
             }
         })
@@ -232,7 +288,7 @@ export async function enqueuePatientScribeJob({
         source,
         transcriptionId,
         delaySeconds,
-        scribeConfig,
+        scribeConfig: queuedScribeConfig,
     })
 
     if (!fallbackResult?.success && fallbackResult?.queued !== true) {

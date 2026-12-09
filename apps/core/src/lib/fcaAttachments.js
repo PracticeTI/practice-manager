@@ -1,4 +1,4 @@
-// Reference-file helpers for the FCA builder's Step 8 ("Report Focus & Attachments").
+// Reference-file helpers for the FCA builder's Attachments step.
 //
 // Attached files are patient file-store rows (`patient_files`). A file is
 // "attached" when it appears in the builder form data's `attachmentFiles`, and
@@ -250,7 +250,7 @@ export function buildAttachmentRows(patientFiles, attachedFiles) {
 }
 
 /**
- * Split Step 8's extracted file text out of the builder form data that is
+ * Split the Attachments step's extracted file text out of the builder form data that is
  * queued for the worker: the text travels as queue context (`additionalContext`)
  * so it gets its own budget instead of being duplicated inside the builder
  * state.

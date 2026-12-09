@@ -918,6 +918,9 @@ function getScribeConfig(payload, patientMetadata) {
             || (isOtf10 ? DEFAULT_HSR_SUMMARISER_WORKER_PROMPT : isFca ? DEFAULT_FCA_SUMMARISER_WORKER_PROMPT : assessmentDefinition?.prompt || ''),
         transcriptId: String(config.transcriptId || '').trim(),
         templateId: String(config.templateId || '').trim(),
+        templateSnapshot: config.templateSnapshot && typeof config.templateSnapshot === 'object' && !Array.isArray(config.templateSnapshot)
+            ? config.templateSnapshot
+            : null,
     }
 }
 
@@ -1459,6 +1462,7 @@ function buildSummaryGenerationFingerprint({ transcriptText, scribeConfig, aiUsa
         workerPrompt: String(scribeConfig?.workerPrompt || '').trim(),
         additionalInstructions: String(scribeConfig?.additionalInstructions || '').trim(),
         templateId: String(scribeConfig?.templateId || '').trim(),
+        templateSnapshotContent: String(scribeConfig?.templateSnapshot?.contentBase64 || '').trim(),
         transcriptId: String(scribeConfig?.transcriptId || '').trim(),
         model: String(aiUsage?.model || '').trim(),
         provider: String(aiUsage?.provider || '').trim().toLowerCase(),
@@ -1510,9 +1514,26 @@ async function fetchStoredSummaryFingerprint(connection, dbType, table, domain, 
     return String(parseJsonObject(rows?.[0]?.summary_payload_json)?.generationFingerprint || '').trim()
 }
 
-async function loadAssessmentTemplate(connection, dbType, domain, templateId) {
+async function loadAssessmentTemplate(connection, dbType, domain, templateId, templateSnapshot = null) {
     const normalizedTemplateId = String(templateId || '').trim()
     if (!normalizedTemplateId) return null
+
+    const snapshotId = String(templateSnapshot?.id || '').trim()
+    const snapshotMimeType = String(templateSnapshot?.mimeType || '').trim().toLowerCase()
+    const isTextSnapshot = snapshotMimeType.startsWith('text/')
+        || snapshotMimeType.includes('markdown')
+        || snapshotMimeType.includes('json')
+    if (snapshotId && snapshotId === normalizedTemplateId && isTextSnapshot) {
+        const snapshotContent = Buffer.from(String(templateSnapshot?.contentBase64 || ''), 'base64').toString('utf8').trim()
+        if (snapshotContent) {
+            return {
+                id: snapshotId,
+                name: String(templateSnapshot?.name || '').trim(),
+                fileName: String(templateSnapshot?.fileName || '').trim(),
+                content: snapshotContent.slice(0, 120000),
+            }
+        }
+    }
 
     let row = null
     if (dbType === 'postgresql') {
@@ -1558,7 +1579,9 @@ async function loadAssessmentTemplate(connection, dbType, domain, templateId) {
     }
 }
 
-function buildAssessmentFallbackDraft(style, facts) {
+function buildAssessmentFallbackDraft(style, facts, template = null) {
+    if (String(template?.content || '').trim()) return String(template.content).trim()
+
     const label = ASSESSMENT_AGENT_CONFIG[style]?.label || 'Assessment'
     const lines = Array.isArray(facts)
         ? facts.slice(0, 16).map((fact) => [
@@ -1600,6 +1623,8 @@ async function generateAssessmentDraft({
         'You are an occupational therapist preparing a draft standardised assessment for clinician review.',
         'Use only explicit evidence from the transcript. Never invent scores, observations, diagnoses, or assistance levels.',
         'When evidence is insufficient, write "Requires clinician assessment" rather than guessing.',
+        'Treat the linked template as the complete and exclusive output structure. Do not add demographic, sign-off, explanatory, introductory, or other sections that are absent from the template.',
+        'Populate only the fields supplied by the template and preserve its headings, tables, item order, and final wording.',
         ASSESSMENT_AGENT_CONFIG[style]?.prompt || '',
         String(workerPrompt || '').trim(),
         String(additionalInstructions || '').trim(),
@@ -1679,7 +1704,8 @@ async function generateAndPersistScribeSummary({ connection, dbType, summariesTa
             connection,
             dbType,
             domain,
-            scribeConfig.templateId
+            scribeConfig.templateId,
+            scribeConfig.templateSnapshot
         )
         if (scribeConfig.templateId && !assessmentTemplate) {
             throw new Error(`Assessment template "${scribeConfig.templateId}" could not be loaded as a text template`)
@@ -1708,7 +1734,8 @@ async function generateAndPersistScribeSummary({ connection, dbType, summariesTa
         }
         summary.summaryText = assessmentDraft || buildAssessmentFallbackDraft(
             scribeConfig.summaryStyle,
-            summary.structuredEvidenceFacts
+            summary.structuredEvidenceFacts,
+            assessmentTemplate
         )
         summary.assessmentDraftExtractor = assessmentDraft
             ? resolveChatProviderLabel({ provider: payload?.aiUsage?.provider, model: payload?.aiUsage?.model })
@@ -2164,6 +2191,8 @@ export const __testOnly = {
     supportsCustomTemperature,
     buildSummaryGenerationFingerprint,
     buildSummaryGenerationLockKey,
+    buildAssessmentFallbackDraft,
     getScribeConfig,
+    loadAssessmentTemplate,
     isScribeAgentEnabled,
 }
