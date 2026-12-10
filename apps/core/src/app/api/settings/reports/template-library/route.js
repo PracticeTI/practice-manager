@@ -5,6 +5,7 @@ import {
     collectMarkdownFiles,
     getTemplateLibraryDirectory,
 } from '@/lib/templateLibraryServer'
+import { readAssessmentTemplatesForDomain } from '@/lib/reportSettingsStore'
 
 function getAdminTokenFromRequest(request) {
     const authHeader = request.headers.get('authorization') || ''
@@ -30,18 +31,21 @@ export async function GET(request) {
         }
 
         const { directory, path: resolvedPath, source, configuredPath } = await getTemplateLibraryDirectory(domain)
+        // Shipped alongside the files so a participant's agent card can name the practice default
+        // it would inherit when no override is linked.
+        const assessmentTemplates = await readAssessmentTemplatesForDomain(domain)
 
         if (configuredPath && !directory) {
             return NextResponse.json({ error: 'Template Library path must be inside the content directory' }, { status: 400 })
         }
         if (!directory) {
-            return NextResponse.json({ success: true, domain, path: '', files: [], source })
+            return NextResponse.json({ success: true, domain, path: '', files: [], source, assessmentTemplates })
         }
 
         const files = (await collectMarkdownFiles(directory))
             .sort((left, right) => left.relativePath.localeCompare(right.relativePath))
 
-        return NextResponse.json({ success: true, domain, path: resolvedPath, files, source })
+        return NextResponse.json({ success: true, domain, path: resolvedPath, files, source, assessmentTemplates })
     } catch (error) {
         if (error?.code === 'ENOENT') {
             return NextResponse.json({ error: 'Template Library directory was not found' }, { status: 404 })

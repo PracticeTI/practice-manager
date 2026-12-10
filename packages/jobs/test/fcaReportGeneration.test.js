@@ -11,6 +11,9 @@ import {
     resolveFcaSteeringNotes,
     replaceDomainKeyWithPracticeName,
     buildFcaPromptTokens,
+    buildFcaSectionMessages,
+    buildFcaPromptPreview,
+    normalizeFcaReportContext,
     buildFcaCalloutGuidance,
     FCA_REPORT_SECTIONS,
     FCA_EXECUTIVE_SUMMARY_SECTION,
@@ -95,6 +98,22 @@ test('composes a numbered report hierarchy and highlights the executive recommen
     assert.match(markdown, /> \[!recommendation\] \*\*Recommendation — plan review:\*\*/m)
     assert.match(markdown, /^## 2\. Referral Context and Report Purpose$/m)
     assert.match(markdown, /Justin requires support with daily routines\./)
+})
+
+test('composes one heading when generated section content repeats its title', () => {
+    const markdown = composeReport({
+        patientName: 'Participant',
+        domain: 'southeastot',
+        practiceName: 'South East OT',
+        detailsRows: [],
+        sectionDrafts: [{
+            id: 'referral-purpose',
+            title: 'Referral Context and Report Purpose',
+            content: '## Referral Context and Report Purpose\n\nThe assessment considers current function.',
+        }],
+    })
+
+    assert.equal((markdown.match(/Referral Context and Report Purpose/g) || []).length, 1)
 })
 
 test('boxes the recommendation however the model labels it', () => {
@@ -465,7 +484,7 @@ test('rewrites a saved callout instruction that predates the four box treatments
             jobId: 12,
             reportTypeConfig: {
                 fcaPromptConfig: {
-                    userPromptTemplate: 'Section: {{SECTION_TITLE}}\n\nBoxed callouts: open a blockquote with [!evidence] to render a weight-of-evidence box, or with [!opinion] to render a clinical-opinion box. Put the lead-in label in bold at the start of the box, use at most one per section, and keep tables and lists outside it.',
+                    systemPromptTemplate: 'You are an expert occupational therapist. Boxed callouts: open a blockquote with [!evidence] to render a weight-of-evidence box, or with [!opinion] to render a clinical-opinion box. Put the lead-in label in bold at the start of the box, use at most one per section, and keep tables and lists outside it.',
                 },
             },
         })
@@ -473,11 +492,11 @@ test('rewrites a saved callout instruction that predates the four box treatments
         globalThis.fetch = originalFetch
     }
 
-    const userPrompt = requests[0].messages[1].content
-    assert.doesNotMatch(userPrompt, /at most one per section/i)
-    assert.match(userPrompt, /\[!summary\], \[!evidence\], \[!finding\], \[!recommendation\] or \[!opinion\]/)
+    const systemPrompt = requests[0].messages[0].content
+    assert.doesNotMatch(systemPrompt, /at most one per section/i)
+    assert.match(systemPrompt, /\[!summary\], \[!evidence\], \[!finding\], \[!recommendation\] or \[!opinion\]/)
     // The style-specific rules ride on the system prompt, so the saved template cannot override them.
-    assert.match(requests[0].messages[0].content, /\[!finding\] for a clinical determination/)
+    assert.match(systemPrompt, /\[!finding\] for a clinical determination/)
 })
 
 test('a saved prompt length ceiling cannot shorten a section below its target', async () => {
@@ -804,4 +823,346 @@ test('a generated draft carries the identity values into the detail table withou
     assert.match(draft.markdown, /^\| Primary disability \| Myotonic Dystrophy Type 1 \|$/m)
     // The identity block is the practice's own record; it must not be handed to the model as prompt text.
     assert.doesNotMatch(JSON.stringify(requests), /431874971/)
+})
+
+/** Collects the requests the writer makes and answers every one with the same body. */
+async function captureSectionRequests({ reportTypeConfig, reportStyle = '', builderFormData = null } = {}) {
+    const originalFetch = globalThis.fetch
+    const requests = []
+
+    globalThis.fetch = async (_url, options) => {
+        requests.push(JSON.parse(options.body))
+        return {
+            ok: true,
+            json: async () => ({ choices: [{ message: { content: 'Evidence-led draft.' } }] }),
+        }
+    }
+
+    try {
+        await generateFcaReportDraft({
+            patientName: 'Test Participant',
+            domain: 'example',
+            notes: 'Participant reports reduced endurance for community outings.',
+            transcripts: [],
+            additionalContext: '',
+            builderFormData: builderFormData || (reportStyle ? { reportStyle } : null),
+            provider: 'openai',
+            apiKey: 'test-key',
+            jobId: 21,
+            reportTypeConfig,
+        })
+    } finally {
+        globalThis.fetch = originalFetch
+    }
+
+    return requests
+}
+
+test('a saved user prompt template is ignored: only the voice block is editable', async () => {
+    const requests = await captureSectionRequests({
+        reportTypeConfig: {
+            fcaPromptConfig: {
+                systemPromptTemplate: 'You are an expert occupational therapist who writes for Example Practice.',
+                userPromptTemplate: 'UNIQUE-LEGACY-USER-TEMPLATE for {{SECTION_TITLE}}',
+            },
+        },
+    })
+
+    assert.doesNotMatch(JSON.stringify(requests), /UNIQUE-LEGACY-USER-TEMPLATE/)
+    assert.match(requests[0].messages[0].content, /Example Practice/)
+})
+
+test('the system message is identical across every section so a provider can cache it', async () => {
+    const requests = await captureSectionRequests()
+
+    assert.equal(requests.length, FCA_REPORT_SECTIONS.length)
+    const systemMessages = new Set(requests.map((request) => request.messages[0].content))
+    assert.equal(systemMessages.size, 1)
+})
+
+test('each section states its own word target and table shape, and the cover-page rule once', async () => {
+    const requests = await captureSectionRequests()
+
+    const userMessageFor = (title) => {
+        const request = requests.find((item) => String(item.messages[1].content).includes(`Section: ${title}`))
+        assert.ok(request, `expected a prompt for ${title}`)
+        return request.messages[1].content
+    }
+
+    assert.match(userMessageFor('Recommendations and Funding Rationale'), /Support \| Frequency or hours \| Functional impact \| Reasonable and necessary rationale/)
+    assert.match(userMessageFor('Assessment Findings and Clinical Interpretation'), /Measure \| Tool or method \| Result or baseline/)
+    assert.match(userMessageFor('Executive Summary'), /prose only\. Do not use a table/)
+    assert.doesNotMatch(userMessageFor('Executive Summary'), /Measure \| Tool or method/)
+
+    for (const request of requests) {
+        const combined = `${request.messages[0].content}\n${request.messages[1].content}`
+        assert.equal((combined.match(/cover page/gi) || []).length, 1)
+        assert.match(combined, /Length: aim for about \d+ words/)
+    }
+})
+
+test('section prompts carry one authoritative fact sheet and explicit pronouns', () => {
+    const messages = buildFcaSectionMessages({
+        section: FCA_REPORT_SECTIONS.find((item) => item.id === 'referral-purpose'),
+        minWords: 300,
+        evidenceLines: ['[Evidence source: clinical notes] Current support is recorded.'],
+        canonicalFactSheet: '[Canonical fact: support-hours] Current support hours: 6 hours per day.',
+        participantPronouns: 'she/her',
+        style: 'standard',
+    })
+
+    assert.match(messages.user, /authoritative for this report/)
+    assert.match(messages.user, /6 hours per day/)
+    assert.match(messages.user, /Participant pronouns: she\/her/)
+})
+
+test('the prompt preview shows the composed prompt a section is written from', () => {
+    const preview = buildFcaPromptPreview({
+        promptConfig: {},
+        sectionId: 'recommendations-funding',
+        reportStyle: 'standard',
+    })
+
+    assert.equal(preview.sectionId, 'recommendations-funding')
+    assert.equal(preview.reportStyle, 'standard')
+    assert.match(preview.system, /Report hierarchy/)
+    assert.match(preview.user, /Section: Recommendations and Funding Rationale/)
+    assert.match(preview.user, /Length: aim for about 780 words/)
+    assert.match(preview.user, /Support \| Frequency or hours \| Functional impact \| Reasonable and necessary rationale/)
+    assert.equal(preview.user.includes('Report hierarchy'), false, 'rules that belong on the system message stay there')
+})
+
+test('the finished draft keeps every section so one can be revised later', async () => {
+    const originalFetch = globalThis.fetch
+    globalThis.fetch = async () => ({
+        ok: true,
+        json: async () => ({ choices: [{ message: { content: 'Evidence-led draft.' } }] }),
+    })
+
+    let draft = null
+    try {
+        draft = await generateFcaReportDraft({
+            patientName: 'Justin McAdam',
+            domain: 'example',
+            notes: 'Justin requires assistance with showering.',
+            transcripts: [],
+            additionalContext: '',
+            builderFormData: { participantIdentity: { participantName: 'Justin McAdam' } },
+            provider: 'openai',
+            apiKey: 'test-key',
+            jobId: 31,
+        })
+    } finally {
+        globalThis.fetch = originalFetch
+    }
+
+    const drafts = draft.meta.sectionDrafts
+    assert.equal(drafts.length, FCA_REPORT_SECTIONS.length)
+
+    const summary = drafts.find((item) => item.id === 'executive-summary')
+    assert.ok(summary, 'expected the executive summary draft')
+    assert.ok(summary.content.length > 0)
+    assert.equal(summary.targetWords, 800)
+    assert.ok(summary.words > 0)
+
+    // The drafts are what the model wrote, so they stay de-identified; names arrive at compose time.
+    assert.doesNotMatch(JSON.stringify(drafts), /Justin McAdam/)
+})
+
+test('normalises one report\'s context, dropping empty fields and capping its notes', () => {
+    const context = normalizeFcaReportContext({
+        voiceOverride: '  A voice for this report.  ',
+        sectionNotes: { 'executive-summary': '  Lead with the FIM total.  ', blank: '   ' },
+        sectionMinWords: { 'executive-summary': '620', ignored: '0' },
+        extraStems: { 'executive-summary': [' Report stem. '] },
+    })
+
+    assert.equal(context.voiceOverride, 'A voice for this report.')
+    assert.deepEqual(context.sectionNotes, { 'executive-summary': 'Lead with the FIM total.' })
+    assert.deepEqual(context.sectionMinWords, { 'executive-summary': 620 })
+    assert.deepEqual(context.extraStems['executive-summary'].map((stem) => stem.text), ['Report stem.'])
+
+    assert.equal(normalizeFcaReportContext({}), null)
+    assert.equal(normalizeFcaReportContext({ sectionNotes: { 'executive-summary': '  ' } }), null)
+    assert.equal(normalizeFcaReportContext({ voiceOverride: 'x'.repeat(5000) }).voiceOverride.length, 4000)
+})
+
+test('report context overrides the practice prompt for that report only', async () => {
+    const requests = await captureSectionRequests({
+        reportTypeConfig: {
+            fcaPromptConfig: { systemPromptTemplate: 'Practice voice for every report.' },
+        },
+        builderFormData: {
+            fcaReportContext: {
+                voiceOverride: 'Voice written for this report.',
+                sectionNotes: { 'recommendations-funding': 'Lead with the FIM total and the recorded hours.' },
+                sectionMinWords: { 'recommendations-funding': 500 },
+                extraStems: { 'executive-summary': ['Report-specific executive stem.'] },
+            },
+        },
+    })
+
+    const userMessageFor = (title) => {
+        const request = requests.find((item) => String(item.messages[1].content).includes(`Section: ${title}`))
+        assert.ok(request, `expected a prompt for ${title}`)
+        return request.messages[1].content
+    }
+
+    for (const request of requests) {
+        assert.match(request.messages[0].content, /Voice written for this report\./)
+        assert.doesNotMatch(request.messages[0].content, /Practice voice for every report\./)
+    }
+
+    const funding = userMessageFor('Recommendations and Funding Rationale')
+    assert.match(funding, /Clinician direction for this section/)
+    assert.match(funding, /Lead with the FIM total and the recorded hours\./)
+    assert.match(funding, /aim for about 500 words/)
+
+    assert.match(userMessageFor('Executive Summary'), /Report-specific executive stem\./)
+    // A note for one section is not sent to the others.
+    assert.doesNotMatch(userMessageFor('Referral Context and Report Purpose'), /Lead with the FIM total/)
+})
+
+test('the draft records which report-level changes shaped it', async () => {
+    const originalFetch = globalThis.fetch
+    globalThis.fetch = async () => ({
+        ok: true,
+        json: async () => ({ choices: [{ message: { content: 'Evidence-led draft.' } }] }),
+    })
+
+    let draft = null
+    try {
+        draft = await generateFcaReportDraft({
+            patientName: 'Test Participant',
+            domain: 'example',
+            notes: 'Participant reports reduced endurance for community outings.',
+            transcripts: [],
+            additionalContext: '',
+            builderFormData: {
+                fcaReportContext: {
+                    sectionNotes: { 'executive-summary': 'Lead with the total.' },
+                    extraStems: { 'executive-summary': ['A report stem.'] },
+                },
+            },
+            provider: 'openai',
+            apiKey: 'test-key',
+            jobId: 41,
+        })
+    } finally {
+        globalThis.fetch = originalFetch
+    }
+
+    assert.deepEqual(draft.meta.reportContext, {
+        voiceOverride: false,
+        sectionNotes: ['executive-summary'],
+        sectionMinWords: [],
+        extraStems: ['executive-summary'],
+    })
+})
+
+test('the preview reflects the report context the builder holds', () => {
+    const preview = buildFcaPromptPreview({
+        promptConfig: { systemPromptTemplate: 'Practice voice.' },
+        reportContext: {
+            voiceOverride: 'Preview voice.',
+            sectionNotes: { 'recommendations-funding': 'Keep it to the supported hours.' },
+            sectionMinWords: { 'recommendations-funding': 420 },
+        },
+        sectionId: 'recommendations-funding',
+        reportStyle: 'standard',
+    })
+
+    assert.match(preview.system, /Preview voice\./)
+    assert.match(preview.user, /Keep it to the supported hours\./)
+    assert.match(preview.user, /aim for about 420 words/)
+    assert.equal(preview.minWords, 420)
+})
+
+test('a per-section direction note is de-identified before it reaches the model', async () => {
+    const requests = await captureSectionRequests({
+        builderFormData: {
+            participantIdentity: { participantName: 'Justin McAdam' },
+            fcaReportContext: {
+                sectionNotes: { 'recommendations-funding': 'Justin McAdam disputes the recorded carer hours.' },
+            },
+        },
+    })
+
+    const userPrompt = requests.find((item) => String(item.messages[1].content).includes('Section: Recommendations and Funding Rationale'))
+        ?.messages[1].content || ''
+
+    assert.match(userPrompt, /Clinician direction for this section/)
+    assert.match(userPrompt, /disputes the recorded carer hours/)
+    assert.doesNotMatch(JSON.stringify(requests), /Justin McAdam/)
+})
+
+test('linked score sheets reach the measuring sections, the summary and the appendix', async () => {
+    const requests = await captureSectionRequests({
+        builderFormData: {
+            assessmentSheets: [
+                {
+                    instrument: 'WHODAS 2.0',
+                    source: 'WHODAS 2.0 draft, 6 Aug 2026',
+                    content: 'Domain 1 Cognition: 3\nDomain 2 Mobility: 4\nTotal: 34/48',
+                },
+            ],
+        },
+    })
+
+    const userMessageFor = (title) => {
+        const request = requests.find((item) => String(item.messages[1].content).includes(`Section: ${title}`))
+        assert.ok(request, `expected a prompt for ${title}`)
+        return request.messages[1].content
+    }
+
+    assert.match(userMessageFor('Assessment Findings and Clinical Interpretation'), /WHODAS 2\.0 score sheet/)
+    assert.match(userMessageFor('Executive Summary'), /Domain 2 Mobility: 4/)
+    // A section that does not interpret measures is left alone.
+    assert.doesNotMatch(userMessageFor('Referral Context and Report Purpose'), /WHODAS 2\.0 score sheet/)
+})
+
+test('the appendix reproduces each score sheet after the body', () => {
+    const markdown = composeReport({
+        patientName: 'Sarah Chen',
+        domain: 'example',
+        practiceName: 'Example Practice',
+        jobId: '58',
+        sectionDrafts: [{ id: 'executive-summary', title: 'Executive Summary', content: 'A short summary.' }],
+        assessmentSheets: [
+            { instrument: 'WHODAS 2.0', source: 'WHODAS 2.0 draft', content: 'Total: 34/48' },
+            { instrument: 'FIM', source: 'fim-scores.pdf', content: 'Motor subtotal 62/91' },
+        ],
+    })
+
+    assert.match(markdown, /^## Appendix A\. WHODAS 2\.0 score sheet$/m)
+    assert.match(markdown, /^Source: WHODAS 2\.0 draft$/m)
+    assert.match(markdown, /^Total: 34\/48$/m)
+    assert.match(markdown, /^## Appendix B\. FIM score sheet$/m)
+    assert.match(markdown, /^Motor subtotal 62\/91$/m)
+    // The appendix comes after the numbered body.
+    assert.ok(markdown.indexOf('## 1. Executive Summary') < markdown.indexOf('## Appendix A.'))
+})
+
+test('a linked score sheet is de-identified for the model but kept verbatim in the appendix', async () => {
+    const requests = await captureSectionRequests({
+        builderFormData: {
+            participantIdentity: { participantName: 'Justin McAdam' },
+            assessmentSheets: [
+                { instrument: 'FIM', source: 'fim-scores.pdf', content: 'Justin McAdam: motor subtotal 62/91' },
+            ],
+        },
+    })
+
+    assert.doesNotMatch(JSON.stringify(requests), /Justin McAdam/)
+
+    const markdown = composeReport({
+        patientName: 'Justin McAdam',
+        domain: 'example',
+        practiceName: 'Example Practice',
+        jobId: '59',
+        sectionDrafts: [{ id: 'executive-summary', title: 'Executive Summary', content: 'Summary.' }],
+        assessmentSheets: [{ instrument: 'FIM', source: 'fim-scores.pdf', content: 'Justin McAdam: motor subtotal 62/91' }],
+    })
+
+    assert.match(markdown, /Justin McAdam: motor subtotal 62\/91/)
 })

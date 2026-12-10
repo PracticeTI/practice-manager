@@ -1,8 +1,7 @@
 'use client'
 
 import { ArrowDown } from 'lucide-react'
-import ReactMarkdown from 'react-markdown'
-import remarkGfm from 'remark-gfm'
+import AssessmentMarkdownPreview from '@/admin-ui/components/AssessmentMarkdownPreview'
 import { formatMicrophonePermissionLabel } from './patientMedia'
 import { describeSummaryStyleLabel } from './patientPageConfig'
 import { TranscriptRowsDisplay } from './PatientPageParts'
@@ -10,31 +9,8 @@ import { formatDraftTimestamp } from './patientUtils'
 
 const ASSESSMENT_SUMMARY_STYLES = new Set(['cans-draft', 'fim-draft', 'whodas-draft'])
 
-const ASSESSMENT_MARKDOWN_COMPONENTS = {
-    h1: ({ children }) => <h1 className="mt-5 text-xl font-bold text-gray-900 first:mt-0">{children}</h1>,
-    h2: ({ children }) => <h2 className="mt-5 border-b border-gray-200 pb-1 text-lg font-bold text-gray-900 first:mt-0">{children}</h2>,
-    h3: ({ children }) => <h3 className="mt-4 text-base font-semibold text-gray-900 first:mt-0">{children}</h3>,
-    p: ({ children }) => <p className="mt-2 text-sm leading-6 text-gray-800 first:mt-0">{children}</p>,
-    ul: ({ children }) => <ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-gray-800">{children}</ul>,
-    ol: ({ children }) => <ol className="mt-2 list-decimal space-y-1 pl-5 text-sm text-gray-800">{children}</ol>,
-    table: ({ children }) => (
-        <div className="mt-3 overflow-x-auto">
-            <table className="w-full border-collapse border border-gray-300 text-sm text-gray-800">{children}</table>
-        </div>
-    ),
-    thead: ({ children }) => <thead className="bg-gray-100">{children}</thead>,
-    th: ({ children }) => <th className="border border-gray-300 px-3 py-2 text-left font-semibold align-top">{children}</th>,
-    td: ({ children }) => <td className="border border-gray-300 px-3 py-2 align-top">{children}</td>,
-}
-
 function AssessmentSummaryContent({ text }) {
-    return (
-        <div className="mt-3">
-            <ReactMarkdown remarkPlugins={[remarkGfm]} components={ASSESSMENT_MARKDOWN_COMPONENTS}>
-                {String(text || '')}
-            </ReactMarkdown>
-        </div>
-    )
+    return <AssessmentMarkdownPreview text={text} className="mt-3" />
 }
 
 export default function PatientTranscriptsTab({

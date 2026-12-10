@@ -45,6 +45,14 @@ export function isNumberedSectionHeading(value) {
     return /^\d{1,2}[.)]\s+\S/.test(String(value || '').trim())
 }
 
+/**
+ * Level-two headings are report sections. They always open on a new page in both renderers;
+ * level-three headings remain topic subsections inside the current section.
+ */
+export function isReportSectionHeading(level, value) {
+    return Number(level) === 2 && Boolean(String(value || '').trim())
+}
+
 /** Whether an HTML element is a page-break marker (directly or as a wrapper's only element). */
 export function isReportPageBreakElement(node) {
     if (!node || node.nodeType !== 1) return false

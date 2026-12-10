@@ -58,6 +58,21 @@ function readPatientAgents(metadata) {
     return agents && typeof agents === 'object' && !Array.isArray(agents) ? agents : {}
 }
 
+/**
+ * Which metadata key holds this participant's agent toggles.
+ *
+ * Records written before the rename keep their agents under `agents`; writing `patientAgents`
+ * beside them would hide every agent the older record does not repeat, so the key already in use
+ * wins.
+ */
+export function resolvePatientAgentsKey(metadata) {
+    const source = metadata && typeof metadata === 'object' && !Array.isArray(metadata) ? metadata : {}
+    const isObject = (value) => Boolean(value) && typeof value === 'object' && !Array.isArray(value)
+    if (isObject(source.patientAgents)) return 'patientAgents'
+    if (isObject(source.agents)) return 'agents'
+    return 'patientAgents'
+}
+
 export function isAssessmentSummariserEnabled(metadata, agentKey) {
     const agents = readPatientAgents(metadata)
     const snakeKey = String(agentKey || '').replace(/[A-Z]/g, (letter) => `_${letter.toLowerCase()}`)
@@ -195,6 +210,8 @@ export async function enqueueAssessmentSummaryJobs({
     transcriptionId = null,
     eventType = 'assessment_summariser_enabled',
     source = 'one:assessment-agent-toggle',
+    forceRedraft = false,
+    templateId = '',
 }) {
     const agents = readPatientAgents(metadata)
     let queuedCount = 0
@@ -258,9 +275,12 @@ export async function enqueueAssessmentSummaryJobs({
             transcriptionId: row.transcription_id,
             eventType,
             source,
+            forceRedraft,
             scribeConfig: {
                 summaryStyle,
-                templateId: String(configSource.templateId || '').trim(),
+                // A template chosen for this request (the practice default the clinician just
+                // linked) wins over whatever the participant's agent config holds.
+                templateId: String(templateId || configSource.templateId || '').trim(),
                 transcriptId: String(row.transcription_id),
             },
         })

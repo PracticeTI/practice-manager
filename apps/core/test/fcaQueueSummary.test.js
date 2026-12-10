@@ -54,3 +54,25 @@ test('defaults to the standard style when none is chosen', () => {
     assert.equal(summary.styleLabel, 'Standard')
     assert.equal(summary.steeringApplied, false)
 })
+
+test('names the linked score sheets in the evidence the review step reports', () => {
+    const summary = buildFcaQueueSummary({
+        patientName: 'Alex Example',
+        formData: {
+            assessmentSheets: [
+                { instrument: 'WHODAS 2.0', content: 'score sheet' },
+                { instrument: 'CANS', content: 'score sheet' },
+                { instrument: '', content: 'ignored' },
+            ],
+        },
+        sectionPlan: [],
+    })
+
+    assert.equal(summary.evidenceItems.includes('WHODAS 2.0, CANS score sheets in the appendix'), true)
+})
+
+test('omits score sheets from the evidence when none are linked', () => {
+    const summary = buildFcaQueueSummary({ patientName: 'Alex Example', formData: { assessmentSheets: [] }, sectionPlan: [] })
+
+    assert.equal(summary.evidenceItems.some((item) => item.includes('score sheet')), false)
+})

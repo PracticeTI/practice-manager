@@ -1,6 +1,8 @@
 import { enqueueScribeTask } from '@/lib/serviceClient'
 import { TEMPLATE_LIBRARY_ID_PREFIX } from '@/lib/templateLibrary'
 import { listTemplateLibraryTemplates } from '@/lib/templateLibraryServer'
+import { resolveAssessmentTemplateId as resolveSharedAssessmentTemplateId } from '@/lib/assessmentTemplates'
+import { readAssessmentTemplatesForDomain } from '@/lib/reportSettingsStore'
 import { missingTables, runOptionalDdl } from './pgOptionalDdl.js'
 
 const DEFAULT_SCRIBE_QUEUE_TABLE = 'patient_transcript_scribe_jobs'
@@ -84,30 +86,45 @@ function normalizeDelaySeconds(value) {
     return Math.max(0, Math.floor(parsed))
 }
 
-function resolveAssessmentTemplateId(scribeConfig, metadata) {
-    const explicit = String(scribeConfig?.templateId || '').trim()
-    if (explicit) return explicit
-
-    const style = String(scribeConfig?.summaryStyle || '').trim().toLowerCase()
-    const configKey = ASSESSMENT_STYLE_CONFIG_KEYS[style]
-    const patientAgents = metadata?.patientAgents && typeof metadata.patientAgents === 'object' && !Array.isArray(metadata.patientAgents)
-        ? metadata.patientAgents
-        : {}
-    return configKey
-        ? String(patientAgents?.[configKey]?.templateId || '').trim()
-        : ''
+/** The drafter's patient-agent config key for a summary style, e.g. `fim-draft` -> `fimBuilder`. */
+export function resolveAssessmentAgentKey(summaryStyle) {
+    const configKey = ASSESSMENT_STYLE_CONFIG_KEYS[String(summaryStyle || '').trim().toLowerCase()]
+    return configKey ? configKey.replace(/Config$/, '') : ''
 }
 
+function resolveAssessmentTemplateId(scribeConfig, metadata, practiceDefaults) {
+    const style = String(scribeConfig?.summaryStyle || '').trim().toLowerCase()
+    return resolveSharedAssessmentTemplateId({
+        explicit: scribeConfig?.templateId,
+        agentKey: resolveAssessmentAgentKey(style),
+        patientAgents: metadata?.patientAgents,
+        practiceDefaults,
+    })
+}
+
+/**
+ * Freezes the template a draft will be filled into onto the job.
+ *
+ * The template is resolved from the participant's own link, then the practice default, so a
+ * drafter asked for from the report builder fills the same instrument every other participant
+ * uses instead of an empty heading set.
+ */
 export async function attachAssessmentTemplateSnapshot(
     domain,
     scribeConfig,
     metadata,
-    loadLibraryTemplates = listTemplateLibraryTemplates
+    loadLibraryTemplates = listTemplateLibraryTemplates,
+    loadPracticeDefaults = readAssessmentTemplatesForDomain
 ) {
     const config = scribeConfig && typeof scribeConfig === 'object' && !Array.isArray(scribeConfig)
         ? { ...scribeConfig }
         : {}
-    const templateId = resolveAssessmentTemplateId(config, metadata)
+    const style = String(config.summaryStyle || '').trim().toLowerCase()
+    // Only assessment styles can carry a template, so other summaries skip the settings read.
+    const practiceDefaults = ASSESSMENT_STYLE_CONFIG_KEYS[style]
+        ? await loadPracticeDefaults(domain).catch(() => ({}))
+        : {}
+    const templateId = resolveAssessmentTemplateId(config, metadata, practiceDefaults)
     if (!templateId.startsWith(TEMPLATE_LIBRARY_ID_PREFIX)) return config
 
     const templates = await loadLibraryTemplates(domain)
@@ -161,6 +178,7 @@ async function enqueuePatientScribeJobLocalFallback({
     transcriptionId,
     delaySeconds,
     scribeConfig,
+    forceRedraft = false,
 }) {
     const table = resolveScribeQueueTableName()
     await ensureLocalScribeQueueTable(connection, dbType, table)
@@ -173,7 +191,8 @@ async function enqueuePatientScribeJobLocalFallback({
         metadata,
         transcriptionId: transcriptionId || null,
         scribeConfig: scribeConfig && typeof scribeConfig === 'object' ? scribeConfig : undefined,
-        source: String(source || 'one:scribe') + ':local-db-fallback'
+        source: String(source || 'one:scribe') + ':local-db-fallback',
+        ...(forceRedraft ? { forceRedraft: true } : {})
     }
 
     const result = await connection.query(
@@ -243,6 +262,9 @@ export async function enqueuePatientScribeJob({
     transcriptionId = null,
     delaySeconds = 0,
     scribeConfig = null,
+    // A clinician asking for another draft overrides the worker's "already generated" short
+    // circuit, which otherwise makes an explicit re-request a silent no-op.
+    forceRedraft = false,
 }) {
     const queuedScribeConfig = await attachAssessmentTemplateSnapshot(domain, scribeConfig, metadata)
     let upstreamResult = null
@@ -262,7 +284,8 @@ export async function enqueuePatientScribeJob({
                 metadata,
                 transcriptionId,
                 scribeConfig: queuedScribeConfig,
-                source
+                source,
+                ...(forceRedraft ? { forceRedraft: true } : {})
             }
         })
     } catch (error) {
@@ -289,6 +312,7 @@ export async function enqueuePatientScribeJob({
         transcriptionId,
         delaySeconds,
         scribeConfig: queuedScribeConfig,
+        forceRedraft,
     })
 
     if (!fallbackResult?.success && fallbackResult?.queued !== true) {

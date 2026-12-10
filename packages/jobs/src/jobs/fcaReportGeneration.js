@@ -1,8 +1,14 @@
-import { FCA_LANGUAGE_MANIFEST } from './fcaLanguageManifest.js'
+import { FCA_LANGUAGE_MANIFEST, normalizeFcaLanguageManifestOverride, resolveFcaLanguageManifest } from './fcaLanguageManifest.js'
+import { FCA_USER_PROMPT_TEMPLATE_DEFAULT, FCA_VOICE_PROMPT_DEFAULT } from './fcaPromptDefaults.js'
 import { resolveFcaReferenceGuidance, FCA_REFERENCE_GUIDANCE_TEXT, FCA_REFERENCE_SOURCES } from './fcaReferenceGuidance.js'
 import { resolveAnalystCapturedDocumentIds, suppressAnalystScopedAttachments } from './fcaAnalysisScope.js'
 import { deidentifyLlmText, restoreIdentityInText } from '../privacy/index.js'
 import { requestChatCompletion, isUnsupportedChatProvider, resolveChatApiKey, resolveChatProviderLabel } from './chatModelRequest.js'
+import {
+    buildFcaCanonicalFactSheet,
+    formatFcaCanonicalFactSheet,
+    runFcaCanonicalFactQa,
+} from './fcaCanonicalFacts.js'
 
 export const FCA_REPORT_BLUEPRINT = [
     {
@@ -228,6 +234,140 @@ function scaleWordsForStyle(words, multiplier) {
     return Math.round((base * factor) / 10) * 10
 }
 
+/** Cap on one linked score sheet, and on how many can ride with a report. */
+export const FCA_ASSESSMENT_SHEET_MAX_CHARS = 8000
+export const FCA_ASSESSMENT_SHEET_LIMIT = 3
+
+/**
+ * Sections that are given the linked assessment score sheets.
+ *
+ * The sheets are quoting material, not narrative evidence, so they are handed to the sections that
+ * interpret measures and to the executive summary - which may be the only part a planner reads.
+ */
+export const FCA_ASSESSMENT_SHEET_SECTIONS = [
+    'standardised-assessment-summary',
+    'goals-outcomes',
+    'current-functioning',
+]
+
+/**
+ * The standardised assessment score sheets linked to a report (WHODAS 2.0, CANS, FIM).
+ *
+ * Each sheet is either an assessment draft produced for the participant or a file from their record.
+ * They are reproduced in the appendix and given to the sections that interpret measures.
+ */
+export function normalizeFcaAssessmentSheets(input) {
+    if (!Array.isArray(input)) return []
+
+    const sheets = []
+    for (const item of input) {
+        if (!item || typeof item !== 'object' || Array.isArray(item)) continue
+
+        const instrument = normalizeText(item.instrument, 40).trim()
+        const content = normalizeText(item.content, FCA_ASSESSMENT_SHEET_MAX_CHARS).trim()
+        if (!instrument || !content) continue
+
+        sheets.push({
+            instrument,
+            source: normalizeText(item.source, 120).trim(),
+            content,
+        })
+        if (sheets.length >= FCA_ASSESSMENT_SHEET_LIMIT) break
+    }
+
+    return sheets
+}
+
+/** The score sheets as a prompt block; empty when none are linked. */
+function buildAssessmentEvidenceBlock(sheets) {
+    if (!Array.isArray(sheets) || sheets.length === 0) return ''
+
+    const body = sheets
+        .map((sheet) => [
+            `${sheet.instrument} score sheet${sheet.source ? ` (${sheet.source})` : ''}:`,
+            sheet.content,
+        ].join('\n'))
+        .join('\n\n')
+
+    return [
+        'Standardised assessment score sheets supplied by the clinician. Quote the recorded scores, levels and totals exactly, and never infer or complete a missing item:',
+        body,
+    ].join('\n\n')
+}
+
+/** Cap on one per-section direction note, so one field cannot flood a section prompt. */
+export const FCA_REPORT_CONTEXT_NOTE_MAX_CHARS = 800
+
+/**
+ * Practitioner changes that apply to one report only.
+ *
+ * These travel in the builder form data and are merged over the practice's report settings at
+ * generation time: a report-specific voice, per-section direction, per-section word targets and
+ * extra stems. They never change the practice defaults - promoting them is a separate, explicit
+ * action - so one report cannot silently rewrite another's rules.
+ */
+export function normalizeFcaReportContext(input) {
+    if (!input || typeof input !== 'object' || Array.isArray(input)) return null
+
+    const voiceOverride = normalizeText(input.voiceOverride, 4000).trim()
+
+    const sectionNotes = {}
+    if (input.sectionNotes && typeof input.sectionNotes === 'object' && !Array.isArray(input.sectionNotes)) {
+        for (const [sectionId, value] of Object.entries(input.sectionNotes)) {
+            const key = String(sectionId || '').trim()
+            const note = normalizeText(value, FCA_REPORT_CONTEXT_NOTE_MAX_CHARS).trim()
+            if (key && note) sectionNotes[key] = note
+        }
+    }
+
+    const sectionMinWords = {}
+    if (input.sectionMinWords && typeof input.sectionMinWords === 'object' && !Array.isArray(input.sectionMinWords)) {
+        for (const [sectionId, value] of Object.entries(input.sectionMinWords)) {
+            const key = String(sectionId || '').trim()
+            const parsed = Number.parseInt(String(value ?? '').trim(), 10)
+            if (key && Number.isFinite(parsed) && parsed > 0) sectionMinWords[key] = parsed
+        }
+    }
+
+    const extraStems = normalizeFcaLanguageManifestOverride({ sections: input.extraStems })?.sections || {}
+
+    if (
+        !voiceOverride
+        && Object.keys(sectionNotes).length === 0
+        && Object.keys(sectionMinWords).length === 0
+        && Object.keys(extraStems).length === 0
+    ) {
+        return null
+    }
+
+    return { voiceOverride, sectionNotes, sectionMinWords, extraStems }
+}
+
+/**
+ * The practice's prompt config with this report's context applied.
+ *
+ * Stems are not merged here: they are resolved with the manifest, because a report may add stems to
+ * a section the practice has not overridden.
+ */
+function mergeReportContextIntoPromptConfig(promptConfig, reportContext) {
+    const base = promptConfig && typeof promptConfig === 'object' && !Array.isArray(promptConfig) ? promptConfig : {}
+    if (!reportContext) return base
+
+    const merged = { ...base }
+    if (reportContext.voiceOverride) {
+        merged.systemPromptTemplate = reportContext.voiceOverride
+    }
+    if (Object.keys(reportContext.sectionMinWords).length > 0) {
+        merged.sectionMinWords = {
+            ...(base.sectionMinWords && typeof base.sectionMinWords === 'object' && !Array.isArray(base.sectionMinWords)
+                ? base.sectionMinWords
+                : {}),
+            ...reportContext.sectionMinWords,
+        }
+    }
+    return merged
+}
+
 /**
  * Clinician steering notes from the builder's final step.
  *
@@ -330,22 +470,11 @@ const FCA_ANALYST_SUPPORT_LINE_PATTERN = new RegExp(
     + `(?:${FCA_SUPPORT_RECOMMENDED_LABEL}|${FCA_SUPPORT_ADDRESSED_LABEL}):`
 )
 
-const FCA_OPENAI_SYSTEM_PROMPT_TEMPLATE_DEFAULT = [
-    'You are an expert occupational therapist writing FCA report sections for NDIS plan review.',
-    'Use only the supplied participant evidence; approved language stems are loose style guidance, never facts.',
-    'Do not invent diagnoses, scores, dates, medications, incidents, support hours, or assessment findings.',
-    'Write in professional Australian clinical English: specific, measured, readable, and grounded in real-world function.',
-    'Aim for about {{MIN_WORDS}} words, but evidence takes priority over length; never pad or repeat content to reach a target.',
-    'The report shell supplies the cover page and starts every numbered section on a new A4 page. Do not add a cover page, a second title, page-break markup, or a horizontal rule yourself.',
-].join(' ')
 
+// Stable for every section of a report, so providers that cache a prompt prefix can cache it.
 const FCA_OPENAI_SYSTEM_QUALITY_GUIDANCE = [
-    'Follow a clear report hierarchy: keep the supplied section title as the section heading, use the supplied topic headings as level-three markdown headings, and use short lists or compact tables when they make evidence easier to scan.',
+    'Report hierarchy: the assembler writes the section title, so never write it yourself. Use the supplied topic headings as level-three markdown headings, and add no heading for a topic the evidence does not support.',
     'For the executive summary, format the opening recommendation as a short standalone paragraph, then group key findings under concise subheadings instead of writing one uninterrupted block of prose.',
-    'Evidence takes priority over word targets. Never pad or repeat content to reach a minimum.',
-    'Attribute direct observation, reported information, and clinical-record findings only when the supplied evidence identifies the source.',
-    'Use first person only for the assessing OT\'s actions or observations when the evidence confirms them.',
-    'The report template supplies the cover page. Every numbered section starts on a new A4 page; the report assembler inserts that break, so never add page-break markup, horizontal rules, or a repeated title yourself.',
 ].join(' ')
 
 /**
@@ -366,7 +495,7 @@ const FCA_CALLOUT_GUIDANCE_BY_STYLE = {
     ].join(' '),
     [FCA_REPORT_STYLE_EXTENDED]: [
         'Boxed callouts: match the box to the statement.',
-        'Use [!summary] for the short bold-labelled precis ("In short", "Summary") that closes a substantial section such as the executive summary, the risk assessment or a comparison of alternatives;',
+        'Use [!summary] only for the one report-level executive summary. Do not add "In short" or section-closing summary boxes to body sections;',
         '[!evidence] once, for the weight-of-evidence note; [!finding] for a clinical determination the reader must not miss, such as a restrictive-practice position or the carer\'s stated position;',
         '[!recommendation] for the funding request and [!opinion] for the closing clinical opinion.',
         'Spread the boxes through the report rather than forcing one into every section, never place two boxes together, and keep tables and lists outside them.',
@@ -382,27 +511,6 @@ export function buildFcaCalloutGuidance(styleInput) {
 function buildFcaQualityGuidance(styleInput) {
     return [FCA_OPENAI_SYSTEM_QUALITY_GUIDANCE, buildFcaCalloutGuidance(styleInput)].join(' ')
 }
-
-const FCA_OPENAI_USER_PROMPT_TEMPLATE_DEFAULT = [
-    'Section: {{SECTION_TITLE}}',
-    '',
-    'Participant: {{PATIENT_NAME}}',
-    '',
-    'Practice: {{PRACTICE_NAME}}',
-    '',
-    'Evidence:',
-    '- {{EVIDENCE_LINES_OR_NO_DIRECT_EVIDENCE}}',
-    '',
-    'Approved language stems (use only as loose style guidance; do not copy them verbatim):',
-    '- {{APPROVED_SNIPPETS_OR_NONE}}',
-    '',
-    'Output requirements: write a coherent, concrete clinical narrative that links each relevant functional impact to its practical support implication.',
-    'Attribute information only as specifically as the evidence permits. Do not describe a finding as directly observed, assessed by the author, reported by a family member, or documented by another clinician unless the evidence identifies that source.',
-    'For recommendations, clearly distinguish current supports from requested supports. State the exact hours, days, and schedule only when supplied; never calculate or infer a request from partial information.',
-    'Include a standardised measure only when the evidence names the instrument and provides its result. Preserve the recorded score, scale, date, and comparison exactly; do not infer missing scores or claim a measure was administered.',
-    'Use concise markdown subheadings when they help a reader locate distinct topics, and do not create a heading for a topic with no supporting evidence. Avoid repeating a fact in multiple sections, stock phrases, generic filler, template notices, and raw context or bullet dumps.',
-    'Layout: the template supplies the cover page and the report assembler starts every numbered section on a new A4 page. Do not add a cover page, duplicate title, page-break markup, or "---" separators to the section body.',
-].join('\n')
 
 function escapeRegExp(value) {
     return String(value || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
@@ -1022,25 +1130,32 @@ function validateManifest(manifest) {
     return true
 }
 
-function selectManifestSnippets({ sectionId, profileTags, maxSnippets = 2 }) {
-    if (!validateManifest(FCA_LANGUAGE_MANIFEST)) return []
+function selectManifestSnippets({ sectionId, profileTags, manifest = FCA_LANGUAGE_MANIFEST, maxSnippets = 2 }) {
+    if (!validateManifest(manifest)) return []
 
-    const candidates = Array.isArray(FCA_LANGUAGE_MANIFEST.sections?.[sectionId])
-        ? FCA_LANGUAGE_MANIFEST.sections[sectionId]
+    const candidates = Array.isArray(manifest.sections?.[sectionId])
+        ? manifest.sections[sectionId]
         : []
 
     if (candidates.length === 0) return []
 
     const tagsSet = new Set(Array.isArray(profileTags) ? profileTags : [])
-
-    return [...candidates]
+    const ranked = [...candidates]
         .map((item) => {
             const tags = Array.isArray(item?.tags) ? item.tags : []
             const overlap = tags.reduce((acc, tag) => (tagsSet.has(tag) ? acc + 1 : acc), 0)
             return { ...item, overlap }
         })
         .sort((a, b) => b.overlap - a.overlap)
-        .slice(0, maxSnippets)
+
+    // A stem written for this report is a deliberate instruction, so it keeps its place even when a
+    // standing stem happens to match more tags.
+    const preferred = ranked.filter((item) => item.reportContext).slice(0, maxSnippets)
+    const standing = ranked
+        .filter((item) => !item.reportContext)
+        .slice(0, Math.max(0, maxSnippets - preferred.length))
+
+    return [...preferred, ...standing]
         .map((item) => String(item.text || '').trim())
         .filter(Boolean)
 }
@@ -1275,30 +1390,28 @@ function stripLegacyCalloutGuidance(template) {
     )
 }
 
-function resolveFcaPromptTemplates(promptConfig) {
+/**
+ * The domain's voice block, with the directives earlier defaults put in it neutralised.
+ *
+ * Only the voice is editable now: length, markdown shape, table placement and layout are written by
+ * the worker and would otherwise be contradicted by a saved prompt. A saved `userPromptTemplate`
+ * from before that split is ignored, not merged, because it was almost entirely restated rules.
+ */
+function resolveFcaVoiceTemplate(promptConfig) {
     const source = promptConfig && typeof promptConfig === 'object' && !Array.isArray(promptConfig)
         ? promptConfig
         : {}
+    const saved = String(source.systemPromptTemplate || '').trim()
 
-    const systemPromptTemplate = stripLegacyLengthCeilings(
+    return stripLegacyLengthCeilings(
         stripLegacyCalloutGuidance(
-            (String(source.systemPromptTemplate || '').trim() || FCA_OPENAI_SYSTEM_PROMPT_TEMPLATE_DEFAULT)
+            (saved || FCA_VOICE_PROMPT_DEFAULT)
                 // Saved FCA settings may still carry the previous paragraph-only and hard minimum rules.
                 // Replace these legacy directives so they cannot override the evidence-first format.
                 .replace(/Return plain markdown paragraphs only\s*\(no heading\)\.?/gi, 'Use concise markdown subheadings where useful.')
                 .replace(/\bMinimum\s+(?:\{\{\s*MIN_WORDS\s*\}\}|\d+)\s+words\.?/gi, 'Aim for about {{MIN_WORDS}} words, but do not pad or repeat content.')
         )
     )
-    const userPromptTemplate = stripLegacyLengthCeilings(
-        stripLegacyCalloutGuidance(
-            String(source.userPromptTemplate || '').trim() || FCA_OPENAI_USER_PROMPT_TEMPLATE_DEFAULT
-        )
-    )
-
-    return {
-        systemPromptTemplate,
-        userPromptTemplate,
-    }
 }
 
 export function buildPromptGuardrails() {
@@ -1313,6 +1426,7 @@ export function buildPromptGuardrails() {
         'Distinguish direct observation from reported information. A source label identifies only the container, not who said or observed something. Attribute to the participant, their carer, a support worker, the assessing OT, or a clinical record only when the evidence text itself identifies that source. A clinical note does not automatically establish direct observation by the OT. Never invent assessment settings, dates, speakers, or observation.',
         'Avoid vague repeated lead-ins such as "the available information indicates" when the source is stated. Prefer precise phrasing such as "The clinical notes record...", "The participant reports...", or "The carer describes..." only when supported by the evidence.',
         'Use concrete examples and explain what assistance looks like in the task. State each finding once in its most relevant section; make the executive summary synthesize rather than repeat the body.',
+        'Do not create repeated "In short" summaries or an NDIS domains table inside each section. Keep one NDIS/domain overview in the report-level summary.',
         'For requested supports, separate the current package from the recommendation and use only exact hours, days, and schedules found in the evidence. For standardised assessments, include only explicitly supplied tools and results, with no inferred scores or comparisons.',
         'Do not add template notices, a second title, an unlabelled context dump, or recommendations unsupported by functional evidence.',
     ].join(' ')
@@ -1343,6 +1457,48 @@ function buildSectionStructureGuidance(section) {
 }
 
 /**
+ * Which sections carry a table, and which shape.
+ *
+ * Kept here rather than in a saved prompt so the permission and the shape can never disagree: the
+ * old default told the model to use tables "where they make evidence easier to scan" while a saved
+ * prompt banned them everywhere except two sections.
+ */
+const FCA_TABLE_SECTION_SHAPES = {
+    'standardised-assessment-summary': {
+        rule: 'Tables: a standardised assessment result, outcome measure or goal belongs in a table with the columns Measure | Tool or method | Result or baseline | Target | Timeframe | Review method. Write "Not reported" in a cell the evidence does not supply rather than leaving the measure out.',
+    },
+    'goals-outcomes': {
+        rule: 'Tables: a standardised assessment result, outcome measure or goal belongs in a table with the columns Measure | Tool or method | Result or baseline | Target | Timeframe | Review method. Write "Not reported" in a cell the evidence does not supply rather than leaving the goal out.',
+    },
+    'recommendations-funding': {
+        rule: 'Tables: the recommended supports belong in a table with the columns Support | Frequency or hours | Functional impact | Reasonable and necessary rationale. Introduce it with one short lead-in sentence and do not repeat its contents in the prose.',
+    },
+}
+
+function buildSectionTableGuidance(section) {
+    const shape = FCA_TABLE_SECTION_SHAPES[String(section?.id || '').trim()]
+    if (shape) return shape.rule
+    return 'Tables: this section is prose only. Do not use a table, and do not restate the list of recommended supports.'
+}
+
+/**
+ * The mechanical rules for one section, owned by the worker.
+ *
+ * They live in the user message rather than the system message so the system prompt stays identical
+ * across every section of a report (cacheable), while the word target and table shape vary per call.
+ */
+function buildFcaSectionRules({ section, minWords }) {
+    return [
+        `Length: aim for about ${minWords} words. Cover the evidence for this section fully and let the length follow the evidence; never pad, repeat or add filler to reach the target.`,
+        'Write a formal report section, not an essay: open with the substantive finding, then state the functional impact and the support implication once. No preamble, no scene-setting, no closing sentence that restates what was written, and do not repeat the section title.',
+        'Use the canonical fact sheet below as the single source of current facts. If another evidence line conflicts with it, do not reconcile silently or invent a compromise; describe the conflict only when it is clinically material.',
+        'Return plain markdown only, without the section title as a heading. Prefer paragraphs of two to four sentences, and use a bullet list only where a list is clearer than prose.',
+        buildSectionTableGuidance(section),
+        'Page layout: the report shell supplies the cover page and starts every numbered section on a new A4 page, so never add page-break markup, a repeated title or a horizontal rule yourself.',
+    ].join('\n')
+}
+
+/**
  * The token values a section prompt is built from.
  *
  * Exported so the prompt contract can be checked without a network call - in particular that the
@@ -1366,6 +1522,113 @@ export function buildFcaPromptTokens({ section, minWords, domain, practiceName, 
     }
 }
 
+/**
+ * The exact system and user messages one section is written from.
+ *
+ * Exported so the admin preview and the writer cannot drift, and so the prompt contract can be
+ * asserted without a network call. The caller supplies de-identified evidence and steering notes.
+ */
+export function buildFcaSectionMessages({
+    section,
+    minWords,
+    domain,
+    practiceName,
+    evidenceLines = [],
+    snippets = [],
+    sectionNote = '',
+    assessmentBlock = '',
+    referenceGuidanceText = '',
+    steeringNotes = '',
+    promptConfig,
+    style,
+    canonicalFactSheet = '',
+    participantPronouns = '',
+}) {
+    const tokens = buildFcaPromptTokens({ section, minWords, domain, practiceName, evidenceLines, snippets })
+
+    // Voice + the style-stable rules: identical for every section, so providers that cache a prompt
+    // prefix keep the whole system message cached across the report.
+    const system = [
+        applyPromptTemplate(resolveFcaVoiceTemplate(promptConfig), tokens).trim(),
+        buildFcaQualityGuidance(style),
+    ].filter(Boolean).join('\n\n')
+
+    // The NDIS reference and steering notes are appended rather than exposed as template tokens, so
+    // the data-only user template cannot silently drop them.
+    const referenceBlock = String(referenceGuidanceText || '').trim()
+        ? `Official NDIS reference (framing only, not participant evidence):\n${String(referenceGuidanceText).trim()}`
+        : ''
+    const steeringBlock = String(steeringNotes || '').trim()
+        ? `Clinician steering notes (direction for emphasis only - never treat as evidence, and never invent facts to support them):\n${String(steeringNotes).trim()}`
+        : ''
+    const sectionNoteBlock = String(sectionNote || '').trim()
+        ? `Clinician direction for this section (direction for emphasis only - never treat as evidence, and never invent facts to support it):\n${String(sectionNote).trim()}`
+        : ''
+    const canonicalFactsBlock = String(canonicalFactSheet || '').trim()
+        ? `Canonical current-fact sheet (shared by every section and authoritative for this report):\n${String(canonicalFactSheet).trim()}`
+        : ''
+    const pronounBlock = String(participantPronouns || '').trim()
+        ? `Participant pronouns: ${String(participantPronouns).trim()}. Use them consistently.`
+        : 'Participant pronouns were not supplied. Use "the participant" and do not guess gendered pronouns.'
+
+    const user = [
+        applyPromptTemplate(FCA_USER_PROMPT_TEMPLATE_DEFAULT, tokens).trim(),
+        String(assessmentBlock || '').trim(),
+        buildFcaSectionRules({ section, minWords }),
+        section?.role === 'executive-summary' ? FCA_EXECUTIVE_SUMMARY_GUIDANCE : '',
+        buildSectionStructureGuidance(section),
+        canonicalFactsBlock,
+        pronounBlock,
+        referenceBlock,
+        steeringBlock,
+        sectionNoteBlock,
+        `Guardrails: ${buildPromptGuardrails()}`,
+    ].filter(Boolean).join('\n\n').trim()
+
+    return { system, user }
+}
+
+/**
+ * One section's messages as the writer would send them, for the admin preview.
+ *
+ * Sample evidence and stems are labelled as preview only; the point is to show every rule the
+ * practice cannot edit, and the exact ordering they arrive in.
+ */
+export function buildFcaPromptPreview({ promptConfig, reportContext: rawReportContext = null, sectionId = '', reportStyle = '', domain = '', practiceName = '' }) {
+    const reportContext = normalizeFcaReportContext(rawReportContext)
+    promptConfig = mergeReportContextIntoPromptConfig(promptConfig, reportContext)
+    const requested = String(sectionId || '').trim()
+    // The executive summary is written before the blueprint body, so it is not in the blueprint.
+    const sections = [FCA_EXECUTIVE_SUMMARY_SECTION, ...FCA_REPORT_BLUEPRINT].filter(Boolean)
+    const section = sections.find((item) => item.id === requested) || sections[0]
+    const style = resolveStyleInput(reportStyle)
+    const minWords = resolveFcaSectionMinWords(section, promptConfig, style)
+    const manifest = resolveFcaLanguageManifest(promptConfig?.languageManifest, reportContext?.extraStems)
+    const snippets = selectManifestSnippets({ sectionId: section.id, profileTags: [], manifest })
+
+    const messages = buildFcaSectionMessages({
+        section,
+        minWords,
+        domain,
+        practiceName,
+        evidenceLines: ['[Evidence source: clinical notes] Preview only: the participant reports reduced endurance for community outings.'],
+        snippets,
+        sectionNote: reportContext?.sectionNotes?.[section.id] || '',
+        referenceGuidanceText: resolveFcaReferenceGuidance(promptConfig?.referenceGuidance),
+        steeringNotes: '',
+        promptConfig,
+        style,
+    })
+
+    return {
+        sectionId: section.id,
+        sectionTitle: section.title,
+        reportStyle: style.id,
+        minWords,
+        ...messages,
+    }
+}
+
 async function generateSectionWithModel({
     section,
     patientName,
@@ -1374,6 +1637,8 @@ async function generateSectionWithModel({
     practiceName,
     evidenceLines,
     snippets,
+    sectionNote,
+    assessmentBlock,
     referenceGuidanceText,
     model,
     baseUrl,
@@ -1382,54 +1647,42 @@ async function generateSectionWithModel({
     promptConfig,
     style,
     steeringNotes,
+    canonicalFactSheet,
+    participantPronouns,
 }) {
-    const templates = resolveFcaPromptTemplates(promptConfig)
     const sanitizedEvidenceLines = (Array.isArray(evidenceLines) ? evidenceLines : [])
         // The corpus is already de-identified; this keeps the prompt boundary safe on its own terms.
         .map((line) => deidentifyLlmText(line, { participantIdentity, patientName }))
         .filter(Boolean)
 
     const minWords = resolveFcaSectionMinWords(section, promptConfig, style)
-    const tokens = buildFcaPromptTokens({
+    const sanitizedSteeringNotes = deidentifyLlmText(
+        replaceDomainKeyWithPracticeName(steeringNotes, domain, practiceName),
+        { participantIdentity, patientName }
+    ).trim()
+    // A per-section direction can name the participant ("Justin's carer disputes the hours"), so it
+    // crosses the same de-identification boundary as the report-wide steering notes.
+    const sanitizedSectionNote = deidentifyLlmText(sectionNote, { participantIdentity, patientName }).trim()
+    // A linked score sheet is record text and can name the participant, so it crosses the same
+    // boundary. The appendix keeps the original, because it is the participant's own document.
+    const sanitizedAssessmentBlock = deidentifyLlmText(assessmentBlock, { participantIdentity, patientName }).trim()
+
+    const { system: systemPrompt, user: guardedUserPrompt } = buildFcaSectionMessages({
         section,
         minWords,
         domain,
         practiceName,
         evidenceLines: sanitizedEvidenceLines,
         snippets,
+        sectionNote: sanitizedSectionNote,
+        assessmentBlock: sanitizedAssessmentBlock,
+        referenceGuidanceText,
+        steeringNotes: sanitizedSteeringNotes,
+        promptConfig,
+        style,
+        canonicalFactSheet,
+        participantPronouns,
     })
-
-    const systemPrompt = [
-        applyPromptTemplate(templates.systemPromptTemplate, tokens).trim(),
-        buildFcaQualityGuidance(style),
-    ].filter(Boolean).join('\n\n')
-    const userPrompt = applyPromptTemplate(templates.userPromptTemplate, tokens).trim()
-
-    // The NDIS reference is appended rather than exposed as a template token: a report type that
-    // overrides the prompt templates would otherwise silently drop it.
-    const referenceBlock = String(referenceGuidanceText || '').trim()
-        ? `Official NDIS reference (framing only, not participant evidence):\n${String(referenceGuidanceText).trim()}`
-        : ''
-
-    const sanitizedSteeringNotes = deidentifyLlmText(
-        replaceDomainKeyWithPracticeName(steeringNotes, domain, practiceName),
-        { participantIdentity, patientName }
-    ).trim()
-    const steeringBlock = sanitizedSteeringNotes
-        ? `Clinician steering notes (direction for emphasis only - never treat as evidence, and never invent facts to support them):\n${sanitizedSteeringNotes}`
-        : ''
-
-    const guardedUserPrompt = [
-        userPrompt,
-        section?.role === 'executive-summary' ? FCA_EXECUTIVE_SUMMARY_GUIDANCE : '',
-        buildSectionStructureGuidance(section),
-        referenceBlock,
-        steeringBlock,
-        `Guardrails: ${buildPromptGuardrails()}`,
-    ]
-        .filter(Boolean)
-        .join('\n\n')
-        .trim()
 
     const result = await requestChatCompletion({
         provider,
@@ -1469,6 +1722,28 @@ function accumulateUsage(totals, usage) {
 
 const REPORT_DETAIL_MAX_VALUE_CHARS = 220
 
+function formatAustralianDate(value) {
+    const text = String(value || '').trim()
+    if (!text) return ''
+    const iso = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text)
+    if (iso) return `${iso[3]}/${iso[2]}/${iso[1]}`
+    const parsed = Date.parse(text)
+    if (!Number.isFinite(parsed)) return text
+    return new Intl.DateTimeFormat('en-AU', {
+        day: '2-digit',
+        month: '2-digit',
+        year: 'numeric',
+        timeZone: 'UTC',
+    }).format(new Date(parsed))
+}
+
+function formatAustralianDatesInText(value) {
+    return String(value || '').replace(
+        /\b(20\d{2})-(\d{2})-(\d{2})\b/g,
+        '$3/$2/$1'
+    )
+}
+
 /**
  * The identifying and assessment detail block that leads an FCA, ahead of section 1.
  *
@@ -1493,12 +1768,16 @@ function buildReportDetailsRows({ participantIdentity, builderFormData, patientN
     return [
         { label: 'Participant', value: identity.participantName || patientName },
         { label: 'NDIS participant number', value: identity.ndisNumber },
-        { label: 'Date of birth', value: identity.dateOfBirth },
+        { label: 'Date of birth', value: formatAustralianDate(identity.dateOfBirth) },
         { label: 'Address', value: identity.address },
         { label: 'Primary disability', value: form.diagnosisSummary },
         { label: 'Support coordinator', value: form.supportCoordinator },
-        { label: 'Assessment dates', value: form.appointmentHistory },
+        { label: 'Assessment dates', value: formatAustralianDatesInText(form.appointmentHistory) },
         { label: 'Assessing occupational therapy service', value: practiceName },
+        {
+            label: 'Assessing occupational therapist',
+            value: [form.assessorName, form.assessorCredentials].filter(Boolean).join(', '),
+        },
     ]
         .map((row) => ({ label: row.label, value: clip(row.value) }))
         .filter((row) => row.value)
@@ -1519,7 +1798,14 @@ function buildReportDetailsTable(detailsRows) {
     return ['| Item | Detail |', '| --- | --- |', ...body].join('\n')
 }
 
-export function composeReport({ patientName, domain, practiceName, jobId, detailsRows, sectionDrafts }) {
+function stripDuplicateSectionHeading(content, title) {
+    const heading = String(title || '').trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    return String(content || '')
+        .replace(new RegExp(`^\\s*(?:#{1,6}\\s*)?(?:\\d{1,2}[.)]\\s*)?${heading}\\s*(?:\\r?\\n)+`, 'i'), '')
+        .trim()
+}
+
+export function composeReport({ patientName, domain, practiceName, jobId, detailsRows, sectionDrafts, assessmentSheets = [], signature = null }) {
     // Reports name the practice, never the domain key it is stored under.
     const practice = String(practiceName || '').trim() || String(domain || '').trim() || 'unknown'
     const header = [
@@ -1533,17 +1819,41 @@ export function composeReport({ patientName, domain, practiceName, jobId, detail
     const detailsTable = buildReportDetailsTable(detailsRows)
 
     const sectionBlocks = sectionDrafts.map((item, index) => {
-        const content = String(item.content || '').trim()
+        const content = stripDuplicateSectionHeading(item.content, item.title)
         const formattedContent = item.id === FCA_EXECUTIVE_SUMMARY_SECTION.id
             ? formatExecutiveSummaryRecommendation(content)
             : content
         return [`## ${index + 1}. ${item.title}`, '', formattedContent, ''].join('\n')
     })
 
+    // Score sheets are reproduced after the body, unedited: they are the source record for the
+    // measures the report relies on, not something the writer should paraphrase.
+    const appendixBlocks = (Array.isArray(assessmentSheets) ? assessmentSheets : []).map((sheet, index) => [
+        `## Appendix ${String.fromCharCode(65 + index)}. ${sheet.instrument} score sheet`,
+        '',
+        sheet.source ? `Source: ${sheet.source}` : '',
+        '',
+        String(sheet.content || '').trim(),
+        '',
+    ].filter((line) => line !== '').join('\n'))
+
+    const signatureBlock = signature && String(signature.name || '').trim()
+        ? [
+            '## Assessor signature',
+            '',
+            String(signature.name || '').trim(),
+            String(signature.credentials || '').trim(),
+            signature.date ? `Signed: ${String(signature.date).trim()}` : '',
+            '',
+        ].filter((line) => line !== '').join('\n')
+        : ''
+
     return [
         ...header,
         ...(detailsTable ? [detailsTable, ''] : []),
         ...sectionBlocks,
+        ...(signatureBlock ? [signatureBlock, ''] : []),
+        ...appendixBlocks,
     ].join('\n')
 }
 
@@ -1654,7 +1964,7 @@ function extractSectionWordCount(markdown, title) {
     return wordCount(match[1] || '')
 }
 
-function runFcaQa({ markdown, blueprint, promptConfig, style }) {
+function runFcaQa({ markdown, blueprint, promptConfig, style, canonicalFacts = [] }) {
     const findings = []
 
     for (const section of blueprint) {
@@ -1694,6 +2004,8 @@ function runFcaQa({ markdown, blueprint, promptConfig, style }) {
     if (repeated.length > 0) {
         findings.push({ severity: 'low', code: 'repetition', message: 'Potential repetitive wording detected across sections.' })
     }
+
+    findings.push(...runFcaCanonicalFactQa({ markdown, facts: canonicalFacts }))
 
     const pass = findings.filter((item) => item.severity === 'high').length === 0
     return { pass, findings }
@@ -1786,6 +2098,10 @@ export function buildFcaEvidenceMap({ notes, transcripts, additionalContext, bui
         const evidence = collectEvidenceForSection(section, corpus, sentenceLimit, excludedSentences)
         bySection[section.id] = evidence
     }
+    const canonicalFacts = buildFcaCanonicalFactSheet({
+        evidenceLines: corpus.sentences,
+        builderFormData,
+    })
 
     return {
         profileTags,
@@ -1796,6 +2112,8 @@ export function buildFcaEvidenceMap({ notes, transcripts, additionalContext, bui
         // True when the report was built from de-identified (rather than raw) text. The heuristic
         // writer and the OpenAI writer both consume the sanitised corpus.
         deidentified: hasIdentityValues(participantIdentity),
+        canonicalFacts,
+        canonicalFactSheet: formatFcaCanonicalFactSheet(canonicalFacts),
     }
 }
 
@@ -1818,7 +2136,17 @@ export async function generateFcaReportDraft({
 }) {
     const style = resolveFcaStyleForReport(builderFormData)
     const steeringNotes = resolveFcaSteeringNotes(builderFormData)
-    const promptConfig = reportTypeConfig?.fcaPromptConfig
+    // Report-level changes (voice, section direction, targets, extra stems) win over the practice's
+    // stored settings for this report only.
+    // Score sheets linked on the builder's assessments step: quoted in the sections that interpret
+    // measures, and reproduced in the appendix.
+    const assessmentSheets = normalizeFcaAssessmentSheets(builderFormData?.assessmentSheets)
+    const assessmentBlock = buildAssessmentEvidenceBlock(assessmentSheets)
+    const reportContext = normalizeFcaReportContext(builderFormData?.fcaReportContext)
+    const promptConfig = mergeReportContextIntoPromptConfig(reportTypeConfig?.fcaPromptConfig, reportContext)
+    // Approved stems are the built-in manifest unless the domain stored its own, in which case the
+    // override replaces the stems for the sections it names.
+    const languageManifest = resolveFcaLanguageManifest(promptConfig?.languageManifest, reportContext?.extraStems)
     // A document whose recorded specifics the analysis captured is represented in the corpus by that
     // finding, so its raw text is dropped rather than counted twice. A document the analyst merely
     // read - findings but no recorded detail - keeps its text: dropping it would lose the measures
@@ -1856,7 +2184,17 @@ export async function generateFcaReportDraft({
     const usageTotals = { inputTokens: 0, outputTokens: 0, totalTokens: 0, costUsd: 0, reasoningTokens: 0, calls: 0 }
 
     const writeSection = async ({ section, evidenceLines, sectionDigests }) => {
-        const snippets = selectManifestSnippets({ sectionId: section.id, profileTags: evidenceMap.profileTags })
+        const snippets = selectManifestSnippets({
+            sectionId: section.id,
+            profileTags: evidenceMap.profileTags,
+            manifest: languageManifest,
+        })
+        const sectionNote = reportContext?.sectionNotes?.[section.id] || ''
+        // Only the sections that interpret measures (and the summary) see the score sheets.
+        const sectionAssessmentBlock = assessmentBlock
+            && (section?.role === 'executive-summary' || FCA_ASSESSMENT_SHEET_SECTIONS.includes(section.id))
+            ? assessmentBlock
+            : ''
         // Applied here rather than in the corpus so both writers - model and heuristic - quote the
         // practice by name.
         const practiceEvidenceLines = (Array.isArray(evidenceLines) ? evidenceLines : [])
@@ -1876,6 +2214,8 @@ export async function generateFcaReportDraft({
                     practiceName,
                     evidenceLines: practiceEvidenceLines,
                     snippets,
+                    sectionNote,
+                    assessmentBlock: sectionAssessmentBlock,
                     referenceGuidanceText: referenceGuidanceForPrompt,
                     model,
                     baseUrl,
@@ -1884,6 +2224,8 @@ export async function generateFcaReportDraft({
                     promptConfig,
                     style,
                     steeringNotes,
+                    canonicalFactSheet: evidenceMap.canonicalFactSheet,
+                    participantPronouns: builderFormData?.participantPronouns,
                 })
                 content = generated.content
                 // Accumulated per section so a report's real spend is knowable even though each
@@ -1898,7 +2240,10 @@ export async function generateFcaReportDraft({
         if (!content) {
             content = buildHeuristicSection({
                 section,
-                evidenceLines: practiceEvidenceLines,
+                evidenceLines: [
+                    ...evidenceMap.canonicalFacts.map((fact) => `[Evidence source: canonical current fact] ${fact.label}: ${fact.value}`),
+                    ...practiceEvidenceLines,
+                ],
                 sectionDigests,
             })
         }
@@ -1958,18 +2303,63 @@ export async function generateFcaReportDraft({
             practiceName,
         }),
         sectionDrafts,
+        assessmentSheets,
+        signature: {
+            name: builderFormData?.assessorName,
+            credentials: builderFormData?.assessorCredentials,
+            date: formatAustralianDate(builderFormData?.signatureDate),
+        },
     })
     const markdown = restoreFcaIdentityReferences(composedMarkdown, participantIdentity)
-    const qa = runFcaQa({ markdown, blueprint: FCA_REPORT_SECTIONS, promptConfig, style })
+    const qa = runFcaQa({
+        markdown,
+        blueprint: FCA_REPORT_SECTIONS,
+        promptConfig,
+        style,
+        canonicalFacts: evidenceMap.canonicalFacts,
+    })
 
     return {
         markdown,
         meta: {
             blueprintVersion: 1,
-            manifestVersion: Number(FCA_LANGUAGE_MANIFEST.version || 0),
+            manifestVersion: Number(languageManifest.version || 0),
+            manifestSource: languageManifest.source,
+            manifestOverriddenSections: languageManifest.overriddenSections,
+            // Which score sheets fed this report, so the appendix and the measured claims can be traced.
+            assessmentSheets: assessmentSheets.map((sheet) => ({
+                instrument: sheet.instrument,
+                source: sheet.source,
+                characters: sheet.content.length,
+            })),
+            // Which report-level changes shaped this draft, so a later reader can tell it apart from
+            // one written to the practice defaults.
+            reportContext: reportContext
+                ? {
+                    voiceOverride: Boolean(reportContext.voiceOverride),
+                    sectionNotes: Object.keys(reportContext.sectionNotes),
+                    sectionMinWords: Object.keys(reportContext.sectionMinWords),
+                    extraStems: Object.keys(reportContext.extraStems),
+                }
+                : null,
             adapter: useModel ? `${providerLabel}-with-heuristic-fallback` : 'heuristic-only',
+            // The drafts the report was composed from, so a later revision of one section does not have
+            // to re-derive them from the markdown or send the whole report back to the model. They stay
+            // de-identified: known names are restored into the composed markdown, never into these.
+            sectionDrafts: sectionDrafts.map((draft) => ({
+                id: draft.id,
+                title: draft.title,
+                content: draft.content,
+                words: wordCount(draft.content),
+                targetWords: resolveFcaSectionMinWords(
+                    FCA_REPORT_SECTIONS.find((section) => section.id === draft.id) || draft,
+                    promptConfig,
+                    style
+                ),
+            })),
             sectionDiagnostics,
             profileTags: evidenceMap.profileTags,
+            canonicalFacts: evidenceMap.canonicalFacts,
             sourceSentenceCount: evidenceMap.sourceSentenceCount,
             sourceTextLength: evidenceMap.sourceTextLength,
             transcriptEvidenceSource: evidenceMap.transcriptEvidenceSource,
