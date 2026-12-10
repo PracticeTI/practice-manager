@@ -153,6 +153,43 @@ test('non-OTF10 styles keep heuristic action items', () => {
     assert.ok(summary.actionItems.length > 0)
 })
 
+test('assessment drafts do not generate or store action items', () => {
+    const transcriptText = [
+        "OT: Let's agree on this week's plan: seated shower setup every day.",
+        'Patient: My fatigue is worse after morning tasks.',
+    ].join('\n')
+
+    const summary = __testOnly.buildTranscriptSummary(
+        { transcript_text: transcriptText },
+        { scribeConfig: { summaryStyle: 'cans-draft', includeActionItems: true } },
+        { llmFollowUps: ['Occupational therapist to arrange a home safety review.'] }
+    )
+
+    assert.deepEqual(summary.actionItems, [])
+    assert.equal(summary.sourceStats.actionItemCount, 0)
+    assert.ok(!summary.summaryText.includes('Follow-up:'))
+})
+
+test('assessment drafts ask the model for no follow-ups', () => {
+    const instructions = __testOnly.buildEvidenceUserInstructions('cans-draft')
+
+    assert.match(instructions, /Return an empty array for followUps/)
+    assert.doesNotMatch(instructions, /Rules for followUps:/)
+    // Summariser styles still request them.
+    assert.match(__testOnly.buildEvidenceUserInstructions('topic-bullets-third-person'), /Rules for followUps:/)
+    assert.match(__testOnly.buildEvidenceUserInstructions('fca-functional-capacity'), /Rules for followUps:/)
+})
+
+test('getScribeConfig forces action items off for assessment styles', () => {
+    const config = __testOnly.getScribeConfig(
+        { scribeConfig: { summaryStyle: 'fim-draft', includeActionItems: true } },
+        {}
+    )
+
+    assert.equal(config.summaryStyle, 'fim-draft')
+    assert.equal(config.includeActionItems, false)
+})
+
 test('reasoning models do not receive a custom temperature', () => {
     assert.equal(__testOnly.supportsCustomTemperature('gpt-5.5'), false)
     assert.equal(__testOnly.supportsCustomTemperature('gpt-5-mini'), false)

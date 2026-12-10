@@ -26,7 +26,7 @@ import { isDocsBackedPageEnabled } from '@/lib/domainFeatureFlags'
 import { getPrivateDomainFcaBuilderArtwork, hasPrivateDomainTrait } from '@/lib/domainExtension'
 import { buildEquipmentQuoteRequest, resolveDomainLogoUrl } from '@/lib/equipmentQuoteRequest'
 import { DEFAULT_EXTERNAL_SOURCE, parsePatientCsv } from '@/lib/patients'
-import { groupEvidenceFactsByDomain, isStructuredSummaryStyle, normalizeStructuredEvidenceFacts, splitScribeSummaryText } from '@/lib/scribeSummaryDisplay'
+import { groupEvidenceFactsByDomain, isStructuredSummaryStyle, normalizeStructuredEvidenceFacts, splitScribeSummaryText, summaryStyleShowsActionItems } from '@/lib/scribeSummaryDisplay'
 import { encodeWavFromFloat32, getAudioExtensionFromMimeType, maybeConvertAudioBlobToWav, mergeFloat32Chunks, splitTranscriptIntoUtterances } from './patientMedia'
 import { buildPatientMetadata, createDraftSnapshot, derivePatientName, getOverviewDobValue, getOverviewNameValue, getOverviewSuburbValue, normalizeAddressValue, resolveDobField, resolvePatientNameField, resolveSuburbField, toPatientDraft } from './patientMetadata'
 import { AGENT_CARD_STYLES, buildDerivedScribeWorkerPrompt, compareInactiveAgentCardsByFunder, DEFAULT_ANALYST_AGENT_CONFIG, DEFAULT_ASSESSMENT_AGENT_CONFIG, DEFAULT_BILLING_AGENT_CONFIG, DEFAULT_FCA_SUMMARISER_AGENT_CONFIG, DEFAULT_HSR_CREATOR_AGENT_CONFIG, DEFAULT_HSR_SUMMARISER_AGENT_CONFIG, DEFAULT_PATIENT_BILLING_FORM, DEFAULT_REPORTING_AGENT_CONFIG, DEFAULT_SCRIBE_AGENT_CONFIG, DEFAULT_SPLPOSE_FIELDS, DEFAULT_SUMMARY_STYLE, describeSummaryStyleLabel, FCA_SUMMARY_STYLE, findBySummaryStyle, isAgentActiveForPatient, normalizePatientAgents, normalizeSummaryStyleKey, PATIENT_MODAL_TABS, PRIMARY_SUMMARY_STYLE_ORDER, REPORTING_COMPARATIVE_OPTIONS, resolveSummaryStyleRank, shortenScribeActionItemWording, shortenScribeSummaryWording, SUMMARY_STYLE_ORDER } from './patientPageConfig'
@@ -1745,14 +1745,19 @@ function PatientModal({
     const scribeSummaryActionItems = Array.isArray(scribeSummaryPayload?.actionItems)
         ? scribeSummaryPayload.actionItems.map((item) => shortenScribeActionItemWording(String(item || '').trim())).filter(Boolean)
         : []
-    const showScribeSummaryActionItems = scribeSummaryActionItems.length > 0
+    const hasScribeSummaryActionItems = scribeSummaryActionItems.length > 0
+    // Only the General Summary version owns the Action items card. Assessment drafts and the
+    // FCA/OTF10 evidence views are report prerequisites, so they must not render it even when an
+    // older stored payload still lists action items.
+    const showScribeSummaryActionItems = hasScribeSummaryActionItems
+        && summaryStyleShowsActionItems(selectedSummary?.summaryStyle || activeSummaryGroupKey)
     const scribeSummaryBulletLines = scribeSummaryTextParts.items
         // In the structured view the evidence text lines are replaced by the fact blocks, and the
-        // follow-up lines are only kept when the Action items card is not already listing them.
+        // follow-up lines are dropped because the payload's action items already carry them.
         .filter((item) => {
             if (!showScribeSummaryEvidence) return true
             if (item.kind === 'topic') return true
-            if (item.kind === 'followUp') return !showScribeSummaryActionItems
+            if (item.kind === 'followUp') return !hasScribeSummaryActionItems
             return false
         })
         .map((item) => item.text)
