@@ -29,7 +29,7 @@ import { DEFAULT_EXTERNAL_SOURCE, parsePatientCsv } from '@/lib/patients'
 import { groupEvidenceFactsByDomain, isStructuredSummaryStyle, normalizeStructuredEvidenceFacts, splitScribeSummaryText, summaryStyleShowsActionItems } from '@/lib/scribeSummaryDisplay'
 import { encodeWavFromFloat32, getAudioExtensionFromMimeType, maybeConvertAudioBlobToWav, mergeFloat32Chunks, splitTranscriptIntoUtterances } from './patientMedia'
 import { buildPatientMetadata, createDraftSnapshot, derivePatientName, getOverviewDobValue, getOverviewNameValue, getOverviewSuburbValue, normalizeAddressValue, resolveDobField, resolvePatientNameField, resolveSuburbField, toPatientDraft } from './patientMetadata'
-import { AGENT_CARD_STYLES, buildDerivedScribeWorkerPrompt, compareInactiveAgentCardsByFunder, DEFAULT_ANALYST_AGENT_CONFIG, DEFAULT_ASSESSMENT_AGENT_CONFIG, DEFAULT_BILLING_AGENT_CONFIG, DEFAULT_FCA_SUMMARISER_AGENT_CONFIG, DEFAULT_HSR_CREATOR_AGENT_CONFIG, DEFAULT_HSR_SUMMARISER_AGENT_CONFIG, DEFAULT_PATIENT_BILLING_FORM, DEFAULT_REPORTING_AGENT_CONFIG, DEFAULT_SCRIBE_AGENT_CONFIG, DEFAULT_SPLPOSE_FIELDS, DEFAULT_SUMMARY_STYLE, describeSummaryStyleLabel, FCA_SUMMARY_STYLE, findBySummaryStyle, isAgentActiveForPatient, normalizePatientAgents, normalizeSummaryStyleKey, PATIENT_MODAL_TABS, PRIMARY_SUMMARY_STYLE_ORDER, REPORTING_COMPARATIVE_OPTIONS, resolveSummaryStyleRank, shortenScribeActionItemWording, shortenScribeSummaryWording, SUMMARY_STYLE_ORDER } from './patientPageConfig'
+import { AGENT_CARD_STYLES, buildDerivedScribeWorkerPrompt, compareInactiveAgentCardsByFunder, DEFAULT_ANALYST_AGENT_CONFIG, DEFAULT_ASSESSMENT_AGENT_CONFIG, DEFAULT_BILLING_AGENT_CONFIG, DEFAULT_FCA_SUMMARISER_AGENT_CONFIG, DEFAULT_HSR_CREATOR_AGENT_CONFIG, DEFAULT_HSR_SUMMARISER_AGENT_CONFIG, DEFAULT_PATIENT_BILLING_FORM, DEFAULT_REPORTING_AGENT_CONFIG, DEFAULT_SCRIBE_AGENT_CONFIG, DEFAULT_SPLPOSE_FIELDS, DEFAULT_SUMMARY_STYLE, describeSummaryStyleLabel, FCA_SUMMARY_STYLE, findBySummaryStyle, isAgentActiveForPatient, isAgentCardInPlaceWindow, normalizePatientAgents, normalizeSummaryStyleKey, PATIENT_MODAL_TABS, PRIMARY_SUMMARY_STYLE_ORDER, REPORTING_COMPARATIVE_OPTIONS, resolveSummaryStyleRank, shortenScribeActionItemWording, shortenScribeSummaryWording, sortPatientAgentCards, SUMMARY_STYLE_ORDER } from './patientPageConfig'
 import { PatientTabButton } from './PatientPageParts'
 import { fetchWithTimeout, getReportTypeKey, getReportTypeLabelForReport, isGeneratedReportDraft, isInProgressReport, isWorkingReportDraft, resolveReportEnqueueMethodInfo, resolveReportingSaveImpact } from './patientReporting'
 import { formatDraftTimestamp, safeMetadata, sanitizeModalErrorMessage, toIsoOrNull, toLocalDatetimeInput } from './patientUtils'
@@ -1336,6 +1336,9 @@ function PatientModal({
     ).trim().toLowerCase()
     const isNdisFundedPatient = reportingFunder === 'ndis'
     const isAgentActive = (agent) => isAgentActiveForPatient(agent, { isNdisFundedPatient, agents: overviewAgents, fcaSummaryExists })
+    // Temporary placement override — see isAgentCardInPlaceWindow. Off cards hold their
+    // normal slot (in the viewer's local day) instead of moving to the Inactive group.
+    const keepAgentCardsInPlace = isAgentCardInPlaceWindow()
     const handleBuildFca = () => {
         if (typeof window === 'undefined') return
 
@@ -1431,29 +1434,13 @@ function PatientModal({
             // instead of a grid card, so drop the grid duplicate to avoid two cards driving
             // the same `reporting` agent.
             .filter((agent) => !(agent.key === 'reporting' && hasPrivateDomainTrait(activeDomain, 'fcaBuilderHero')))
-        const hasActiveAgent = visibleAgents.some((agent) => isActive(agent))
-
-        return visibleAgents.sort((left, right) => {
-            const leftEnabled = isActive(left)
-            const rightEnabled = isActive(right)
-            if (hasActiveAgent && leftEnabled !== rightEnabled) {
-                return leftEnabled ? -1 : 1
-            }
-
-            if (!hasActiveAgent || (leftEnabled && rightEnabled)) {
-                const leftType = AGENT_CARD_STYLES[left.style || 'general']?.badge || ''
-                const rightType = AGENT_CARD_STYLES[right.style || 'general']?.badge || ''
-                const typeComparison = leftType.localeCompare(rightType, undefined, { sensitivity: 'base' })
-                if (typeComparison !== 0) return typeComparison
-            }
-
-            return String(left.label || '').localeCompare(String(right.label || ''), undefined, { sensitivity: 'base' })
-        })
-    }, [overviewAgents, workerVisibility, isNdisFundedPatient, fcaSummaryExists, activeDomain])
+        return sortPatientAgentCards(visibleAgents, { isActive, keepInPlace: keepAgentCardsInPlace })
+    }, [overviewAgents, workerVisibility, isNdisFundedPatient, fcaSummaryExists, activeDomain, keepAgentCardsInPlace])
     // Render active agents first, then the full-width HSR Writer card (the former
     // "HSR Writer v2" hero — now the canonical HSR Writer after the original duplicate
     // grid card was deprecated), then push the remaining inactive agents to the bottom
-    // of the AI workers section.
+    // of the AI workers section. While the temporary placement override is active, every
+    // card keeps its normal slot and there is no separate inactive run or heading.
     const hsrWriterDomainVisible = workerVisibility.hsrCreator !== false
     // Domains that declare the fcaBuilderHero trait promote the FCA Builder to the
     // full-width hero card (same layout as the HSR Writer hero below, with the domain's
@@ -1465,13 +1452,19 @@ function PatientModal({
     const inactiveAgentCards = patientAgentCards
         .filter((agent) => !isAgentActive(agent))
         .sort((left, right) => compareInactiveAgentCardsByFunder(left, right, reportingFunder))
-    const firstInactiveAgentKey = inactiveAgentCards[0]?.key
-    const agentCardOrder = [
-        ...activeAgentCards,
-        ...(fcaBuilderHeroVisible ? [{ key: '__fcaBuilderHero__' }] : []),
-        ...(hsrWriterDomainVisible ? [{ key: '__hsrWriterHero__' }] : []),
-        ...inactiveAgentCards,
-    ]
+    const firstInactiveAgentKey = keepAgentCardsInPlace ? null : inactiveAgentCards[0]?.key
+    const agentCardOrder = keepAgentCardsInPlace
+        ? [
+            ...(fcaBuilderHeroVisible ? [{ key: '__fcaBuilderHero__' }] : []),
+            ...(hsrWriterDomainVisible ? [{ key: '__hsrWriterHero__' }] : []),
+            ...patientAgentCards,
+        ]
+        : [
+            ...activeAgentCards,
+            ...(fcaBuilderHeroVisible ? [{ key: '__fcaBuilderHero__' }] : []),
+            ...(hsrWriterDomainVisible ? [{ key: '__hsrWriterHero__' }] : []),
+            ...inactiveAgentCards,
+        ]
     // Hero cards share one row, so only the first hero marker in the order renders that row.
     const firstWorkerHeroKey = agentCardOrder.find((agent) => agent.key === '__fcaBuilderHero__' || agent.key === '__hsrWriterHero__')?.key
 
