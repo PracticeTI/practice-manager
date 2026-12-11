@@ -5311,11 +5311,16 @@ function PatientsPageContent() {
 
     const updateDraftAgentToggle = async (agentKey, enabled) => {
         const key = String(agentKey || '').trim().toLowerCase()
-        if (key !== 'reporting' && key !== 'equipmentsourcer' && key !== 'hsrcreator' && key !== 'hsrsummariser' && key !== 'fcasummariser' && key !== 'cansbuilder' && key !== 'fimbuilder' && key !== 'whodasbuilder' && key !== 'billing' && key !== 'analyst' && key !== 'scribe') return
-        const normalizedKey = key === 'equipmentsourcer' ? 'equipmentSourcer' : key === 'hsrcreator' ? 'hsrCreator' : key === 'hsrsummariser' ? 'hsrSummariser' : key === 'fcasummariser' ? 'fcaSummariser' : key === 'cansbuilder' ? 'cansBuilder' : key === 'fimbuilder' ? 'fimBuilder' : key === 'whodasbuilder' ? 'whodasBuilder' : key
+        if (key !== 'reporting' && key !== 'equipmentsourcer' && key !== 'hsrcreator' && key !== 'hsrsummariser' && key !== 'fcasummariser' && key !== 'cansbuilder' && key !== 'fimbuilder' && key !== 'whodasbuilder' && key !== 'quotewriter' && key !== 'billing' && key !== 'analyst' && key !== 'scribe') return
+        const normalizedKey = key === 'equipmentsourcer' ? 'equipmentSourcer' : key === 'hsrcreator' ? 'hsrCreator' : key === 'hsrsummariser' ? 'hsrSummariser' : key === 'fcasummariser' ? 'fcaSummariser' : key === 'cansbuilder' ? 'cansBuilder' : key === 'fimbuilder' ? 'fimBuilder' : key === 'whodasbuilder' ? 'whodasBuilder' : key === 'quotewriter' ? 'quoteWriter' : key
         const enablesHsrSummariser = normalizedKey === 'hsrCreator' && enabled === true
 
         const previousAgents = normalizePatientAgents(draft?.agents)
+        const applyToggle = (agents) => ({
+            ...normalizePatientAgents(agents),
+            [normalizedKey]: enabled === true,
+            ...(enablesHsrSummariser ? { hsrSummariser: true } : {}),
+        })
         // An absent FCA flag means "derive from the summaries", so a failed toggle must restore
         // the absence rather than writing an explicit false.
         const restoreAgents = (agents) => {
@@ -5328,19 +5333,11 @@ function PatientsPageContent() {
             if (enablesHsrSummariser) restored.hsrSummariser = previousAgents.hsrSummariser === true
             return restored
         }
-        let nextDraft = null
-        setDraft((prev) => {
-            if (!prev) return prev
-            nextDraft = {
-                ...prev,
-                agents: {
-                    ...normalizePatientAgents(prev.agents),
-                    [normalizedKey]: enabled === true,
-                    ...(enablesHsrSummariser ? { hsrSummariser: true } : {}),
-                },
-            }
-            return nextDraft
-        })
+        // Derive the write payload from the current draft instead of reading it back out of the
+        // state updater: React may defer that updater (for example when other edits are already
+        // pending), which left `nextDraft` null and silently skipped the save.
+        const nextDraft = draft ? { ...draft, agents: applyToggle(draft.agents) } : null
+        setDraft((prev) => (prev ? { ...prev, agents: applyToggle(prev.agents) } : prev))
 
         const patientId = String(nextDraft?.id || '').trim()
         if (modalMode !== 'edit' || !patientId) {
@@ -5463,15 +5460,22 @@ function PatientsPageContent() {
                 }
             }
 
-            if (normalizedKey === 'scribe' || normalizedKey === 'hsrSummariser' || normalizedKey === 'fcaSummariser') {
-                if (enabled === true && normalizedKey !== 'fcaSummariser') {
-                    setScribeJobStatus((prev) => ({
-                        ...(prev || {}),
-                        status: 'queued',
-                        statusLabel: 'Waiting',
-                    }))
-                } else if (normalizedKey !== 'fcaSummariser') {
-                    setScribeJobStatus(null)
+            const isAssessmentAgent = normalizedKey === 'cansBuilder'
+                || normalizedKey === 'fimBuilder'
+                || normalizedKey === 'whodasBuilder'
+            if (normalizedKey === 'scribe' || normalizedKey === 'hsrSummariser' || normalizedKey === 'fcaSummariser' || isAssessmentAgent) {
+                // Assessment drafters share the transcript queue, so refresh it here too rather
+                // than making the card wait for a Save to reveal that its job was queued.
+                if (!isAssessmentAgent) {
+                    if (enabled === true && normalizedKey !== 'fcaSummariser') {
+                        setScribeJobStatus((prev) => ({
+                            ...(prev || {}),
+                            status: 'queued',
+                            statusLabel: 'Waiting',
+                        }))
+                    } else if (normalizedKey !== 'fcaSummariser') {
+                        setScribeJobStatus(null)
+                    }
                 }
                 await Promise.all([
                     refreshScribeJobStatus(patientId, activeDomain),
