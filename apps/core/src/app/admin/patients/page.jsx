@@ -30,7 +30,7 @@ import { groupEvidenceFactsByDomain, isStructuredSummaryStyle, normalizeStructur
 import { encodeWavFromFloat32, getAudioExtensionFromMimeType, maybeConvertAudioBlobToWav, mergeFloat32Chunks, splitTranscriptIntoUtterances } from './patientMedia'
 import { createRecordingArchive } from './recordingArchive'
 import { buildPatientMetadata, createDraftSnapshot, derivePatientName, getOverviewDobValue, getOverviewNameValue, getOverviewSuburbValue, normalizeAddressValue, resolveDobField, resolvePatientNameField, resolveSuburbField, toPatientDraft } from './patientMetadata'
-import { AGENT_CARD_STYLES, buildDerivedScribeWorkerPrompt, compareInactiveAgentCardsByFunder, DEFAULT_ANALYST_AGENT_CONFIG, DEFAULT_ASSESSMENT_AGENT_CONFIG, DEFAULT_BILLING_AGENT_CONFIG, DEFAULT_FCA_SUMMARISER_AGENT_CONFIG, DEFAULT_HSR_CREATOR_AGENT_CONFIG, DEFAULT_HSR_SUMMARISER_AGENT_CONFIG, DEFAULT_PATIENT_BILLING_FORM, DEFAULT_REPORTING_AGENT_CONFIG, DEFAULT_SCRIBE_AGENT_CONFIG, DEFAULT_SPLPOSE_FIELDS, DEFAULT_SUMMARY_STYLE, describeSummaryStyleLabel, FCA_SUMMARY_STYLE, findBySummaryStyle, isAgentActiveForPatient, isAgentCardInPlaceWindow, normalizePatientAgents, normalizeSummaryStyleKey, PATIENT_MODAL_TABS, PRIMARY_SUMMARY_STYLE_ORDER, REPORTING_COMPARATIVE_OPTIONS, resolveSummaryStyleRank, shortenScribeActionItemWording, shortenScribeSummaryWording, sortPatientAgentCards, SUMMARY_STYLE_ORDER } from './patientPageConfig'
+import { AGENT_CARD_STYLES, buildDerivedScribeWorkerPrompt, compareInactiveAgentCardsByFunder, DEFAULT_ANALYST_AGENT_CONFIG, DEFAULT_ASSESSMENT_AGENT_CONFIG, DEFAULT_BILLING_AGENT_CONFIG, DEFAULT_FCA_SUMMARISER_AGENT_CONFIG, DEFAULT_HSR_CREATOR_AGENT_CONFIG, DEFAULT_HSR_SUMMARISER_AGENT_CONFIG, DEFAULT_PATIENT_BILLING_FORM, DEFAULT_REPORTING_AGENT_CONFIG, DEFAULT_SCRIBE_AGENT_CONFIG, DEFAULT_SPLPOSE_FIELDS, DEFAULT_SUMMARY_STYLE, describeSummaryStyleLabel, FCA_SUMMARY_STYLE, findBySummaryStyle, isAgentActiveForPatient, isAgentCardInPlaceWindow, normalizePatientAgents, PATIENT_MODAL_TABS, REPORTING_COMPARATIVE_OPTIONS, resolveSummaryStyleRank, shortenScribeActionItemWording, shortenScribeSummaryWording, sortPatientAgentCards, SUMMARY_STYLE_ORDER } from './patientPageConfig'
 import { PatientTabButton } from './PatientPageParts'
 import { fetchWithTimeout, getReportTypeKey, getReportTypeLabelForReport, isGeneratedReportDraft, isInProgressReport, isWorkingReportDraft, resolveReportEnqueueMethodInfo, resolveReportingSaveImpact } from './patientReporting'
 import { formatDraftTimestamp, safeMetadata, sanitizeModalErrorMessage, toIsoOrNull, toLocalDatetimeInput } from './patientUtils'
@@ -1688,22 +1688,15 @@ function PatientModal({
         }
         return groups
     }, [])
-    // The FCA summary is the primary summary view for any patient who has one: it leads the
-    // version strip (before General Summary) and opens by default. The generic style stays
-    // primary for patients with no FCA summary.
-    const hasFcaSummary = summaryStyleGroups.some((group) => normalizeSummaryStyleKey(group.style) === FCA_SUMMARY_STYLE)
-    const primarySummaryStyle = hasFcaSummary ? FCA_SUMMARY_STYLE : DEFAULT_SUMMARY_STYLE
-    // Sort by the canonical style order: the API returns newest-updated first, so without this the
-    // style views reshuffle every time the worker regenerates a single style.
-    const summaryStyleOrder = hasFcaSummary ? PRIMARY_SUMMARY_STYLE_ORDER : SUMMARY_STYLE_ORDER
-    summaryStyleGroups.sort((a, b) => resolveSummaryStyleRank(a.style, summaryStyleOrder) - resolveSummaryStyleRank(b.style, summaryStyleOrder))
+    // Sort by the canonical style order, which puts the General summary first whenever the patient
+    // has one: the API returns newest-updated first, so without this the style views reshuffle every
+    // time the worker regenerates a single style.
+    summaryStyleGroups.sort((a, b) => resolveSummaryStyleRank(a.style) - resolveSummaryStyleRank(b.style))
     // A patient only holds the styles that were actually summarised, while `selectedSummaryStyle`
-    // stays empty until a style is asked for by name. Fall back to the primary style and then to
-    // the generic style, so an untouched view lands on the primary summary and an OTF10-only or
-    // FCA-only patient opens on a real style view instead of an empty tab in front of a summary
-    // labelled as the wrong style.
+    // stays empty until a style is asked for by name. Fall back to the General summary and then to
+    // the first tab, so an untouched view opens on the tab at the front of the strip and an
+    // OTF10-only or FCA-only patient opens on a real style view instead of an empty tab.
     const activeSummaryGroup = findBySummaryStyle(summaryStyleGroups, selectedSummaryStyle)
-        || findBySummaryStyle(summaryStyleGroups, primarySummaryStyle)
         || findBySummaryStyle(summaryStyleGroups, DEFAULT_SUMMARY_STYLE)
         || summaryStyleGroups[0]
         || null

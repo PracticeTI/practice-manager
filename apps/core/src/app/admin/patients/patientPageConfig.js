@@ -388,17 +388,14 @@ export const  FCA_SUMMARY_STYLE = 'fca-functional-capacity'
 export const  SUMMARY_STYLE_LABELS = {
     [DEFAULT_SUMMARY_STYLE]: 'General Summary',
     'otf10-home-services': 'OTF10 Home Services',
-    [FCA_SUMMARY_STYLE]: 'FCA Functional Capacity',
+    [FCA_SUMMARY_STYLE]: 'FCA',
     'cans-draft': 'CANS',
     'fim-draft': 'FIM',
-    'whodas-draft': 'WHODAS 2.0',
+    'whodas-draft': 'WHODAS',
 }
 
 // summariser style still gets a view instead of disappearing from the reader.
 export const  SUMMARY_STYLE_ORDER = [DEFAULT_SUMMARY_STYLE, 'otf10-home-services', FCA_SUMMARY_STYLE, 'cans-draft', 'fim-draft', 'whodas-draft']
-
-// generic style, so `FCA Functional Capacity` sits before `General Summary`.
-export const  PRIMARY_SUMMARY_STYLE_ORDER = [FCA_SUMMARY_STYLE, ...SUMMARY_STYLE_ORDER.filter((style) => style !== FCA_SUMMARY_STYLE)]
 
 export function  normalizeSummaryStyleKey(value) {
     return String(value || '').trim().toLowerCase()
