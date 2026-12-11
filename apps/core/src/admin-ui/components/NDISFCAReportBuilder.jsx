@@ -29,6 +29,7 @@ import {
 } from '@/lib/fcaReferenceDocuments'
 import {
     buildConcernPrefill,
+    concernSuggestionKey,
     extractConcernLabels,
     extractConcernsFromAnalysisPayload,
     mergeConcernSuggestions,
@@ -37,6 +38,7 @@ import {
 import {
     extractAddressedInterventionsFromAnalysisPayload,
     extractInterventionRecommendationsFromAnalysisPayload,
+    interventionSuggestionKey,
     mergeInterventionSuggestions,
     pendingInterventionSuggestions,
 } from './fcaInterventionSuggestions.js'
@@ -1190,14 +1192,21 @@ function InterventionCategoryEditor({
         ? {
             bg: 'bg-sky-50', border: 'border-sky-200', text: 'text-sky-900',
             chip: 'bg-sky-100 text-sky-800 hover:bg-sky-200',
+            tag: 'bg-sky-100 text-sky-800',
         }
         : {
             bg: 'bg-emerald-50', border: 'border-emerald-200', text: 'text-emerald-900',
             chip: 'bg-emerald-100 text-emerald-800 hover:bg-emerald-200',
+            tag: 'bg-emerald-100 text-emerald-800',
         }
 
     // Anything already listed below is no longer a suggestion, so it is not repeated as a chip.
     const pendingSuggestions = pendingInterventionSuggestions(suggestions, values)
+
+    // Rows that still match a suggestion keep the "Suggested" tag; editing the wording drops it, so
+    // the clinician can see at a glance which lines are the analyst's and which are their own.
+    const suggestionKeys = new Set(suggestions.map(interventionSuggestionKey))
+    const isSuggested = (intervention) => suggestionKeys.has(interventionSuggestionKey(intervention))
 
     const justificationFor = (intervention) => justificationMap.get(String(intervention || '').trim().toLowerCase()) || ''
 
@@ -1246,10 +1255,18 @@ function InterventionCategoryEditor({
                                 value={intervention}
                                 onChange={(e) => onArrayChange(field, idx, e.target.value)}
                                 title={justification || undefined}
-                                className="flex-1 px-4 py-2 rounded-md border border-gray-300 focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                                className="min-w-0 flex-1 px-4 py-2 rounded-md border border-gray-300 focus:ring-2 focus:ring-blue-500 focus:border-transparent"
                                 placeholder={suggestions[idx] || COMMON_INTERVENTIONS[idx] || emptyPlaceholder}
                                 list={`${field}-list-${idx}`}
                             />
+                            {isSuggested(intervention) && (
+                                <span
+                                    className={`shrink-0 whitespace-nowrap rounded px-2 py-1 text-[11px] font-medium ${accentClasses.tag}`}
+                                    title="Suggested by the FCA Analyst and clinical notes. Editing this wording removes the tag."
+                                >
+                                    Suggested
+                                </span>
+                            )}
                             {justification && (
                                 <button
                                     type="button"
@@ -2461,6 +2478,10 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
         () => pendingConcernSuggestions(suggestedConcerns, formData.concerns),
         [suggestedConcerns, formData.concerns]
     )
+    const concernSuggestionKeys = useMemo(
+        () => new Set(suggestedConcerns.map(concernSuggestionKey)),
+        [suggestedConcerns]
+    )
 
     const analysisInterventionJustificationMap = useMemo(() => {
         const map = new Map()
@@ -3039,7 +3060,7 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
                             <div className="rounded-lg border border-gray-200 bg-white p-6 shadow-sm">
                                 <p className="text-sm text-gray-600 mb-4">
                                     Select or describe the participant&apos;s current functional concerns. You can add or remove items as needed.
-                                    Suggestions from the FCA Analyst and clinical notes are already listed below — remove any that do not apply.
+                                    Suggestions from the FCA Analyst and clinical notes are already listed below and tagged Suggested — remove any that do not apply.
                                 </p>
                                 {pendingSuggestedConcerns.length > 0 && (
                                     <div className="mb-4 p-3 bg-blue-50 border border-blue-200 rounded">
@@ -3059,15 +3080,23 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
                                 )}
                                 <div className="space-y-3">
                                     {formData.concerns.map((concern, idx) => (
-                                        <div key={idx} className="flex gap-2">
+                                        <div key={idx} className="flex items-center gap-2">
                                             <input
                                                 type="text"
                                                 value={concern}
                                                 onChange={(e) => handleArrayChange('concerns', idx, e.target.value)}
-                                                className="flex-1 px-4 py-2 rounded-md border border-gray-300 focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                                                className="min-w-0 flex-1 px-4 py-2 rounded-md border border-gray-300 focus:ring-2 focus:ring-blue-500 focus:border-transparent"
                                                 placeholder={suggestedConcerns[idx] || COMMON_CONCERNS[idx] || 'Enter a concern'}
                                                 list={`concerns-list-${idx}`}
                                             />
+                                            {concernSuggestionKeys.has(concernSuggestionKey(concern)) && (
+                                                <span
+                                                    className="shrink-0 whitespace-nowrap rounded bg-blue-100 px-2 py-1 text-[11px] font-medium text-blue-800"
+                                                    title="Suggested by the FCA Analyst and clinical notes. Editing this wording removes the tag."
+                                                >
+                                                    Suggested
+                                                </span>
+                                            )}
                                             <datalist id={`concerns-list-${idx}`}>
                                                 {[...new Set([...suggestedConcerns, ...COMMON_CONCERNS])].map((item) => (
                                                     <option key={item} value={item} />
@@ -3115,8 +3144,8 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
                                 The FCA Analyst and clinical notes identify interventions and supports in two
                                 categories: supports already <strong>addressed</strong>, and new or increased
                                 supports being <strong>recommended</strong>. Both feed into the report as their
-                                own section. Suggestions from them are already listed below — edit or remove
-                                any that do not apply.
+                                own section. Suggestions from them are already listed below and tagged
+                                Suggested — edit or remove any that do not apply.
                             </p>
                             <InterventionCategoryEditor
                                 field="currentInterventions"

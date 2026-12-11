@@ -138,18 +138,24 @@ function extractAddressedInterventionsFromAnalysisPayload(analysisPayload) {
     return normalizeInterventionRecommendations(analysisPayload?.addressedInterventions)
 }
 
+// A stable comparison key, so a row can be told apart from the analyst's original wording once the
+// clinician edits it.
+function interventionSuggestionKey(value) {
+    return normalizeInterventionCandidate(value).toLowerCase()
+}
+
 // Only suggestions the report does not already contain belong in the "click to add" block. The
 // builder pre-fills every suggestion into the editable list, so leaving them in both places showed
 // the same intervention twice (once as a chip, once as a row).
 function pendingInterventionSuggestions(suggestions, selectedValues) {
     const selected = new Set(
         (Array.isArray(selectedValues) ? selectedValues : [])
-            .map((value) => normalizeInterventionCandidate(value).toLowerCase())
+            .map(interventionSuggestionKey)
             .filter(Boolean)
     )
 
     return normalizeInterventionList(suggestions)
-        .filter((suggestion) => !selected.has(suggestion.toLowerCase()))
+        .filter((suggestion) => !selected.has(interventionSuggestionKey(suggestion)))
 }
 
 // Analyst suggestions lead (they come from structured, curated evidence); the note-derived list
@@ -168,6 +174,7 @@ export {
     extractAddressedInterventionsFromAnalysisPayload,
     extractInterventionRecommendationsFromAnalysisPayload,
     extractInterventionSuggestionsFromAnalysisPayload,
+    interventionSuggestionKey,
     mergeInterventionSuggestions,
     pendingInterventionSuggestions,
 }

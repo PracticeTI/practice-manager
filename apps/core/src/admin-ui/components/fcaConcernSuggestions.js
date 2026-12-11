@@ -101,18 +101,23 @@ function mergeConcernSuggestions(noteSuggestions, analysisSuggestions) {
     return merged
 }
 
+// A stable comparison key, so a row can be told apart from the suggestion once the clinician edits it.
+function concernSuggestionKey(value) {
+    return normalizeSuggestionValue(value).toLowerCase()
+}
+
 // Only suggestions the clinician has not already listed belong in the "click to add" block. The
 // builder pre-fills every merged suggestion into the fields below, so keeping them in both places
 // showed the same concern twice (once as a chip, once as a row).
 function pendingConcernSuggestions(suggestions, selectedConcerns) {
     const selected = new Set(
         (Array.isArray(selectedConcerns) ? selectedConcerns : [])
-            .map((value) => normalizeSuggestionValue(value).toLowerCase())
+            .map(concernSuggestionKey)
             .filter(Boolean)
     )
 
     return mergeConcernSuggestions([], suggestions)
-        .filter((suggestion) => !selected.has(suggestion.toLowerCase()))
+        .filter((suggestion) => !selected.has(concernSuggestionKey(suggestion)))
 }
 
 /**
@@ -144,9 +149,10 @@ function buildConcernPrefill(prevConcerns, suggestions) {
 }
 
 export {
+    buildConcernPrefill,
+    concernSuggestionKey,
     extractConcernLabels,
     extractConcernsFromAnalysisPayload,
     mergeConcernSuggestions,
-    buildConcernPrefill,
     pendingConcernSuggestions,
 }
