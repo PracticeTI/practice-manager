@@ -54,9 +54,9 @@ export function  TranscriptRowsDisplay({ transcript }) {
     }
 
     return (
-        <div className="divide-y divide-gray-100 text-sm leading-6 text-gray-800">
+        <div className="text-sm leading-tight text-gray-800">
             {lines.map((line, index) => {
-                return <p key={`${index}-${line}`} className="py-2">{line}</p>
+                return <p key={`${index}-${line}`}>{line}</p>
             })}
         </div>
     )
