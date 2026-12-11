@@ -31,6 +31,25 @@ function isNoTranscriptError(error) {
 }
 
 /**
+ * The AI SDK accepts raw audio bytes or a base64 string, not a `File`/`Blob`.
+ * Routes upload multipart bodies, so a `File` is the normal input here; convert it
+ * once rather than leaving every caller to know the provider's expectation.
+ *
+ * @param {unknown} audio
+ * @returns {Promise<unknown>}
+ */
+export async function normalizeAudioInput(audio) {
+    if (!audio) return audio
+    if (typeof audio === 'string') return audio
+    if (audio instanceof Uint8Array) return audio
+    if (audio instanceof ArrayBuffer) return new Uint8Array(audio)
+    if (typeof audio.arrayBuffer === 'function') {
+        return new Uint8Array(await audio.arrayBuffer())
+    }
+    return audio
+}
+
+/**
  * Transcribe one audio chunk.
  *
  * Returns `{ ok, status, text, provider, model, error }`. An empty transcript is
@@ -94,7 +113,7 @@ export async function transcribeAudio({
     try {
         const result = await transcribe({
             model: transcriptionModel,
-            audio,
+            audio: await normalizeAudioInput(audio),
             // Only OpenAI accepts a language hint today; other providers ignore it.
             ...(language && config.provider === AI_PROVIDER_OPENAI
                 ? { providerOptions: { openai: { language } } }

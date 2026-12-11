@@ -3,6 +3,7 @@ import { detectDatabaseType } from '@/lib/database'
 import { getDomainBoundConnection } from '@/lib/domainScopedConnection'
 import { verifyAdminToken } from '@/lib/auth'
 import { ensurePatientTranscriptionsTable } from '@/lib/patientTranscriptionsTable'
+import { ensurePatientRecordingsTable } from '@/lib/patientRecordingsTable'
 import { enqueuePatientScribeJob, isScribeAgentEnabled } from '@/lib/patientScribeQueue'
 import { enqueueAssessmentSummaryJobs } from '@/lib/patientTranscriptSummaries'
 import { activityActorFromAdminUser, loadActivityPatientName, recordActivity } from '@/lib/activities'
@@ -26,6 +27,17 @@ const TRANSCRIPTION_COLUMNS = [
     'created_at',
     'updated_at',
 ]
+
+// A recording is optional, so it is looked up per row rather than joined: the list is
+// small, and a subquery keeps the existing WHERE clause unqualified.
+const RECORDING_COLUMNS = `(SELECT r.id FROM patient_recordings r
+                     WHERE r.transcription_id = patient_transcriptions.id
+                       AND r.domain = patient_transcriptions.domain
+                     ORDER BY r.id DESC LIMIT 1) AS recording_id,
+                 (SELECT r.audio_seconds FROM patient_recordings r
+                     WHERE r.transcription_id = patient_transcriptions.id
+                       AND r.domain = patient_transcriptions.domain
+                     ORDER BY r.id DESC LIMIT 1) AS recording_seconds`
 
 function isTruthyParam(rawValue) {
     return ['1', 'true', 'yes'].includes(String(rawValue || '').trim().toLowerCase())
@@ -61,10 +73,15 @@ function normalizeDomain(value) {
 
 function normalizeRow(row) {
     if (!row || typeof row !== 'object') return row
+    const recordingSeconds = row.recording_seconds === null || row.recording_seconds === undefined
+        ? null
+        : Number(row.recording_seconds)
     return {
         ...row,
         patient_id: parseInteger(row.patient_id),
         metadata: parseMetadataValue(row.metadata),
+        recording_id: parseInteger(row.recording_id),
+        recording_seconds: Number.isFinite(recordingSeconds) ? recordingSeconds : null,
     }
 }
 
@@ -146,11 +163,12 @@ export async function GET(request) {
         const compact = isTruthyParam(searchParams.get('compact'))
 
         await ensurePatientTranscriptionsTable()
+        await ensurePatientRecordingsTable()
         connection = await getDomainBoundConnection(context.domain)
 
         const columns = compact
-            ? TRANSCRIPTION_COLUMNS.join(', ')
-            : [...TRANSCRIPTION_COLUMNS, 'transcript_text'].join(', ')
+            ? `${TRANSCRIPTION_COLUMNS.join(', ')}, ${RECORDING_COLUMNS}`
+            : `${[...TRANSCRIPTION_COLUMNS, 'transcript_text'].join(', ')}, ${RECORDING_COLUMNS}`
         const selectSql = `SELECT ${columns}
                  FROM patient_transcriptions`
 

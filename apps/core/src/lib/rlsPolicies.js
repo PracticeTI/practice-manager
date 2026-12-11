@@ -66,6 +66,8 @@ export const PATIENT_RECORD_TABLES = [
     'patient_draft_invoices',
     'patient_equipment_sourcer_jobs',
     'patient_equipment_suggestions',
+    'patient_recording_chunks',
+    'patient_recordings',
     'patient_report_drafts',
     'patient_report_jobs',
     'patient_reports',

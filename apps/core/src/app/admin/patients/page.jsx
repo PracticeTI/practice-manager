@@ -28,6 +28,7 @@ import { buildEquipmentQuoteRequest, resolveDomainLogoUrl } from '@/lib/equipmen
 import { DEFAULT_EXTERNAL_SOURCE, parsePatientCsv } from '@/lib/patients'
 import { groupEvidenceFactsByDomain, isStructuredSummaryStyle, normalizeStructuredEvidenceFacts, splitScribeSummaryText, summaryStyleShowsActionItems } from '@/lib/scribeSummaryDisplay'
 import { encodeWavFromFloat32, getAudioExtensionFromMimeType, maybeConvertAudioBlobToWav, mergeFloat32Chunks, splitTranscriptIntoUtterances } from './patientMedia'
+import { createRecordingArchive } from './recordingArchive'
 import { buildPatientMetadata, createDraftSnapshot, derivePatientName, getOverviewDobValue, getOverviewNameValue, getOverviewSuburbValue, normalizeAddressValue, resolveDobField, resolvePatientNameField, resolveSuburbField, toPatientDraft } from './patientMetadata'
 import { AGENT_CARD_STYLES, buildDerivedScribeWorkerPrompt, compareInactiveAgentCardsByFunder, DEFAULT_ANALYST_AGENT_CONFIG, DEFAULT_ASSESSMENT_AGENT_CONFIG, DEFAULT_BILLING_AGENT_CONFIG, DEFAULT_FCA_SUMMARISER_AGENT_CONFIG, DEFAULT_HSR_CREATOR_AGENT_CONFIG, DEFAULT_HSR_SUMMARISER_AGENT_CONFIG, DEFAULT_PATIENT_BILLING_FORM, DEFAULT_REPORTING_AGENT_CONFIG, DEFAULT_SCRIBE_AGENT_CONFIG, DEFAULT_SPLPOSE_FIELDS, DEFAULT_SUMMARY_STYLE, describeSummaryStyleLabel, FCA_SUMMARY_STYLE, findBySummaryStyle, isAgentActiveForPatient, isAgentCardInPlaceWindow, normalizePatientAgents, normalizeSummaryStyleKey, PATIENT_MODAL_TABS, PRIMARY_SUMMARY_STYLE_ORDER, REPORTING_COMPARATIVE_OPTIONS, resolveSummaryStyleRank, shortenScribeActionItemWording, shortenScribeSummaryWording, sortPatientAgentCards, SUMMARY_STYLE_ORDER } from './patientPageConfig'
 import { PatientTabButton } from './PatientPageParts'
@@ -179,6 +180,7 @@ function PatientModal({
     onStartRecording,
     onStopRecording,
     focusedTranscriptionId,
+    resolveRecordingAudioUrl,
 }) {
     const [activeTab, setActiveTab] = useState('overview')
     // The strip can hold more tabs than the header is wide, so it scrolls
@@ -2702,6 +2704,7 @@ function PatientModal({
                             recorderPermission={recorderPermission}
                             recorderReady={recorderReady}
                             recorderSupported={recorderSupported}
+                            resolveRecordingAudioUrl={resolveRecordingAudioUrl}
                             scribeJobLoading={scribeJobLoading}
                             scribeJobStatus={scribeJobStatus}
                             scribeSummary={scribeSummary}
@@ -2955,6 +2958,7 @@ function PatientsPageContent() {
     const pcmSilenceGainRef = useRef(null)
     const pcmChunksRef = useRef([])
     const pcmSampleRateRef = useRef(44100)
+    const recordingArchiveRef = useRef(null)
 
     const reportStatusCacheKey = useCallback((patientId, domain) => {
         const normalizedPatientId = String(patientId || '').trim()
@@ -4131,6 +4135,30 @@ function PatientsPageContent() {
         }
     }, [getAdminAuthHeaders])
 
+    // `<audio src>` cannot carry an Authorization header, so the route mints a token
+    // scoped to one recording and returns the URL to use. The domain is the active
+    // one, not the hostname: a superadmin can be acting on another domain here.
+    const resolveRecordingAudioUrl = useCallback(async (recordingId) => {
+        const normalizedId = String(recordingId || '').trim()
+        if (!normalizedId) throw new Error('Recording is not available')
+
+        const headers = await getAdminAuthHeaders()
+        const domain = String(activeDomain || '').trim()
+        const suffix = domain ? `?domain=${encodeURIComponent(domain)}` : ''
+        const response = await fetchWithTimeout(
+            `/api/database/patient-recordings/${encodeURIComponent(normalizedId)}${suffix}`,
+            { cache: 'no-store', headers }
+        )
+        const data = await response.json().catch(() => ({}))
+        if (!response.ok) {
+            throw new Error(data?.error || 'Failed to load the recording')
+        }
+
+        const audioUrl = String(data?.audio_url || '').trim()
+        if (!audioUrl) throw new Error('The recording link could not be created')
+        return { url: audioUrl, mimeType: String(data?.recording?.mime_type || '') }
+    }, [activeDomain, getAdminAuthHeaders])
+
     const refreshPatientFiles = useCallback(async (patientId, domain) => {
         const normalizedPatientId = String(patientId || '').trim()
         if (!normalizedPatientId || !domain) {
@@ -4366,6 +4394,26 @@ function PatientsPageContent() {
                 throw new Error('No microphone input track available')
             }
             setRecorderPermission('granted')
+
+            // The archive is a second tap on the same stream. It must never prevent the
+            // live transcript from running, so a failure here is reported and ignored.
+            try {
+                const archive = createRecordingArchive({
+                    stream,
+                    domain: activeDomain,
+                    patientId,
+                    getHeaders: getAdminAuthHeaders,
+                    getTranscriptionId: () => activeTranscriptionIdRef.current,
+                    onError: (error) => {
+                        setTranscriptionError(error?.message || 'The recording could not be archived')
+                    },
+                })
+                archive.start()
+                recordingArchiveRef.current = archive
+            } catch (error) {
+                recordingArchiveRef.current = null
+                setTranscriptionError(error?.message || 'The recording could not be archived')
+            }
 
             const preferredMimeTypes = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4']
             let selectedMimeType = ''
@@ -4612,6 +4660,9 @@ function PatientsPageContent() {
                 setRecorderHint('No usable microphone device was found. Connect a microphone and try again.')
             }
             setTranscriptionError(error?.message || 'Unable to start recording')
+            const archive = recordingArchiveRef.current
+            recordingArchiveRef.current = null
+            if (archive) Promise.resolve(archive.stop()).catch(() => null)
             if (mediaStreamRef.current) {
                 for (const track of mediaStreamRef.current.getTracks()) {
                     track.stop()
@@ -4625,6 +4676,13 @@ function PatientsPageContent() {
         }
     }, [activeDomain, draft?.id, getAdminAuthHeaders, recorderActive, recorderBusy, recorderSupported, refreshTranscriptionsForPatient])
 
+    const stopRecordingArchive = useCallback(() => {
+        const archive = recordingArchiveRef.current
+        recordingArchiveRef.current = null
+        if (!archive) return Promise.resolve()
+        return Promise.resolve(archive.stop()).catch(() => null)
+    }, [])
+
     const stopTranscriptionRecording = useCallback(() => {
         if (usePcmFallbackRef.current) {
             const patientId = String(draft?.id || '').trim()
@@ -4635,6 +4693,9 @@ function PatientsPageContent() {
 
             setRecorderBusy(true)
             stopRequestedRef.current = true
+            // Stop capturing the archive first: its fragments are already streaming, so
+            // the final fragment and the duration follow on their own.
+            stopRecordingArchive()
 
             if (recorderFlushIntervalRef.current) {
                 clearInterval(recorderFlushIntervalRef.current)
@@ -4738,6 +4799,7 @@ function PatientsPageContent() {
 
         setRecorderBusy(true)
         stopRequestedRef.current = true
+        stopRecordingArchive()
         if (recorderFlushIntervalRef.current) {
             clearInterval(recorderFlushIntervalRef.current)
             recorderFlushIntervalRef.current = null
@@ -4750,7 +4812,7 @@ function PatientsPageContent() {
             }
         }
         recorder.stop()
-    }, [activeDomain, getAdminAuthHeaders, refreshTranscriptionsForPatient, draft?.id])
+    }, [activeDomain, getAdminAuthHeaders, refreshTranscriptionsForPatient, draft?.id, stopRecordingArchive])
 
     useEffect(() => {
         return () => {
@@ -4767,6 +4829,10 @@ function PatientsPageContent() {
                 clearInterval(recorderFlushIntervalRef.current)
                 recorderFlushIntervalRef.current = null
             }
+
+            const archive = recordingArchiveRef.current
+            recordingArchiveRef.current = null
+            if (archive) Promise.resolve(archive.stop()).catch(() => null)
 
             try { pcmProcessorRef.current?.disconnect?.() } catch { }
             try { pcmSourceRef.current?.disconnect?.() } catch { }
@@ -6373,6 +6439,7 @@ function PatientsPageContent() {
                 recorderBusy={recorderBusy}
                 liveTranscript={liveTranscript}
                 onRefreshTranscriptions={() => refreshTranscriptionsForPatient(draft?.id, activeDomain, { includePendingDeleteId: focusedTranscriptionId })}
+                resolveRecordingAudioUrl={resolveRecordingAudioUrl}
                 onDeleteTranscription={handleDeleteTranscription}
                 onRestoreTranscription={handleRestoreTranscription}
                 onStartRecording={startTranscriptionRecording}
