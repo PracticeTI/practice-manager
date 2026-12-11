@@ -138,6 +138,20 @@ function extractAddressedInterventionsFromAnalysisPayload(analysisPayload) {
     return normalizeInterventionRecommendations(analysisPayload?.addressedInterventions)
 }
 
+// Only suggestions the report does not already contain belong in the "click to add" block. The
+// builder pre-fills every suggestion into the editable list, so leaving them in both places showed
+// the same intervention twice (once as a chip, once as a row).
+function pendingInterventionSuggestions(suggestions, selectedValues) {
+    const selected = new Set(
+        (Array.isArray(selectedValues) ? selectedValues : [])
+            .map((value) => normalizeInterventionCandidate(value).toLowerCase())
+            .filter(Boolean)
+    )
+
+    return normalizeInterventionList(suggestions)
+        .filter((suggestion) => !selected.has(suggestion.toLowerCase()))
+}
+
 // Analyst suggestions lead (they come from structured, curated evidence); the note-derived list
 // follows as coverage. Keep this order in step with `mergeConcernSuggestions` in
 // fcaConcernSuggestions.js.
@@ -155,4 +169,5 @@ export {
     extractInterventionRecommendationsFromAnalysisPayload,
     extractInterventionSuggestionsFromAnalysisPayload,
     mergeInterventionSuggestions,
+    pendingInterventionSuggestions,
 }

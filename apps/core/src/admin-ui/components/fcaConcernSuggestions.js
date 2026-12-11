@@ -101,6 +101,20 @@ function mergeConcernSuggestions(noteSuggestions, analysisSuggestions) {
     return merged
 }
 
+// Only suggestions the clinician has not already listed belong in the "click to add" block. The
+// builder pre-fills every merged suggestion into the fields below, so keeping them in both places
+// showed the same concern twice (once as a chip, once as a row).
+function pendingConcernSuggestions(suggestions, selectedConcerns) {
+    const selected = new Set(
+        (Array.isArray(selectedConcerns) ? selectedConcerns : [])
+            .map((value) => normalizeSuggestionValue(value).toLowerCase())
+            .filter(Boolean)
+    )
+
+    return mergeConcernSuggestions([], suggestions)
+        .filter((suggestion) => !selected.has(suggestion.toLowerCase()))
+}
+
 /**
  * Build the Step 4 form value from the merged suggestions.
  *
@@ -134,4 +148,5 @@ export {
     extractConcernsFromAnalysisPayload,
     mergeConcernSuggestions,
     buildConcernPrefill,
+    pendingConcernSuggestions,
 }

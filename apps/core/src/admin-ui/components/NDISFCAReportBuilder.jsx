@@ -32,11 +32,13 @@ import {
     extractConcernLabels,
     extractConcernsFromAnalysisPayload,
     mergeConcernSuggestions,
+    pendingConcernSuggestions,
 } from './fcaConcernSuggestions.js'
 import {
     extractAddressedInterventionsFromAnalysisPayload,
     extractInterventionRecommendationsFromAnalysisPayload,
     mergeInterventionSuggestions,
+    pendingInterventionSuggestions,
 } from './fcaInterventionSuggestions.js'
 import { extractIntakeGoals, padGoalsForEditing } from './fcaIntakeGoals.js'
 import {
@@ -1187,40 +1189,42 @@ function InterventionCategoryEditor({
     const accentClasses = accent === 'sky'
         ? {
             bg: 'bg-sky-50', border: 'border-sky-200', text: 'text-sky-900',
-            chipSelected: 'bg-sky-600 text-white font-medium', chipUnselected: 'bg-sky-100 text-sky-800 hover:bg-sky-200',
-            infoBorder: 'border-sky-300', infoText: 'text-sky-700', infoHover: 'hover:bg-sky-100',
+            chip: 'bg-sky-100 text-sky-800 hover:bg-sky-200',
         }
         : {
             bg: 'bg-emerald-50', border: 'border-emerald-200', text: 'text-emerald-900',
-            chipSelected: 'bg-emerald-600 text-white font-medium', chipUnselected: 'bg-emerald-100 text-emerald-800 hover:bg-emerald-200',
-            infoBorder: 'border-emerald-300', infoText: 'text-emerald-700', infoHover: 'hover:bg-emerald-100',
+            chip: 'bg-emerald-100 text-emerald-800 hover:bg-emerald-200',
         }
+
+    // Anything already listed below is no longer a suggestion, so it is not repeated as a chip.
+    const pendingSuggestions = pendingInterventionSuggestions(suggestions, values)
+
+    const justificationFor = (intervention) => justificationMap.get(String(intervention || '').trim().toLowerCase()) || ''
 
     return (
         <div className="rounded-lg border border-gray-200 bg-white p-6 shadow-sm">
             <h3 className="text-sm font-semibold text-gray-900 mb-1">{title}</h3>
             <p className="text-sm text-gray-600 mb-4">{description}</p>
-            {suggestions.length > 0 && (
+            {pendingSuggestions.length > 0 && (
                 <div className={`mb-4 p-3 ${accentClasses.bg} border ${accentClasses.border} rounded`}>
-                    <p className={`text-xs font-medium ${accentClasses.text} mb-2`}>💡 Suggested (click to add):</p>
+                    <p className={`text-xs font-medium ${accentClasses.text} mb-2`}>💡 Suggested from the FCA Analyst and clinical notes (click to add):</p>
                     <div className="flex flex-wrap gap-2">
-                        {suggestions.map((intervention) => {
-                            const isSelected = values.includes(intervention)
-                            const justification = justificationMap.get(String(intervention || '').trim().toLowerCase()) || ''
+                        {pendingSuggestions.map((intervention) => {
+                            const justification = justificationFor(intervention)
                             return (
                                 <div key={intervention} className="inline-flex items-center gap-1">
                                     <button
                                         type="button"
                                         onClick={() => onToggleSuggestion(field, intervention)}
-                                        className={`text-xs px-2 py-1 rounded transition-colors ${isSelected ? accentClasses.chipSelected : accentClasses.chipUnselected}`}
+                                        className={`text-xs px-2 py-1 rounded transition-colors ${accentClasses.chip}`}
                                     >
-                                        {intervention} {isSelected ? '✓' : ''}
+                                        {intervention}
                                     </button>
                                     {justification && (
                                         <button
                                             type="button"
                                             onClick={() => onShowJustification({ intervention, justification })}
-                                            className={`inline-flex h-5 w-5 items-center justify-center rounded-full border ${accentClasses.infoBorder} bg-white text-[11px] font-semibold ${accentClasses.infoText} ${accentClasses.infoHover}`}
+                                            className="inline-flex h-5 w-5 items-center justify-center rounded-full border border-gray-300 bg-white text-[11px] font-semibold text-gray-500 hover:bg-gray-100"
                                             aria-label={`Show justification for ${intervention}`}
                                         >
                                             i
@@ -1233,24 +1237,37 @@ function InterventionCategoryEditor({
                 </div>
             )}
             <div className="space-y-3">
-                {values.map((intervention, idx) => (
-                    <div key={idx} className="flex gap-2">
-                        <input
-                            type="text"
-                            value={intervention}
-                            onChange={(e) => onArrayChange(field, idx, e.target.value)}
-                            title={justificationMap.get(String(intervention || '').trim().toLowerCase()) || undefined}
-                            className="flex-1 px-4 py-2 rounded-md border border-gray-300 focus:ring-2 focus:ring-blue-500 focus:border-transparent"
-                            placeholder={suggestions[idx] || COMMON_INTERVENTIONS[idx] || emptyPlaceholder}
-                            list={`${field}-list-${idx}`}
-                        />
-                        <datalist id={`${field}-list-${idx}`}>
-                            {[...new Set([...suggestions, ...COMMON_INTERVENTIONS])].map((item) => (
-                                <option key={item} value={item} />
-                            ))}
-                        </datalist>
-                    </div>
-                ))}
+                {values.map((intervention, idx) => {
+                    const justification = justificationFor(intervention)
+                    return (
+                        <div key={idx} className="flex items-center gap-2">
+                            <input
+                                type="text"
+                                value={intervention}
+                                onChange={(e) => onArrayChange(field, idx, e.target.value)}
+                                title={justification || undefined}
+                                className="flex-1 px-4 py-2 rounded-md border border-gray-300 focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                                placeholder={suggestions[idx] || COMMON_INTERVENTIONS[idx] || emptyPlaceholder}
+                                list={`${field}-list-${idx}`}
+                            />
+                            {justification && (
+                                <button
+                                    type="button"
+                                    onClick={() => onShowJustification({ intervention, justification })}
+                                    className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-gray-300 bg-white text-[11px] font-semibold text-gray-500 hover:bg-gray-100"
+                                    aria-label={`Show justification for ${intervention}`}
+                                >
+                                    i
+                                </button>
+                            )}
+                            <datalist id={`${field}-list-${idx}`}>
+                                {[...new Set([...suggestions, ...COMMON_INTERVENTIONS])].map((item) => (
+                                    <option key={item} value={item} />
+                                ))}
+                            </datalist>
+                        </div>
+                    )
+                })}
             </div>
             <button
                 type="button"
@@ -2439,6 +2456,12 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
         return () => window.clearInterval(intervalId)
     }, [queuePreparationActive])
 
+    // Suggestions already listed as concerns are not repeated as chips in Step 4.
+    const pendingSuggestedConcerns = useMemo(
+        () => pendingConcernSuggestions(suggestedConcerns, formData.concerns),
+        [suggestedConcerns, formData.concerns]
+    )
+
     const analysisInterventionJustificationMap = useMemo(() => {
         const map = new Map()
         for (const suggestion of analysisInterventionSuggestions) {
@@ -3016,26 +3039,21 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
                             <div className="rounded-lg border border-gray-200 bg-white p-6 shadow-sm">
                                 <p className="text-sm text-gray-600 mb-4">
                                     Select or describe the participant&apos;s current functional concerns. You can add or remove items as needed.
+                                    Suggestions from the FCA Analyst and clinical notes are already listed below — remove any that do not apply.
                                 </p>
-                                {suggestedConcerns.length > 0 && (
+                                {pendingSuggestedConcerns.length > 0 && (
                                     <div className="mb-4 p-3 bg-blue-50 border border-blue-200 rounded">
-                                        <p className="text-xs font-medium text-blue-900 mb-2">💡 Suggested concerns from the FCA Analyst and clinical notes (click to add):</p>
+                                        <p className="text-xs font-medium text-blue-900 mb-2">💡 Suggested from the FCA Analyst and clinical notes (click to add):</p>
                                         <div className="flex flex-wrap gap-2">
-                                            {suggestedConcerns.map((concern) => {
-                                                const isSelected = formData.concerns.includes(concern)
-                                                return (
-                                                    <button
-                                                        key={concern}
-                                                        onClick={() => handleToggleSuggestion('concerns', concern)}
-                                                        className={`text-xs px-2 py-1 rounded transition-colors ${isSelected
-                                                            ? 'bg-blue-600 text-white font-medium'
-                                                            : 'bg-blue-100 text-blue-800 hover:bg-blue-200'
-                                                            }`}
-                                                    >
-                                                        {concern} {isSelected ? '✓' : ''}
-                                                    </button>
-                                                )
-                                            })}
+                                            {pendingSuggestedConcerns.map((concern) => (
+                                                <button
+                                                    key={concern}
+                                                    onClick={() => handleToggleSuggestion('concerns', concern)}
+                                                    className="text-xs px-2 py-1 rounded transition-colors bg-blue-100 text-blue-800 hover:bg-blue-200"
+                                                >
+                                                    {concern}
+                                                </button>
+                                            ))}
                                         </div>
                                     </div>
                                 )}
@@ -3097,7 +3115,8 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
                                 The FCA Analyst and clinical notes identify interventions and supports in two
                                 categories: supports already <strong>addressed</strong>, and new or increased
                                 supports being <strong>recommended</strong>. Both feed into the report as their
-                                own section.
+                                own section. Suggestions from them are already listed below — edit or remove
+                                any that do not apply.
                             </p>
                             <InterventionCategoryEditor
                                 field="currentInterventions"
