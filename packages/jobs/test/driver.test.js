@@ -59,3 +59,22 @@ test('rejects an unknown worker instead of silently skipping it', () => {
 test('runs no cycles when nothing is selected', async () => {
     assert.deepEqual(await runOnce({ env: {} }), [])
 })
+
+test('a one-shot drain records that the workers ran', async () => {
+    // Every write path has to say the workers ran; a drain that passed no options left the
+    // stored record at workersRan: false, which GET /env-health reports as unhealthy.
+    const original = WORKERS.systemInfo.run
+    const received = []
+    WORKERS.systemInfo.run = async (options) => {
+        received.push(options)
+        return { skipped: false, ok: true }
+    }
+
+    try {
+        const results = await runOnce({ workers: ['systemInfo'], env: {} })
+        assert.deepEqual(received, [{ workersRan: true }])
+        assert.deepEqual(results, [{ worker: 'systemInfo', ok: true, result: { skipped: false, ok: true } }])
+    } finally {
+        WORKERS.systemInfo.run = original
+    }
+})
