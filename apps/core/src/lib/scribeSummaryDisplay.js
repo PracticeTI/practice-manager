@@ -75,6 +75,14 @@ export function isStructuredSummaryStyle(summaryStyle) {
     return STRUCTURED_SUMMARY_STYLES.includes(normalizeSummaryStyleKey(summaryStyle))
 }
 
+// The Action items card belongs to the General Summary version alone. Assessment drafts are
+// score sheets for the FCA builder, and the FCA/OTF10 evidence views are report prerequisites, so
+// none of them should put an Action items card on their version tabs.
+export function summaryStyleShowsActionItems(summaryStyle) {
+    const style = normalizeSummaryStyleKey(summaryStyle) || DEFAULT_SUMMARY_STYLE
+    return style === DEFAULT_SUMMARY_STYLE
+}
+
 /**
  * Human label for a stored summary style. An unlisted style still gets a readable label
  * (title-cased from its key) rather than disappearing from a list.

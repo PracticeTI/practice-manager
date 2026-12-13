@@ -7,7 +7,9 @@ import {
     DEFAULT_FCA_SUMMARISER_WORKER_PROMPT,
     compareInactiveAgentCardsByFunder,
     isAgentActiveForPatient,
+    isAgentCardInPlaceWindow,
     normalizePatientAgents,
+    sortPatientAgentCards,
 } from '../src/app/admin/patients/patientPageConfig.js'
 import {
     ASSESSMENT_AGENT_STYLES,
@@ -152,6 +154,33 @@ test('inactive agent cards retain grouped alphabetical order for other funders',
         cards.toSorted((left, right) => compareInactiveAgentCardsByFunder(left, right, 'WorkCover')).map((card) => card.key),
         ['general-a', 'general-b', 'ndis', 'tac']
     )
+})
+
+test('switched-off agent cards hold their normal slot during the placement override', () => {
+    const cards = [
+        { key: 'billing', label: 'Billing' },
+        { key: 'hsrSummariser', label: 'HSR Summariser', style: 'tacHelper' },
+        { key: 'scribe', label: 'Transcript Summariser' },
+    ]
+    const isActive = (agent) => agent.key === 'hsrSummariser'
+
+    // Default ordering hoists the one switched-on card above the inactive group.
+    assert.deepEqual(
+        sortPatientAgentCards(cards, { isActive }).map((agent) => agent.key),
+        ['hsrSummariser', 'billing', 'scribe']
+    )
+    // Pinned in place, it stays where its card type and label put it.
+    assert.deepEqual(
+        sortPatientAgentCards(cards, { isActive, keepInPlace: true }).map((agent) => agent.key),
+        ['billing', 'scribe', 'hsrSummariser']
+    )
+})
+
+test('the placement override follows the viewer local day', () => {
+    assert.equal(isAgentCardInPlaceWindow(new Date(2026, 11, 10, 23, 59, 59)), true)
+    assert.equal(isAgentCardInPlaceWindow(new Date(2026, 11, 11, 23, 59, 59)), true)
+    assert.equal(isAgentCardInPlaceWindow(new Date(2026, 11, 12, 0, 0, 1)), false)
+    assert.equal(isAgentCardInPlaceWindow(new Date('not-a-date')), false)
 })
 
 test('assessment template defaults cover every drafter and drop unknown keys', () => {

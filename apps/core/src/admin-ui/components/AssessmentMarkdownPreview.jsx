@@ -2,6 +2,7 @@
 
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
+import { normalizeAssessmentMarkdown } from '@/lib/assessmentMarkdown'
 
 const ASSESSMENT_MARKDOWN_COMPONENTS = {
     h1: ({ children }) => <h1 className="mt-5 text-xl font-bold text-gray-900 first:mt-0">{children}</h1>,
@@ -26,7 +27,7 @@ export default function AssessmentMarkdownPreview({ text, className = '' }) {
     return (
         <div className={className}>
             <ReactMarkdown remarkPlugins={[remarkGfm]} components={ASSESSMENT_MARKDOWN_COMPONENTS}>
-                {String(text || '')}
+                {normalizeAssessmentMarkdown(text)}
             </ReactMarkdown>
         </div>
     )

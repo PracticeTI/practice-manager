@@ -29,16 +29,21 @@ import {
 } from '@/lib/fcaReferenceDocuments'
 import {
     buildConcernPrefill,
+    concernSuggestionKey,
     extractConcernLabels,
     extractConcernsFromAnalysisPayload,
     mergeConcernSuggestions,
+    pendingConcernSuggestions,
 } from './fcaConcernSuggestions.js'
 import {
     extractAddressedInterventionsFromAnalysisPayload,
     extractInterventionRecommendationsFromAnalysisPayload,
+    interventionSuggestionKey,
     mergeInterventionSuggestions,
+    pendingInterventionSuggestions,
 } from './fcaInterventionSuggestions.js'
 import { extractIntakeGoals, padGoalsForEditing } from './fcaIntakeGoals.js'
+import { autoLinkAssessmentSheets, draftTimestamp } from './fcaAssessmentSheets.js'
 import {
     buildParticipantIdentityBlock,
     buildParticipantSources,
@@ -106,13 +111,6 @@ function describeAssessmentDraftTime(draft) {
     const date = new Date(created)
     if (Number.isNaN(date.getTime())) return ''
     return `${date.toLocaleDateString()}, ${date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`
-}
-
-/** When a draft was last written, in ms, so a refreshed draft can be told from the one before it. */
-function draftTimestamp(draft) {
-    const value = draft?.updatedAt || draft?.createdAt
-    const parsed = value ? new Date(value).getTime() : 0
-    return Number.isFinite(parsed) ? parsed : 0
 }
 
 /** The opening of a draft, so drafts written the same day can be told apart. */
@@ -1181,46 +1179,56 @@ function InterventionCategoryEditor({
     accent,
     onArrayChange,
     onAddItem,
+    onRemoveItem,
     onToggleSuggestion,
     onShowJustification,
 }) {
     const accentClasses = accent === 'sky'
         ? {
             bg: 'bg-sky-50', border: 'border-sky-200', text: 'text-sky-900',
-            chipSelected: 'bg-sky-600 text-white font-medium', chipUnselected: 'bg-sky-100 text-sky-800 hover:bg-sky-200',
-            infoBorder: 'border-sky-300', infoText: 'text-sky-700', infoHover: 'hover:bg-sky-100',
+            chip: 'bg-sky-100 text-sky-800 hover:bg-sky-200',
+            tag: 'bg-sky-100 text-sky-800',
         }
         : {
             bg: 'bg-emerald-50', border: 'border-emerald-200', text: 'text-emerald-900',
-            chipSelected: 'bg-emerald-600 text-white font-medium', chipUnselected: 'bg-emerald-100 text-emerald-800 hover:bg-emerald-200',
-            infoBorder: 'border-emerald-300', infoText: 'text-emerald-700', infoHover: 'hover:bg-emerald-100',
+            chip: 'bg-emerald-100 text-emerald-800 hover:bg-emerald-200',
+            tag: 'bg-emerald-100 text-emerald-800',
         }
+
+    // Anything already listed below is no longer a suggestion, so it is not repeated as a chip.
+    const pendingSuggestions = pendingInterventionSuggestions(suggestions, values)
+
+    // Rows that still match a suggestion keep the "Suggested" tag; editing the wording drops it, so
+    // the clinician can see at a glance which lines are the analyst's and which are their own.
+    const suggestionKeys = new Set(suggestions.map(interventionSuggestionKey))
+    const isSuggested = (intervention) => suggestionKeys.has(interventionSuggestionKey(intervention))
+
+    const justificationFor = (intervention) => justificationMap.get(String(intervention || '').trim().toLowerCase()) || ''
 
     return (
         <div className="rounded-lg border border-gray-200 bg-white p-6 shadow-sm">
             <h3 className="text-sm font-semibold text-gray-900 mb-1">{title}</h3>
             <p className="text-sm text-gray-600 mb-4">{description}</p>
-            {suggestions.length > 0 && (
+            {pendingSuggestions.length > 0 && (
                 <div className={`mb-4 p-3 ${accentClasses.bg} border ${accentClasses.border} rounded`}>
-                    <p className={`text-xs font-medium ${accentClasses.text} mb-2`}>💡 Suggested (click to add):</p>
+                    <p className={`text-xs font-medium ${accentClasses.text} mb-2`}>💡 Suggested from the FCA Analyst and clinical notes (click to add):</p>
                     <div className="flex flex-wrap gap-2">
-                        {suggestions.map((intervention) => {
-                            const isSelected = values.includes(intervention)
-                            const justification = justificationMap.get(String(intervention || '').trim().toLowerCase()) || ''
+                        {pendingSuggestions.map((intervention) => {
+                            const justification = justificationFor(intervention)
                             return (
                                 <div key={intervention} className="inline-flex items-center gap-1">
                                     <button
                                         type="button"
                                         onClick={() => onToggleSuggestion(field, intervention)}
-                                        className={`text-xs px-2 py-1 rounded transition-colors ${isSelected ? accentClasses.chipSelected : accentClasses.chipUnselected}`}
+                                        className={`text-xs px-2 py-1 rounded transition-colors ${accentClasses.chip}`}
                                     >
-                                        {intervention} {isSelected ? '✓' : ''}
+                                        {intervention}
                                     </button>
                                     {justification && (
                                         <button
                                             type="button"
                                             onClick={() => onShowJustification({ intervention, justification })}
-                                            className={`inline-flex h-5 w-5 items-center justify-center rounded-full border ${accentClasses.infoBorder} bg-white text-[11px] font-semibold ${accentClasses.infoText} ${accentClasses.infoHover}`}
+                                            className="inline-flex h-5 w-5 items-center justify-center rounded-full border border-gray-300 bg-white text-[11px] font-semibold text-gray-500 hover:bg-gray-100"
                                             aria-label={`Show justification for ${intervention}`}
                                         >
                                             i
@@ -1233,24 +1241,54 @@ function InterventionCategoryEditor({
                 </div>
             )}
             <div className="space-y-3">
-                {values.map((intervention, idx) => (
-                    <div key={idx} className="flex gap-2">
-                        <input
-                            type="text"
-                            value={intervention}
-                            onChange={(e) => onArrayChange(field, idx, e.target.value)}
-                            title={justificationMap.get(String(intervention || '').trim().toLowerCase()) || undefined}
-                            className="flex-1 px-4 py-2 rounded-md border border-gray-300 focus:ring-2 focus:ring-blue-500 focus:border-transparent"
-                            placeholder={suggestions[idx] || COMMON_INTERVENTIONS[idx] || emptyPlaceholder}
-                            list={`${field}-list-${idx}`}
-                        />
-                        <datalist id={`${field}-list-${idx}`}>
-                            {[...new Set([...suggestions, ...COMMON_INTERVENTIONS])].map((item) => (
-                                <option key={item} value={item} />
-                            ))}
-                        </datalist>
-                    </div>
-                ))}
+                {values.map((intervention, idx) => {
+                    const justification = justificationFor(intervention)
+                    return (
+                        <div key={idx} className="flex items-center gap-2">
+                            <input
+                                type="text"
+                                value={intervention}
+                                onChange={(e) => onArrayChange(field, idx, e.target.value)}
+                                title={justification || undefined}
+                                className="min-w-0 flex-1 px-4 py-2 rounded-md border border-gray-300 focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                                placeholder={suggestions[idx] || COMMON_INTERVENTIONS[idx] || emptyPlaceholder}
+                                list={`${field}-list-${idx}`}
+                            />
+                            {isSuggested(intervention) && (
+                                <span
+                                    className={`shrink-0 whitespace-nowrap rounded px-2 py-1 text-[11px] font-medium ${accentClasses.tag}`}
+                                    title="Suggested by the FCA Analyst and clinical notes. Editing this wording removes the tag."
+                                >
+                                    Suggested
+                                </span>
+                            )}
+                            {justification && (
+                                <button
+                                    type="button"
+                                    onClick={() => onShowJustification({ intervention, justification })}
+                                    className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-gray-300 bg-white text-[11px] font-semibold text-gray-500 hover:bg-gray-100"
+                                    aria-label={`Show justification for ${intervention}`}
+                                >
+                                    i
+                                </button>
+                            )}
+                            <button
+                                type="button"
+                                onClick={() => onRemoveItem(field, idx)}
+                                className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-lg leading-none text-gray-400 hover:bg-gray-100 hover:text-gray-700"
+                                aria-label={`Remove ${intervention || 'this item'}`}
+                                title="Remove"
+                            >
+                                ×
+                            </button>
+                            <datalist id={`${field}-list-${idx}`}>
+                                {[...new Set([...suggestions, ...COMMON_INTERVENTIONS])].map((item) => (
+                                    <option key={item} value={item} />
+                                ))}
+                            </datalist>
+                        </div>
+                    )
+                })}
             </div>
             <button
                 type="button"
@@ -1285,6 +1323,7 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
     const [patientFiles, setPatientFiles] = useState([])
     const [patientFilesLoading, setPatientFilesLoading] = useState(false)
     const [assessmentDrafts, setAssessmentDrafts] = useState([])
+    const [assessmentChangeFor, setAssessmentChangeFor] = useState('')
     const [assessmentStepLoadedFor, setAssessmentStepLoadedFor] = useState('')
     const [assessmentSheetsError, setAssessmentSheetsError] = useState('')
     const [assessmentSheetBusy, setAssessmentSheetBusy] = useState('')
@@ -1801,6 +1840,13 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
         }))
     }, [])
 
+    const handleRemoveArrayItem = useCallback((field, index) => {
+        setFormData((prev) => ({
+            ...prev,
+            [field]: (prev[field] || []).filter((_, i) => i !== index),
+        }))
+    }, [])
+
     const handleToggleSuggestion = useCallback((field, suggestion) => {
         setFormData((prev) => {
             const fieldArray = prev[field] || []
@@ -2039,6 +2085,30 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
                 .filter((row) => styles.has(String(row?.summaryStyle || '').trim()) && String(row?.summaryText || '').trim())
             setAssessmentDrafts(drafts)
 
+            // Link each instrument's latest draft unless the practitioner has already linked a sheet
+            // or said the assessment was not completed. Without this, moving to the next step
+            // silently left an available assessment out of the report.
+            setFormData((prev) => {
+                const autoLinked = autoLinkAssessmentSheets({
+                    sheets: prev.assessmentSheets,
+                    statuses: prev.assessmentStatuses,
+                    drafts,
+                    instruments: ASSESSMENT_INSTRUMENTS,
+                    buildSheet: (item, draft) => ({
+                        instrument: item.instrument,
+                        source: [assessmentDraftAuthor(item), describeAssessmentDraftTime(draft)].filter(Boolean).join(', '),
+                        content: String(draft?.summaryText || '').slice(0, ASSESSMENT_SHEET_MAX_CHARS),
+                        auto: true,
+                    }),
+                })
+                if (!autoLinked) return prev
+                return {
+                    ...prev,
+                    assessmentSheets: autoLinked.sheets,
+                    assessmentStatuses: autoLinked.statuses,
+                }
+            })
+
             // A drafting request the clinician made from this step has landed, so stop polling and
             // say so on the card that asked for it. A re-draft updates the existing row rather
             // than adding one, so the newest write time is the signal, not the draft count.
@@ -2124,13 +2194,15 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
         }
     }, [assessmentDraftBusy, assessmentDrafts, getAttachmentRequestHeaders, patientId, queueDomain])
 
-    const linkAssessmentDraft = useCallback((item, draft) => {        const timeLabel = describeAssessmentDraftTime(draft)
+    const linkAssessmentDraft = useCallback((item, draft) => {
+        const timeLabel = describeAssessmentDraftTime(draft)
         const author = assessmentDraftAuthor(item)
         setAssessmentSheet(item.instrument, {
             instrument: item.instrument,
             source: [author, timeLabel].filter(Boolean).join(', '),
             content: String(draft?.summaryText || '').slice(0, ASSESSMENT_SHEET_MAX_CHARS),
         })
+        setAssessmentChangeFor('')
     }, [setAssessmentSheet])
 
     const linkAssessmentFile = useCallback(async (instrument, fileId) => {
@@ -2150,6 +2222,7 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
                 source: String(file.file_name || 'Patient file').trim(),
                 content: String(text).slice(0, ASSESSMENT_SHEET_MAX_CHARS),
             })
+            setAssessmentChangeFor('')
         } catch (error) {
             setAssessmentSheetsError(error?.message || 'Failed to read that file')
         } finally {
@@ -2191,6 +2264,7 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
                 source: String(uploaded.fileName || 'Uploaded score sheet').trim(),
                 content: String(text || '').slice(0, ASSESSMENT_SHEET_MAX_CHARS),
             })
+            setAssessmentChangeFor('')
         } catch (error) {
             setAssessmentSheetsError(error?.message || 'Failed to upload that file')
         } finally {
@@ -2438,6 +2512,16 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
 
         return () => window.clearInterval(intervalId)
     }, [queuePreparationActive])
+
+    // Suggestions already listed as concerns are not repeated as chips in Step 4.
+    const pendingSuggestedConcerns = useMemo(
+        () => pendingConcernSuggestions(suggestedConcerns, formData.concerns),
+        [suggestedConcerns, formData.concerns]
+    )
+    const concernSuggestionKeys = useMemo(
+        () => new Set(suggestedConcerns.map(concernSuggestionKey)),
+        [suggestedConcerns]
+    )
 
     const analysisInterventionJustificationMap = useMemo(() => {
         const map = new Map()
@@ -3016,40 +3100,52 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
                             <div className="rounded-lg border border-gray-200 bg-white p-6 shadow-sm">
                                 <p className="text-sm text-gray-600 mb-4">
                                     Select or describe the participant&apos;s current functional concerns. You can add or remove items as needed.
+                                    Suggestions from the FCA Analyst and clinical notes are already listed below and tagged Suggested — remove any that do not apply.
                                 </p>
-                                {suggestedConcerns.length > 0 && (
+                                {pendingSuggestedConcerns.length > 0 && (
                                     <div className="mb-4 p-3 bg-blue-50 border border-blue-200 rounded">
-                                        <p className="text-xs font-medium text-blue-900 mb-2">💡 Suggested concerns from the FCA Analyst and clinical notes (click to add):</p>
+                                        <p className="text-xs font-medium text-blue-900 mb-2">💡 Suggested from the FCA Analyst and clinical notes (click to add):</p>
                                         <div className="flex flex-wrap gap-2">
-                                            {suggestedConcerns.map((concern) => {
-                                                const isSelected = formData.concerns.includes(concern)
-                                                return (
-                                                    <button
-                                                        key={concern}
-                                                        onClick={() => handleToggleSuggestion('concerns', concern)}
-                                                        className={`text-xs px-2 py-1 rounded transition-colors ${isSelected
-                                                            ? 'bg-blue-600 text-white font-medium'
-                                                            : 'bg-blue-100 text-blue-800 hover:bg-blue-200'
-                                                            }`}
-                                                    >
-                                                        {concern} {isSelected ? '✓' : ''}
-                                                    </button>
-                                                )
-                                            })}
+                                            {pendingSuggestedConcerns.map((concern) => (
+                                                <button
+                                                    key={concern}
+                                                    onClick={() => handleToggleSuggestion('concerns', concern)}
+                                                    className="text-xs px-2 py-1 rounded transition-colors bg-blue-100 text-blue-800 hover:bg-blue-200"
+                                                >
+                                                    {concern}
+                                                </button>
+                                            ))}
                                         </div>
                                     </div>
                                 )}
                                 <div className="space-y-3">
                                     {formData.concerns.map((concern, idx) => (
-                                        <div key={idx} className="flex gap-2">
+                                        <div key={idx} className="flex items-center gap-2">
                                             <input
                                                 type="text"
                                                 value={concern}
                                                 onChange={(e) => handleArrayChange('concerns', idx, e.target.value)}
-                                                className="flex-1 px-4 py-2 rounded-md border border-gray-300 focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                                                className="min-w-0 flex-1 px-4 py-2 rounded-md border border-gray-300 focus:ring-2 focus:ring-blue-500 focus:border-transparent"
                                                 placeholder={suggestedConcerns[idx] || COMMON_CONCERNS[idx] || 'Enter a concern'}
                                                 list={`concerns-list-${idx}`}
                                             />
+                                            {concernSuggestionKeys.has(concernSuggestionKey(concern)) && (
+                                                <span
+                                                    className="shrink-0 whitespace-nowrap rounded bg-blue-100 px-2 py-1 text-[11px] font-medium text-blue-800"
+                                                    title="Suggested by the FCA Analyst and clinical notes. Editing this wording removes the tag."
+                                                >
+                                                    Suggested
+                                                </span>
+                                            )}
+                                            <button
+                                                type="button"
+                                                onClick={() => handleRemoveArrayItem('concerns', idx)}
+                                                className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-lg leading-none text-gray-400 hover:bg-gray-100 hover:text-gray-700"
+                                                aria-label={`Remove ${concern || 'this concern'}`}
+                                                title="Remove"
+                                            >
+                                                ×
+                                            </button>
                                             <datalist id={`concerns-list-${idx}`}>
                                                 {[...new Set([...suggestedConcerns, ...COMMON_CONCERNS])].map((item) => (
                                                     <option key={item} value={item} />
@@ -3097,7 +3193,8 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
                                 The FCA Analyst and clinical notes identify interventions and supports in two
                                 categories: supports already <strong>addressed</strong>, and new or increased
                                 supports being <strong>recommended</strong>. Both feed into the report as their
-                                own section.
+                                own section. Suggestions from them are already listed below and tagged
+                                Suggested — edit or remove any that do not apply.
                             </p>
                             <InterventionCategoryEditor
                                 field="currentInterventions"
@@ -3110,6 +3207,7 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
                                 accent="sky"
                                 onArrayChange={handleArrayChange}
                                 onAddItem={handleAddArrayItem}
+                                onRemoveItem={handleRemoveArrayItem}
                                 onToggleSuggestion={handleToggleSuggestion}
                                 onShowJustification={setInterventionInfoSuggestion}
                             />
@@ -3124,6 +3222,7 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
                                 accent="emerald"
                                 onArrayChange={handleArrayChange}
                                 onAddItem={handleAddArrayItem}
+                                onRemoveItem={handleRemoveArrayItem}
                                 onToggleSuggestion={handleToggleSuggestion}
                                 onShowJustification={setInterventionInfoSuggestion}
                             />
@@ -3238,8 +3337,10 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
                             <div className="rounded-lg border border-gray-200 bg-white p-6 shadow-sm">
                                 <h3 className="text-sm font-semibold text-gray-900">Standardised assessments</h3>
                                 <p className="mt-1 max-w-2xl text-xs text-gray-600">
-                                    Link the score sheet for each assessment. A linked sheet is quoted in the sections that interpret
-                                    measures and in the executive summary, and reproduced unedited in the report&apos;s appendix.
+                                    Link the score sheet for each assessment. Anything the participant already has a draft
+                                    for is linked automatically — use Change to choose a different sheet. A linked sheet is
+                                    quoted in the sections that interpret measures and in the executive summary, and
+                                    reproduced unedited in the report&apos;s appendix.
                                 </p>
 
                                 {!patientId && (
@@ -3256,6 +3357,7 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
                                         const linked = sheetForInstrument(item.instrument)
                                         const drafts = assessmentDrafts.filter((draft) => String(draft?.summaryStyle || '') === item.summaryStyle)
                                         const busy = assessmentSheetBusy === item.instrument
+                                        const changing = assessmentChangeFor === item.instrument
                                         const status = String(formData.assessmentStatuses?.[item.instrument] || '')
 
                                         return (
@@ -3268,7 +3370,10 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
                                                     {linked && (
                                                         <button
                                                             type="button"
-                                                            onClick={() => setAssessmentSheet(item.instrument, null)}
+                                                            onClick={() => {
+                                                                setAssessmentChangeFor('')
+                                                                setAssessmentSheet(item.instrument, null)
+                                                            }}
                                                             className="rounded-md border border-gray-300 bg-white px-3 py-1.5 text-sm font-medium text-gray-700 hover:bg-gray-50"
                                                         >
                                                             Remove
@@ -3276,22 +3381,37 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
                                                     )}
                                                 </div>
 
-                                                {linked ? (
+                                                {linked && (
                                                     <div className="mt-2">
                                                         <p className="text-sm text-gray-700">Linked: {linked.source || 'score sheet'}</p>
-                                                        <button
-                                                            type="button"
-                                                            onClick={() => setAssessmentSheetPreview({
-                                                                instrument: item.instrument,
-                                                                source: linked.source,
-                                                                content: linked.content,
-                                                            })}
-                                                            className="mt-1 text-sm font-medium text-blue-700 hover:underline"
-                                                        >
-                                                            Read the score sheet
-                                                        </button>
+                                                        <div className="mt-1 flex flex-wrap items-center gap-3">
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => setAssessmentSheetPreview({
+                                                                    instrument: item.instrument,
+                                                                    source: linked.source,
+                                                                    content: linked.content,
+                                                                })}
+                                                                className="text-sm font-medium text-blue-700 hover:underline"
+                                                            >
+                                                                Read the score sheet
+                                                            </button>
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => setAssessmentChangeFor(changing ? '' : item.instrument)}
+                                                                className="text-sm font-medium text-blue-700 hover:underline"
+                                                            >
+                                                                {changing ? 'Keep the current sheet' : 'Change'}
+                                                            </button>
+                                                        </div>
+                                                        {linked.auto && !changing && (
+                                                            <p className="mt-1 text-xs text-gray-500">
+                                                                Linked automatically from the latest draft. Choose Change to use a different sheet.
+                                                            </p>
+                                                        )}
                                                     </div>
-                                                ) : (
+                                                )}
+                                                {(!linked || changing) && (
                                                     <div className="mt-2 space-y-2">
                                                         {drafts.length === 0 && (
                                                             <p className="text-sm text-gray-600">No assessment from the {assessmentDraftAuthor(item)} for this participant yet.</p>
@@ -3304,7 +3424,9 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
                                                                 className="block w-full rounded-md border border-blue-300 bg-blue-50 px-3 py-2 text-left hover:bg-blue-100"
                                                             >
                                                                 <span className="block text-sm font-medium text-blue-700">
-                                                                    Use the assessment from the {assessmentDraftAuthor(item)}
+                                                                    {changing
+                                                                        ? `Replace with the assessment from the ${assessmentDraftAuthor(item)}`
+                                                                        : `Use the assessment from the ${assessmentDraftAuthor(item)}`}
                                                                 </span>
                                                                 <span className="mt-0.5 block truncate text-xs font-normal text-blue-700/80">
                                                                     {[describeAssessmentDraftTime(drafts[0]), describeAssessmentDraftGist(drafts[0])].filter(Boolean).join(' · ')}

@@ -249,16 +249,30 @@ export default function PatientOverviewTab({
                                         const isAssessmentBuilder = agent.key === 'cansBuilder'
                                             || agent.key === 'fimBuilder'
                                             || agent.key === 'whodasBuilder'
+                                        const assessmentSummaryStyle = String(ASSESSMENT_AGENT_DEFINITIONS[agent.key]?.style || '').trim()
                                         const assessmentSummaryExists = isAssessmentBuilder
                                             && (Array.isArray(scribeSummaries) ? scribeSummaries : []).some(
                                                 (item) => item?.summaryStyle === ASSESSMENT_AGENT_DEFINITIONS[agent.key]?.style
                                             )
+                                        // The scribe status endpoint returns the patient's latest queue row,
+                                        // which may belong to another summariser. Only borrow it when it names
+                                        // this drafter's own summary style.
+                                        const latestScribeSummaryStyle = String(
+                                            scribeJobStatus?.latest?.payload?.scribeConfig?.summaryStyle
+                                            || scribeJobStatus?.latest?.payload?.summaryStyle
+                                            || ''
+                                        ).trim()
+                                        const assessmentJobStatus = isAssessmentBuilder
+                                            && scribeJobStatus
+                                            && latestScribeSummaryStyle === assessmentSummaryStyle
+                                            ? scribeJobStatus
+                                            : null
                                         const workerStatus = agent.key === 'reporting' || agent.key === 'hsrCreator'
                                             ? reportJobStatus
                                             : agent.key === 'equipmentSourcer'
                                                 ? equipmentSourcing
                                                 : isAssessmentBuilder
-                                                    ? (assessmentSummaryExists ? { statusLabel: 'Ready' } : null)
+                                                    ? (assessmentSummaryExists ? { statusLabel: 'Ready' } : assessmentJobStatus)
                                                     : agent.key === 'quoteWriter'
                                                     ? null
                                                     : agent.key === 'analyst'
@@ -272,7 +286,9 @@ export default function PatientOverviewTab({
                                             ? reportJobLoading
                                             : agent.key === 'equipmentSourcer'
                                                 ? equipmentSourcingLoading
-                                                : agent.key === 'quoteWriter' || isAssessmentBuilder
+                                                : isAssessmentBuilder
+                                                    ? scribeJobLoading
+                                                    : agent.key === 'quoteWriter'
                                                     ? false
                                                     : agent.key === 'analyst'
                                                         ? analysisJobLoading
@@ -313,7 +329,9 @@ export default function PatientOverviewTab({
                                             ? 'Not configured'
                                             : enabled
                                                 ? (resolvedStatusLabel === 'Waiting' || resolvedStatusLabel === 'waiting'
-                                                    ? (agent.key === 'fcaSummariser' ? 'Waiting' : 'Working')
+                                                    ? (agent.key === 'fcaSummariser' || (isAssessmentBuilder && !assessmentJobStatus)
+                                                        ? 'Waiting'
+                                                        : 'Working')
                                                     : resolvedStatusLabel)
                                                 : 'Inactive'
                                         const showOpenReportLink = (agent.key === 'reporting' || agent.key === 'hsrCreator') && hasFormalReport && workerStatusLabel === 'Ready'

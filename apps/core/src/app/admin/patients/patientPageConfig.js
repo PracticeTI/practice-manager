@@ -223,6 +223,46 @@ export function compareInactiveAgentCardsByFunder(left, right, patientFunder) {
     return String(left?.label || '').localeCompare(String(right?.label || ''), undefined, { sensitivity: 'base' })
 }
 
+// Temporary placement override: for the rest of the viewer's local day on 11 Dec 2026,
+// switched-off worker cards hold their normal grid slot instead of being regrouped under
+// the "Inactive" heading. Reading the local date (rather than a fixed timezone) makes the
+// override end at each user's own midnight. Remove this override and its call sites after
+// that day.
+export const AGENT_CARD_IN_PLACE_LAST_LOCAL_DATE = '2026-12-11'
+
+export function getLocalDateKey(date = new Date()) {
+    const pad = (value) => String(value).padStart(2, '0')
+    return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
+}
+
+export function isAgentCardInPlaceWindow(now = new Date()) {
+    if (!(now instanceof Date) || Number.isNaN(now.getTime())) return false
+    return getLocalDateKey(now) <= AGENT_CARD_IN_PLACE_LAST_LOCAL_DATE
+}
+
+export function sortPatientAgentCards(cards, { isActive = () => false, keepInPlace = false } = {}) {
+    const agents = Array.isArray(cards) ? cards : []
+    // While cards are pinned in place the on/off state must not influence their position.
+    const hasActiveAgent = keepInPlace ? false : agents.some((agent) => isActive(agent))
+
+    return [...agents].sort((left, right) => {
+        const leftEnabled = isActive(left)
+        const rightEnabled = isActive(right)
+        if (!keepInPlace && hasActiveAgent && leftEnabled !== rightEnabled) {
+            return leftEnabled ? -1 : 1
+        }
+
+        if (keepInPlace || !hasActiveAgent || (leftEnabled && rightEnabled)) {
+            const leftType = AGENT_CARD_STYLES[left?.style || 'general']?.badge || ''
+            const rightType = AGENT_CARD_STYLES[right?.style || 'general']?.badge || ''
+            const typeComparison = leftType.localeCompare(rightType, undefined, { sensitivity: 'base' })
+            if (typeComparison !== 0) return typeComparison
+        }
+
+        return String(left?.label || '').localeCompare(String(right?.label || ''), undefined, { sensitivity: 'base' })
+    })
+}
+
 export const  REPORT_TYPE_LABELS = {
     'functional-capacity-assessment': 'Functional Capacity Assessment (FCA)',
     'assistive-technology-assessment': 'Assistive Technology Assessment (AT)',
