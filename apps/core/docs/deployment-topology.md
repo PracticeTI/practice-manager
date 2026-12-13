@@ -110,7 +110,10 @@ build/runtime identity without probing the database or external services.
 For worker freshness, use [`GET /env-health`](../src/app/env-health/route.js) with
 `?environment=<name>` (or `?domain=<name>`). It reads `system_settings` at
 `env_health_<name>` and returns HTTP 200 only when `workersRan` is `true` and its timestamp
-is within the past two hours; missing, stale, or unsuccessful records return HTTP 503.
+is within the past two hours; missing, stale, or unsuccessful records return HTTP 503. Every
+writer records `workersRan` true, a one-shot drain included, and the record is refreshed at
+most once per [`ENV_HEALTH_INTERVAL_SECONDS`](../../../apps/runtime/.env.example), so that
+interval must stay below the check's two-hour window.
 
 ## Skipping builds for documentation
 

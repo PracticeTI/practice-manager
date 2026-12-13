@@ -104,10 +104,12 @@ test('skips an update while the existing health record is still fresh', async ()
 
 test('forceRun bypasses the configured interval', async () => {
     let query
+    let values
     const result = await runSystemInfoWorkerCycle({
         connection: {
-            async query(sql) {
+            async query(sql, params) {
                 query = sql
+                values = params
                 return { rows: [{ key: 'env_health_test' }] }
             },
         },
@@ -118,6 +120,9 @@ test('forceRun bypasses the configured interval', async () => {
 
     assert.equal(result.ok, true)
     assert.doesNotMatch(query, /updated_at <=/)
+    // The gated SQL names $3; a forced upsert has only two placeholders and is sent
+    // with two parameters.
+    assert.deepEqual(values, ['env_health_test', JSON.stringify(result.health)])
 })
 
 test('ENV_HEALTH_WORKER_ENABLED=false disables updates', async () => {

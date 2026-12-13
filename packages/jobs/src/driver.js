@@ -41,6 +41,11 @@ export function isFlagTrue(value) {
  * `requiresExplicitFlag` covers workers that default to *enabled* in the service. In the
  * core app they must be opted into, or every single-practitioner install would start
  * polling the environment-health table on boot.
+ *
+ * `onceOptions` are the arguments a one-shot drain passes to `run`. The environment-health
+ * worker must record that a drain ran — every write path passes `workersRan: true`, so the
+ * stored record never falls back to `false` — while its interval gate still holds the write
+ * to one per `ENV_HEALTH_INTERVAL_SECONDS`.
  */
 export const WORKERS = {
   analysis: { label: 'Analysis worker', enableEnv: 'ANALYSIS_WORKER_ENABLED', start: startAnalysisWorker, run: runAnalysisWorkerCycle },
@@ -53,7 +58,7 @@ export const WORKERS = {
   report: { label: 'Report worker', enableEnv: 'REPORT_WORKER_ENABLED', start: startReportWorker, run: runReportWorkerCycle },
   schedulingReminder: { label: 'Scheduling reminder worker', enableEnv: 'SCHEDULING_REMINDER_WORKER_ENABLED', start: startSchedulingReminderWorker, run: runSchedulingReminderCycle },
   scribe: { label: 'Scribe worker', enableEnv: 'SCRIBE_WORKER_ENABLED', start: startScribeWorker, run: runScribeWorkerCycle },
-  systemInfo: { label: 'Environment health worker', enableEnv: 'ENV_HEALTH_WORKER_ENABLED', requiresExplicitFlag: true, start: startSystemInfoWorker, run: runSystemInfoWorkerCycle },
+  systemInfo: { label: 'Environment health worker', enableEnv: 'ENV_HEALTH_WORKER_ENABLED', requiresExplicitFlag: true, start: startSystemInfoWorker, run: runSystemInfoWorkerCycle, onceOptions: { workersRan: true } },
 }
 
 export const WORKER_KEYS = Object.keys(WORKERS)
@@ -157,7 +162,7 @@ export function startWorkers(options = {}) {
 /**
  * Run one cycle of the selected workers and return per-worker outcomes.
  * Explicitly selected workers run even when their enable flag is off — a one-shot drain
- * is an operator action, not a poll loop.
+ * is an operator action, not a poll loop. Each worker receives its `onceOptions`.
  *
  * @param {{ workers?: string[]|string, env?: Record<string, string|undefined> }} [options]
  * @returns {Promise<Array<{ worker: string, ok: boolean, result?: unknown, error?: string }>>}
@@ -170,7 +175,7 @@ export async function runOnce(options = {}) {
   for (const key of keys) {
     const spec = WORKERS[key]
     try {
-      results.push({ worker: key, ok: true, result: await spec.run() })
+      results.push({ worker: key, ok: true, result: await spec.run(spec.onceOptions) })
     } catch (error) {
       results.push({ worker: key, ok: false, error: error?.message || String(error) })
     }
