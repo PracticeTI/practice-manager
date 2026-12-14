@@ -134,7 +134,7 @@ export const REPORT_COVER_FONT_STACK = "'Calibri', 'Carlito', 'Segoe UI', 'Helve
 
 export const REPORT_COVER_SCALE = {
     eyebrow: { sizePoints: 15, bold: true, color: '3C5488', letterSpacingPoints: 1.2, beforePoints: 46, afterPoints: 8 },
-    title: { sizePoints: 24, bold: true, color: '011A4C', linePoints: 29.5, beforePoints: 0, afterPoints: 13 },
+    title: { sizePoints: 24, bold: true, color: '011A4C', linePoints: 29.5, beforePoints: 24, afterPoints: 13 },
     rule: { thicknessPoints: 1.5, color: '011A4C', afterPoints: 16 },
     name: { sizePoints: 17, bold: false, color: '000000', linePoints: 21, beforePoints: 0, afterPoints: 7 },
     meta: { sizePoints: 10, bold: false, color: '595959', linePoints: 13, beforePoints: 0, afterPoints: 13 },
@@ -185,7 +185,9 @@ export const REPORT_CALLOUT_VARIANTS = {
     },
     notice: {
         borderColor: '011A4C',
-        fillColor: 'EDF0F6',
+        // A clear blue tint rather than the near-white `finding` fill, so the cover notice reads
+        // as a panel on paper and on screen.
+        fillColor: 'D9E4F7',
         textColor: '1C1917',
         labelColor: '011A4C',
         borderEighths: { top: 4, right: 4, bottom: 4, left: 16 },

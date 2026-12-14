@@ -93,6 +93,18 @@ function isHeading(node) {
     return node?.nodeType === 1 && /^H[1-6]$/.test(node.tagName)
 }
 
+/** Removes template header images from a rendered page (used on every page after the cover). */
+function stripTemplateHeaderImages(pageHtml) {
+    if (typeof DOMParser === 'undefined') return pageHtml
+
+    const parsed = new DOMParser().parseFromString(`<div>${String(pageHtml || '')}</div>`, 'text/html')
+    const root = parsed.body.firstElementChild
+    if (!root) return pageHtml
+
+    root.querySelectorAll('img.template-header-image').forEach((image) => image.remove())
+    return root.innerHTML
+}
+
 /** A level-two heading is a report section and starts a new page. */
 function startsReportSection(node) {
     return node?.nodeType === 1
@@ -108,7 +120,7 @@ function startsReportSection(node) {
  * moves to the next page; a single block taller than a page is left intact and
  * allowed to grow its page rather than being clipped or split mid-element.
  */
-async function paginateHtml(source, contentWidth, contentHeight) {
+async function paginateHtml(source, contentWidth, contentHeight, maxPages = Infinity) {
     const sourceNodes = Array.from(source.childNodes).filter((node) => (
         node.nodeType === 1 || (node.nodeType === 3 && node.textContent.trim())
     ))
@@ -123,6 +135,8 @@ async function paginateHtml(source, contentWidth, contentHeight) {
     }
 
     for (const node of sourceNodes) {
+        if (pages.length >= maxPages) break
+
         if (isReportPageBreakElement(node)) {
             finishPage()
             continue
@@ -160,6 +174,12 @@ async function paginateHtml(source, contentWidth, contentHeight) {
 
     finishPage()
     page.remove()
+
+    // A bounded preview stops after the pages it asked for, so a long draft body is not measured
+    // and corrected only to be discarded.
+    if (Number.isFinite(maxPages)) {
+        return pages.slice(0, maxPages)
+    }
 
     // Avoid a heading stranded at the bottom of a page.
     const pageContainers = pages.map((html) => {
@@ -277,11 +297,19 @@ export default function A4PagedReport({
     pageWidth = REPORT_A4_PAGE_WIDTH,
     pageHeight = REPORT_A4_PAGE_HEIGHT,
     branding = null,
+    maxPages = 0,
     emptyMessage = 'No report content.',
 }) {
     const sourceRef = useRef(null)
     const [pages, setPages] = useState([])
     const [isPaginating, setIsPaginating] = useState(true)
+    // A cover that carries the template's own large logo replaces the running header on page one.
+    const [coverSuppressesHeader, setCoverSuppressesHeader] = useState(false)
+
+    // A positive page limit gives a bounded preview; zero keeps the full document.
+    const pageLimit = Number.isFinite(Number(maxPages)) && Number(maxPages) > 0
+        ? Math.floor(Number(maxPages))
+        : Infinity
 
     // A branded header reserves the top of every page, so the body starts at the branded margin
     // instead of the plain one. Without branding the layout is unchanged.
@@ -305,11 +333,10 @@ export default function A4PagedReport({
             content.style.width = `${contentWidth}px`
             content.innerHTML = String(html || '')
 
-            // The document body may still open with the practice logo lifted from the Word
-            // template. When the running header draws that logo, the body copy would repeat it.
-            if (brandingKey) {
-                content.querySelectorAll('img.template-header-image').forEach((image) => image.remove())
-            }
+            // The cover keeps the practice logo lifted from the template: page one then shows that
+            // logo instead of the running header. Reports without a cover logo keep the header on
+            // every page, exactly as before.
+            const hasCoverLogo = Boolean(content.querySelector('img.template-header-image'))
 
             source.appendChild(content)
 
@@ -325,21 +352,30 @@ export default function A4PagedReport({
 
             let nextPages = []
             try {
-                nextPages = await paginateHtml(content, contentWidth, contentHeight)
+                nextPages = await paginateHtml(content, contentWidth, contentHeight, pageLimit)
             } catch (error) {
                 console.error('Could not paginate the report', error)
             } finally {
                 if (!cancelled) setIsPaginating(false)
             }
             if (cancelled) return
-            setPages(nextPages)
+
+            // Page one keeps the large template logo; every later page gets the running header
+            // instead, so a template logo repeated in the body is dropped there.
+            const renderedPages = brandingKey
+                ? nextPages.map((pageHtml, index) => (
+                    index === 0 && hasCoverLogo ? pageHtml : stripTemplateHeaderImages(pageHtml)
+                ))
+                : nextPages
+            setCoverSuppressesHeader(Boolean(brandingKey) && hasCoverLogo)
+            setPages(renderedPages)
         }
 
         paginate()
         return () => {
             cancelled = true
         }
-    }, [html, contentWidth, contentHeight, brandingKey])
+    }, [html, contentWidth, contentHeight, brandingKey, pageLimit])
 
     return (
         <>
@@ -381,7 +417,9 @@ export default function A4PagedReport({
                                 }}
                                 dangerouslySetInnerHTML={{ __html: pageHtml }}
                             />
-                            {activeBranding ? <ReportPageHeader branding={activeBranding} margin={margin} /> : null}
+                            {activeBranding && !(index === 0 && coverSuppressesHeader)
+                                ? <ReportPageHeader branding={activeBranding} margin={margin} />
+                                : null}
                             <div className="pointer-events-none absolute inset-x-0 bottom-4 text-center text-[11px] tabular-nums text-stone-400">
                                 Page {index + 1} of {pages.length}
                             </div>

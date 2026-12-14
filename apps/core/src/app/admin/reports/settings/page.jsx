@@ -40,6 +40,7 @@ import {
     normalizeFcaPromptConfig,
 } from '@/admin-ui/components/FcaPromptSetupModal.jsx'
 import { readStoredDefaultDomain } from '@/lib/defaultDomainPreference'
+import { FCA_DEFAULT_REPORT_PURPOSE } from '@/lib/fcaReportTemplate'
 
 const DEFAULT_REPORT_TYPE = {
     id: 'general-progress',
@@ -1289,6 +1290,9 @@ function normalizeSettings(input) {
             reportHeaderText: String(candidate?.config?.reportHeaderText || '').trim(),
             reportHeaderLogoUrl: String(candidate?.config?.reportHeaderLogoUrl || '').trim(),
             daysHoursAvailable: String(candidate?.config?.daysHoursAvailable || '').trim(),
+            fcaAssessorName: String(candidate?.config?.fcaAssessorName || '').trim(),
+            fcaAssessorCredentials: String(candidate?.config?.fcaAssessorCredentials || '').trim(),
+            fcaReportPurpose: String(candidate?.config?.fcaReportPurpose || '').trim(),
             hasProviderApiKeys: candidate?.config?.hasProviderApiKeys && typeof candidate.config.hasProviderApiKeys === 'object'
                 ? candidate.config.hasProviderApiKeys
                 : { openai: false, claude: false, gemini: false },
@@ -3775,6 +3779,61 @@ export default function ReportSettingsPage() {
                             />
                             <span className="mt-1 block text-xs text-gray-500">Optional. Blank uses the domain&apos;s own <code>/&lt;domain&gt;/logo.png</code>.</span>
                         </label>
+
+                        <div className="md:col-span-2 rounded-md border border-gray-200 bg-gray-50 p-3">
+                            <p className="text-xs font-semibold text-gray-900">FCA cover page</p>
+                            <p className="mt-0.5 text-xs text-gray-600">
+                                Pre-fills the final step of the FCA builder. Each report can still change these before it is queued.
+                                Leave the assessor fields blank to use the name and credentials from the report header line.
+                            </p>
+                            <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                                <label className="block">
+                                    <span className="text-xs font-medium text-gray-700">Assessing OT</span>
+                                    <input
+                                        type="text"
+                                        value={settings.config.fcaAssessorName || ''}
+                                        onChange={(event) => setSettings((prev) => ({
+                                            ...prev,
+                                            config: { ...prev.config, fcaAssessorName: event.target.value },
+                                        }))}
+                                        placeholder="e.g. Kate O'Callaghan"
+                                        className="mt-1 w-full rounded-md border border-gray-300 px-3 py-2 text-sm"
+                                    />
+                                    <span className="mt-1 block text-xs text-gray-500">Used for the <code>{'{{assessor_name}}'}</code> report placeholder.</span>
+                                </label>
+                                <label className="block">
+                                    <span className="text-xs font-medium text-gray-700">Credentials</span>
+                                    <input
+                                        type="text"
+                                        value={settings.config.fcaAssessorCredentials || ''}
+                                        onChange={(event) => setSettings((prev) => ({
+                                            ...prev,
+                                            config: { ...prev.config, fcaAssessorCredentials: event.target.value },
+                                        }))}
+                                        placeholder="e.g. Occupational Therapist · AHPRA registered"
+                                        className="mt-1 w-full rounded-md border border-gray-300 px-3 py-2 text-sm"
+                                    />
+                                    <span className="mt-1 block text-xs text-gray-500">Used for the <code>{'{{assessor_credentials}}'}</code> report placeholder.</span>
+                                </label>
+                            </div>
+                            <label className="mt-3 block">
+                                <span className="text-xs font-medium text-gray-700">Report purpose</span>
+                                <textarea
+                                    value={settings.config.fcaReportPurpose || ''}
+                                    onChange={(event) => setSettings((prev) => ({
+                                        ...prev,
+                                        config: { ...prev.config, fcaReportPurpose: event.target.value },
+                                    }))}
+                                    rows={2}
+                                    placeholder={FCA_DEFAULT_REPORT_PURPOSE}
+                                    className="mt-1 w-full rounded-md border border-gray-300 px-3 py-2 text-sm"
+                                />
+                                <span className="mt-1 block text-xs text-gray-500">
+                                    Used for the <code>{'{{report_purpose}}'}</code> line on the cover. Blank uses the built-in
+                                    &ldquo;{FCA_DEFAULT_REPORT_PURPOSE}&rdquo;.
+                                </span>
+                            </label>
+                        </div>
 
                         <label className="md:col-span-2">
                             <span className="text-xs font-medium text-gray-700">Days and hours available</span>

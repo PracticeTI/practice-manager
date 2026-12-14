@@ -1,5 +1,10 @@
 import { FCA_LANGUAGE_MANIFEST, normalizeFcaLanguageManifestOverride, resolveFcaLanguageManifest } from './fcaLanguageManifest.js'
 import { FCA_USER_PROMPT_TEMPLATE_DEFAULT, FCA_VOICE_PROMPT_DEFAULT } from './fcaPromptDefaults.js'
+import {
+    buildFcaReportDetailsMarkdownFromRows,
+    buildReportDetailsRows,
+    formatAustralianDate,
+} from './fcaReportTemplate.js'
 import { resolveFcaReferenceGuidance, FCA_REFERENCE_GUIDANCE_TEXT, FCA_REFERENCE_SOURCES } from './fcaReferenceGuidance.js'
 import { resolveAnalystCapturedDocumentIds, suppressAnalystScopedAttachments } from './fcaAnalysisScope.js'
 import { deidentifyLlmText, restoreIdentityInText } from '../privacy/index.js'
@@ -1720,84 +1725,6 @@ function accumulateUsage(totals, usage) {
     totals.reasoningTokens += Number(usage.reasoningTokens) || 0
 }
 
-const REPORT_DETAIL_MAX_VALUE_CHARS = 220
-
-function formatAustralianDate(value) {
-    const text = String(value || '').trim()
-    if (!text) return ''
-    const iso = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text)
-    if (iso) return `${iso[3]}/${iso[2]}/${iso[1]}`
-    const parsed = Date.parse(text)
-    if (!Number.isFinite(parsed)) return text
-    return new Intl.DateTimeFormat('en-AU', {
-        day: '2-digit',
-        month: '2-digit',
-        year: 'numeric',
-        timeZone: 'UTC',
-    }).format(new Date(parsed))
-}
-
-function formatAustralianDatesInText(value) {
-    return String(value || '').replace(
-        /\b(20\d{2})-(\d{2})-(\d{2})\b/g,
-        '$3/$2/$1'
-    )
-}
-
-/**
- * The identifying and assessment detail block that leads an FCA, ahead of section 1.
- *
- * Composed here rather than written by a model: every value is already known to the practice, and a
- * model restating an NDIS number or date of birth is how a report ends up disagreeing with the plan
- * it cites. A row is dropped when no value was supplied, so the table never carries a placeholder.
- */
-function buildReportDetailsRows({ participantIdentity, builderFormData, patientName, practiceName }) {
-    const identity = participantIdentity && typeof participantIdentity === 'object' && !Array.isArray(participantIdentity)
-        ? participantIdentity
-        : {}
-    const form = builderFormData && typeof builderFormData === 'object' && !Array.isArray(builderFormData)
-        ? builderFormData
-        : {}
-    const clip = (value) => {
-        const text = String(value || '').replace(/\s+/g, ' ').trim()
-        return text.length > REPORT_DETAIL_MAX_VALUE_CHARS
-            ? `${text.slice(0, REPORT_DETAIL_MAX_VALUE_CHARS).trimEnd()}…`
-            : text
-    }
-
-    return [
-        { label: 'Participant', value: identity.participantName || patientName },
-        { label: 'NDIS participant number', value: identity.ndisNumber },
-        { label: 'Date of birth', value: formatAustralianDate(identity.dateOfBirth) },
-        { label: 'Address', value: identity.address },
-        { label: 'Primary disability', value: form.diagnosisSummary },
-        { label: 'Support coordinator', value: form.supportCoordinator },
-        { label: 'Assessment dates', value: formatAustralianDatesInText(form.appointmentHistory) },
-        { label: 'Assessing occupational therapy service', value: practiceName },
-        {
-            label: 'Assessing occupational therapist',
-            value: [form.assessorName, form.assessorCredentials].filter(Boolean).join(', '),
-        },
-    ]
-        .map((row) => ({ label: row.label, value: clip(row.value) }))
-        .filter((row) => row.value)
-}
-
-/** Render the detail rows as a two-column table; an empty table is omitted entirely. */
-function buildReportDetailsTable(detailsRows) {
-    const body = (Array.isArray(detailsRows) ? detailsRows : [])
-        // A pipe inside a value would split the cell in the markdown table and in the DOCX reader.
-        .map((row) => ({
-            label: String(row?.label || '').replace(/\|/g, '/').trim(),
-            value: String(row?.value || '').replace(/\|/g, '/').trim(),
-        }))
-        .filter((row) => row.label && row.value)
-        .map((row) => `| ${row.label} | ${row.value} |`)
-
-    if (body.length === 0) return ''
-    return ['| Item | Detail |', '| --- | --- |', ...body].join('\n')
-}
-
 function stripDuplicateSectionHeading(content, title) {
     const heading = String(title || '').trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
     return String(content || '')
@@ -1816,7 +1743,7 @@ export function composeReport({ patientName, domain, practiceName, jobId, detail
         '',
     ]
 
-    const detailsTable = buildReportDetailsTable(detailsRows)
+    const detailsBlock = buildFcaReportDetailsMarkdownFromRows(detailsRows)
 
     const sectionBlocks = sectionDrafts.map((item, index) => {
         const content = stripDuplicateSectionHeading(item.content, item.title)
@@ -1850,7 +1777,7 @@ export function composeReport({ patientName, domain, practiceName, jobId, detail
 
     return [
         ...header,
-        ...(detailsTable ? [detailsTable, ''] : []),
+        ...(detailsBlock ? [detailsBlock, ''] : []),
         ...sectionBlocks,
         ...(signatureBlock ? [signatureBlock, ''] : []),
         ...appendixBlocks,

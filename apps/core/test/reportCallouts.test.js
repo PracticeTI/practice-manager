@@ -135,7 +135,7 @@ test('the notice box matches the reference cover panel', () => {
     assert.equal(normalizeCalloutVariant('cover-notice'), 'notice')
 
     const palette = resolveCalloutPalette('notice')
-    assert.equal(palette.fillColor, 'EDF0F6')
+    assert.equal(palette.fillColor, 'D9E4F7')
     assert.equal(palette.align, 'center')
 
     // A hairline rule with a heavy left edge, centred inside the full-width box.

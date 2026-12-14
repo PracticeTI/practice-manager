@@ -16,6 +16,10 @@ import {
     toAttachmentEntry,
 } from '@/lib/fcaAttachments'
 import { FCA_USER_PROMPT_TEMPLATE_DEFAULT, FCA_VOICE_PROMPT_DEFAULT } from '@/lib/fcaPromptDefaults'
+import { buildFcaFrontPagesPreviewMarkdown, resolveFcaCoverDefaults } from '@/lib/fcaReportTemplate'
+import { buildReportBranding } from '@/lib/reportBranding'
+import { markdownToReportHtml } from '@/lib/reportMarkdownHtml'
+import A4PagedReport from '@/components/A4PagedReport'
 import { FcaPromptSettingsDialog } from '@/admin-ui/components/FcaPromptSetupModal.jsx'
 import FcaReportContextModal from '@/admin-ui/components/FcaReportContextModal.jsx'
 import { buildFcaQueueSummary } from './fcaQueueSummary.js'
@@ -68,6 +72,9 @@ import {
 // The worker defers the job until the summaries exist, so this is a courtesy wait, not a gate.
 const QUEUE_SUMMARY_WAIT_SECONDS = 90
 const SUMMARY_POLL_INTERVAL_MS = 5000
+/** The cover plus the report-details page: the pages that carry the participant's details. */
+const FRONT_PAGES_PREVIEW_COUNT = 2
+const NDIS_FCA_REPORT_TYPE_ID = 'ndis-functional-capacity-assessment'
 
 const STEPS = [
     { id: 'intro', label: 'Start', title: 'NDIS Functional Capacity Assessment Builder' },
@@ -234,6 +241,9 @@ const DEFAULT_FORM_DATA = {
     assessorName: '',
     assessorCredentials: '',
     signatureDate: '',
+    // Why the report is being requested. Appears on the cover; pre-filled from the practice's
+    // report settings and editable for this report run.
+    reportPurpose: '',
     // Report shape, chosen on the review step: how long the worker writes each section.
     reportStyle: 'standard',
     // Clinician steering notes. Direction for emphasis only - see the worker's
@@ -1301,6 +1311,27 @@ function InterventionCategoryEditor({
     )
 }
 
+function fcaPromptConfigFromReportSettings(settings) {
+    const reportTypes = Array.isArray(settings?.reportTypes) ? settings.reportTypes : []
+    const fcaType = reportTypes.find((item) => String(item?.id || '').trim() === NDIS_FCA_REPORT_TYPE_ID)
+    return fcaType?.config?.fcaPromptConfig && typeof fcaType.config.fcaPromptConfig === 'object'
+        ? fcaType.config.fcaPromptConfig
+        : {}
+}
+
+/** A settings template's stored bytes as text, for the front-page preview. */
+function decodeBase64Text(value) {
+    const normalized = String(value || '').trim()
+    if (!normalized) return ''
+
+    const binary = atob(normalized)
+    const bytes = new Uint8Array(binary.length)
+    for (let index = 0; index < binary.length; index += 1) {
+        bytes[index] = binary.charCodeAt(index)
+    }
+    return new TextDecoder().decode(bytes)
+}
+
 export default function NDISFCAReportBuilder({ patientName, patientId, initialFormData, queueContext, onSaveDraft, onSave, onClose }) {
     const [currentStep, setCurrentStep] = useState(0)
     const [loading, setLoading] = useState(!!patientId)
@@ -1310,6 +1341,13 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
     // The practice's prompt setup, summarised on the review step. Editing it opens the settings dialog
     // rather than a second set of prompt controls inside the builder.
     const [promptSummary, setPromptSummary] = useState({ loading: false, error: '', config: null })
+    // Practice report settings, read with the prompt summary. The final step uses the FCA cover
+    // defaults from here and the front-page preview needs the linked template.
+    const [reportSettings, setReportSettings] = useState(null)
+    const [frontPagesPreview, setFrontPagesPreview] = useState(null)
+    const [frontPagesPreviewLoading, setFrontPagesPreviewLoading] = useState(false)
+    const [frontPagesPreviewError, setFrontPagesPreviewError] = useState('')
+    const coverDefaultsAppliedRef = useRef(false)
     const [showPromptSettings, setShowPromptSettings] = useState(false)
     const [showReportContextModal, setShowReportContextModal] = useState(false)
     const [patientNotes, setPatientNotes] = useState('')
@@ -1514,6 +1552,7 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
 
     useEffect(() => {
         const timeoutId = window.setTimeout(() => {
+            coverDefaultsAppliedRef.current = false
             setFormData(buildInitialFormData(patientName, initialFormData))
             setCurrentStep(0)
         }, 0)
@@ -2583,9 +2622,9 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
         }
     }, [formData, patientId, patientName, queueContext])
 
-    // Fetches the practice's prompt config without touching state, so the effect and the settings
-    // dialog's onSaved can share it without either tripping the setState-in-effect rule.
-    const fetchPromptSummaryConfig = useCallback(async () => {
+    // Reads the practice's report settings without touching state, so the effect, the settings
+    // dialog's onSaved and the front-page preview can share it without definition-order coupling.
+    const fetchReportSettings = useCallback(async () => {
         const token = await getOrCreateAdminTokenForLocalhost()
         if (!token) throw new Error('Missing admin session token')
 
@@ -2595,12 +2634,13 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
         const data = await response.json().catch(() => ({}))
         if (!response.ok) throw new Error(data?.error || 'Failed to load the prompt setup')
 
-        const reportTypes = Array.isArray(data?.settings?.reportTypes) ? data.settings.reportTypes : []
-        const fcaType = reportTypes.find((item) => String(item?.id || '').trim() === 'ndis-functional-capacity-assessment')
-        return fcaType?.config?.fcaPromptConfig && typeof fcaType.config.fcaPromptConfig === 'object'
-            ? fcaType.config.fcaPromptConfig
-            : {}
+        return data?.settings && typeof data.settings === 'object' ? data.settings : {}
     }, [queueDomain])
+
+    const fetchPromptSummaryConfig = useCallback(async () => {
+        const settings = await fetchReportSettings()
+        return { promptConfig: fcaPromptConfigFromReportSettings(settings), settings }
+    }, [fetchReportSettings])
 
     useEffect(() => {
         if (currentStep !== 11) return undefined
@@ -2608,9 +2648,10 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
 
         async function loadSummary() {
             try {
-                const config = await fetchPromptSummaryConfig()
+                const { promptConfig, settings } = await fetchPromptSummaryConfig()
                 if (cancelled) return
-                setPromptSummary({ loading: false, error: '', config })
+                setPromptSummary({ loading: false, error: '', config: promptConfig })
+                setReportSettings(settings)
             } catch (error) {
                 if (cancelled) return
                 setPromptSummary({ loading: false, error: error?.message || 'Failed to load the prompt setup', config: null })
@@ -2625,12 +2666,107 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
 
     const reloadPromptSummary = useCallback(async () => {
         try {
-            const config = await fetchPromptSummaryConfig()
-            setPromptSummary({ loading: false, error: '', config })
+            const { promptConfig, settings } = await fetchPromptSummaryConfig()
+            setPromptSummary({ loading: false, error: '', config: promptConfig })
+            setReportSettings(settings)
         } catch (error) {
             setPromptSummary({ loading: false, error: error?.message || 'Failed to load the prompt setup', config: null })
         }
     }, [fetchPromptSummaryConfig])
+
+    // The final step's cover details prefill from the practice's report settings once per builder
+    // session. A value already restored from a draft, or typed by the clinician, is never replaced.
+    useEffect(() => {
+        if (currentStep !== 11 || !reportSettings || coverDefaultsAppliedRef.current) return
+        coverDefaultsAppliedRef.current = true
+
+        const defaults = resolveFcaCoverDefaults({ reportConfig: reportSettings.config })
+        setFormData((prev) => {
+            const patch = {}
+            if (!String(prev.assessorName || '').trim() && defaults.assessorName) patch.assessorName = defaults.assessorName
+            if (!String(prev.assessorCredentials || '').trim() && defaults.assessorCredentials) patch.assessorCredentials = defaults.assessorCredentials
+            if (!String(prev.reportPurpose || '').trim() && defaults.reportPurpose) patch.reportPurpose = defaults.reportPurpose
+            return Object.keys(patch).length > 0 ? { ...prev, ...patch } : prev
+        })
+    }, [currentStep, reportSettings])
+
+    // Renders the cover and the report-details page with this run's values, using the same template,
+    // markdown pipeline and A4 paginator as the finished report.
+    const handlePreviewFrontPages = useCallback(async () => {
+        setFrontPagesPreviewError('')
+        setFrontPagesPreview(null)
+        setFrontPagesPreviewLoading(true)
+
+        try {
+            // Re-read rather than reuse the review step's cache: a practice may have changed its
+            // template or cover defaults since this builder was opened.
+            const settings = await fetchReportSettings()
+            setReportSettings(settings)
+
+            const reportTypes = Array.isArray(settings?.reportTypes) ? settings.reportTypes : []
+            const fcaType = reportTypes.find((item) => String(item?.id || '').trim() === NDIS_FCA_REPORT_TYPE_ID)
+            const templateId = String(fcaType?.templateId || '').trim()
+            if (!templateId) {
+                throw new Error('No report template is linked to the FCA report type yet. Link one under Reports → Settings.')
+            }
+
+            const templates = Array.isArray(settings?.templates) ? settings.templates : []
+            const template = templates.find((item) => String(item?.id || '').trim() === templateId)
+            if (!template) {
+                throw new Error('The linked FCA report template could not be loaded.')
+            }
+
+            const templateContent = decodeBase64Text(template.contentBase64)
+            if (!templateContent.trim()) {
+                throw new Error('The linked FCA report template is empty.')
+            }
+
+            const config = settings?.config && typeof settings.config === 'object' ? settings.config : {}
+            // Apply the practice defaults the way the review step's prefill does, so a preview
+            // opened before the prefill lands still shows the values the worker will use.
+            const coverDefaults = resolveFcaCoverDefaults({ reportConfig: config })
+            const effectiveFormData = {
+                ...formData,
+                assessorName: String(formData.assessorName || '').trim() || coverDefaults.assessorName,
+                assessorCredentials: String(formData.assessorCredentials || '').trim() || coverDefaults.assessorCredentials,
+                reportPurpose: String(formData.reportPurpose || '').trim() || coverDefaults.reportPurpose,
+                // Appointment lines render in the practice's local timezone, read from its admin profile.
+                timeZone: settings?.timeZone || 'Australia/Sydney',
+            }
+            const participantIdentity = buildParticipantIdentityBlock(
+                participantSourceRows,
+                { patient_name: effectiveFormData.participantName },
+                effectiveFormData.participantSources
+            )
+            const markdown = buildFcaFrontPagesPreviewMarkdown({
+                templateContent,
+                patientName,
+                // The worker fills the cover from the participant record, not the editable form
+                // field, so the preview reads the same identity block the queued job carries.
+                ndisNumber: participantIdentity?.ndisNumber || effectiveFormData.ndisNumber,
+                providerDetails: config.providerDetails,
+                reportDate: new Date().toISOString().slice(0, 10),
+                builderFormData: effectiveFormData,
+                reportConfig: config,
+                participantIdentity,
+                practiceName: settings?.practiceName,
+            })
+
+            setFrontPagesPreview({
+                markdown,
+                branding: buildReportBranding({ domain: queueDomain, settings }),
+            })
+        } catch (error) {
+            setFrontPagesPreviewError(error?.message || 'Could not build the front pages preview')
+        } finally {
+            setFrontPagesPreviewLoading(false)
+        }
+    }, [fetchReportSettings, formData, participantSourceRows, patientName, queueDomain])
+
+    const frontPagesPreviewHtml = useMemo(
+        () => (frontPagesPreview?.markdown ? markdownToReportHtml(frontPagesPreview.markdown) : ''),
+        [frontPagesPreview]
+    )
 
     const reportContext = formData.fcaReportContext && typeof formData.fcaReportContext === 'object' && !Array.isArray(formData.fcaReportContext)
         ? formData.fcaReportContext
@@ -4189,32 +4325,63 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
                                     </p>
                                 </div>
 
-                                <div className="mt-4 grid gap-3 md:grid-cols-3">
-                                    <label className="block">
-                                        <span className="text-xs font-medium text-gray-700">Assessing OT</span>
-                                        <input
-                                            value={formData.assessorName}
-                                            onChange={(event) => handleInputChange('assessorName', event.target.value)}
+                                <div className="mt-4 rounded-md border border-gray-200 bg-gray-50 p-3">
+                                    <div className="flex flex-wrap items-start justify-between gap-2">
+                                        <div>
+                                            <p className="text-sm font-semibold text-gray-900">Report cover</p>
+                                            <p className="mt-0.5 text-xs text-gray-600">
+                                                Pre-filled from the practice&apos;s report settings. Change any value for this report run.
+                                            </p>
+                                        </div>
+                                        <button
+                                            type="button"
+                                            onClick={handlePreviewFrontPages}
+                                            disabled={frontPagesPreviewLoading}
+                                            className="rounded-md border border-teal-300 bg-white px-3 py-1.5 text-xs font-medium text-teal-800 hover:bg-teal-50 disabled:cursor-not-allowed disabled:opacity-60"
+                                        >
+                                            {frontPagesPreviewLoading ? 'Preparing preview…' : 'Preview front pages'}
+                                        </button>
+                                    </div>
+                                    <div className="mt-3 grid gap-3 md:grid-cols-3">
+                                        <label className="block">
+                                            <span className="text-xs font-medium text-gray-700">Assessing OT</span>
+                                            <input
+                                                value={formData.assessorName}
+                                                onChange={(event) => handleInputChange('assessorName', event.target.value)}
+                                                className="mt-1 w-full rounded-md border border-gray-300 px-3 py-2 text-sm"
+                                            />
+                                        </label>
+                                        <label className="block">
+                                            <span className="text-xs font-medium text-gray-700">Credentials</span>
+                                            <input
+                                                value={formData.assessorCredentials}
+                                                onChange={(event) => handleInputChange('assessorCredentials', event.target.value)}
+                                                className="mt-1 w-full rounded-md border border-gray-300 px-3 py-2 text-sm"
+                                                placeholder="e.g. Occupational Therapist · AHPRA registered"
+                                            />
+                                        </label>
+                                        <label className="block">
+                                            <span className="text-xs font-medium text-gray-700">Signature date</span>
+                                            <input
+                                                type="date"
+                                                value={formData.signatureDate}
+                                                onChange={(event) => handleInputChange('signatureDate', event.target.value)}
+                                                className="mt-1 w-full rounded-md border border-gray-300 px-3 py-2 text-sm"
+                                            />
+                                        </label>
+                                    </div>
+                                    <label className="mt-3 block">
+                                        <span className="text-xs font-medium text-gray-700">Report purpose</span>
+                                        <textarea
+                                            rows={2}
+                                            value={formData.reportPurpose}
+                                            onChange={(event) => handleInputChange('reportPurpose', event.target.value)}
                                             className="mt-1 w-full rounded-md border border-gray-300 px-3 py-2 text-sm"
+                                            placeholder="In support of a change of circumstances request for an increase in funded core supports"
                                         />
-                                    </label>
-                                    <label className="block">
-                                        <span className="text-xs font-medium text-gray-700">Credentials</span>
-                                        <input
-                                            value={formData.assessorCredentials}
-                                            onChange={(event) => handleInputChange('assessorCredentials', event.target.value)}
-                                            className="mt-1 w-full rounded-md border border-gray-300 px-3 py-2 text-sm"
-                                            placeholder="e.g. Occupational Therapist"
-                                        />
-                                    </label>
-                                    <label className="block">
-                                        <span className="text-xs font-medium text-gray-700">Signature date</span>
-                                        <input
-                                            type="date"
-                                            value={formData.signatureDate}
-                                            onChange={(event) => handleInputChange('signatureDate', event.target.value)}
-                                            className="mt-1 w-full rounded-md border border-gray-300 px-3 py-2 text-sm"
-                                        />
+                                        <span className="mt-1 block text-[11px] text-gray-500">
+                                            Printed under “Prepared for the National Disability Insurance Agency” on the cover.
+                                        </span>
                                     </label>
                                 </div>
                             </div>
@@ -4352,6 +4519,64 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
                             <article className="mx-auto max-w-4xl rounded-md border border-gray-200 bg-white p-6 shadow-sm">
                                 <AssessmentMarkdownPreview text={assessmentSheetPreview.content} />
                             </article>
+                        </div>
+                    </div>
+                </div>
+            )}
+
+            {(frontPagesPreviewLoading || frontPagesPreviewError || frontPagesPreview) && (
+                <div
+                    className="fixed inset-0 z-[85] flex items-center justify-center bg-gray-900/60 p-4"
+                    role="dialog"
+                    aria-modal="true"
+                    aria-label="Front pages preview"
+                    onClick={() => {
+                        if (frontPagesPreviewLoading) return
+                        setFrontPagesPreview(null)
+                        setFrontPagesPreviewError('')
+                    }}
+                >
+                    <div
+                        className="flex max-h-[92vh] w-full max-w-5xl flex-col overflow-hidden rounded-lg border border-gray-300 bg-white shadow-2xl"
+                        onClick={(event) => event.stopPropagation()}
+                    >
+                        <div className="flex items-start justify-between gap-3 border-b border-gray-200 px-5 py-4">
+                            <div className="min-w-0">
+                                <h3 className="text-base font-semibold text-gray-900">Front pages preview</h3>
+                                <p className="mt-0.5 text-xs text-gray-600">
+                                    The cover and the report-details page, rendered with the values above. The generated
+                                    narrative starts on the next page.
+                                </p>
+                            </div>
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    setFrontPagesPreview(null)
+                                    setFrontPagesPreviewError('')
+                                }}
+                                disabled={frontPagesPreviewLoading}
+                                className="rounded-md border border-gray-300 bg-white px-3 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50"
+                            >
+                                Close
+                            </button>
+                        </div>
+                        <div className="min-h-0 flex-1 overflow-y-auto bg-stone-200/70 p-4">
+                            {frontPagesPreviewLoading ? (
+                                <div className="mx-auto flex h-40 max-w-[794px] items-center justify-center rounded-sm bg-white text-sm text-stone-500 shadow-sm">
+                                    Preparing the front pages…
+                                </div>
+                            ) : frontPagesPreviewError ? (
+                                <div className="mx-auto max-w-[794px] rounded-md border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+                                    {frontPagesPreviewError}
+                                </div>
+                            ) : (
+                                <A4PagedReport
+                                    html={frontPagesPreviewHtml}
+                                    branding={frontPagesPreview?.branding || null}
+                                    maxPages={FRONT_PAGES_PREVIEW_COUNT}
+                                    emptyMessage="No front pages to preview."
+                                />
+                            )}
                         </div>
                     </div>
                 </div>

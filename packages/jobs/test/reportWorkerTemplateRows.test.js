@@ -173,8 +173,7 @@ test('FCA cover tokens come from the identity block and report settings', () => 
     assert.equal(variableMap.provider_details, 'Kate O’Callaghan · Example Practice · kate@example.com')
 })
 
-test('the cover page drops optional tokens that have no value', () => {
-    const variableMap = __testOnly.buildTemplateVariableMap({
+test('the cover page drops optional tokens that have no value', () => {    const variableMap = __testOnly.buildTemplateVariableMap({
         patientName: 'Justin McAdam',
         domain: 'example',
         practiceName: 'Example Practice',
@@ -191,4 +190,16 @@ test('the cover page drops optional tokens that have no value', () => {
 
     assert.doesNotMatch(report, /{{ndis_number}}/)
     assert.match(report, /<div data-page-break><\/div>/)
+})
+
+test('the practice timezone comes from the first domain admin that has one', async () => {
+    const timeZone = await __testOnly.readDomainAdminTimeZone(
+        { query: async () => ({ rows: [{ timezone: 'Australia/Melbourne' }] }) },
+        'postgresql',
+        'southeastot'
+    )
+
+    assert.equal(timeZone, 'Australia/Melbourne')
+    assert.equal(await __testOnly.readDomainAdminTimeZone({ query: async () => ({ rows: [] }) }, 'postgresql', 'southeastot'), '')
+    assert.equal(await __testOnly.readDomainAdminTimeZone({ query: async () => { throw new Error('relation "admin_users" does not exist') } }, 'postgresql', 'southeastot'), '')
 })

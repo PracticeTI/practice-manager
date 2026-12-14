@@ -3,6 +3,7 @@ import { ensureReportQueueTable, resolveReportQueueTableName } from './reportQue
 import { ensureScribeQueueTable, resolveScribeQueueTableName } from './scribeQueue.js'
 import { ensureTableSchema, runOptionalDdl } from '../pgOptionalDdl.js'
 import { extractBuilderFormData, generateFcaReportDraft, isFcaReportType, resolveTranscriptSelection } from './fcaReportGeneration.js'
+import { buildFcaCoverVariables, buildReportFromTemplate, formatAustralianDate, removeFcaTemplateScaffolding } from './fcaReportTemplate.js'
 import { requestChatCompletion, resolveChatApiKey, resolveChatProviderLabel, isUnsupportedChatProvider } from './chatModelRequest.js'
 import {
     EGRESS_CHANNEL_REPORT,
@@ -708,29 +709,6 @@ function splitPatientName(value) {
     }
 }
 
-function replaceTemplateTokenValue(templateSource, tokenName, value) {
-    const source = String(templateSource || '')
-    const replacement = String(value || '').trim()
-    if (!source || !replacement || !tokenName) {
-        return source
-    }
-
-    const escapedToken = String(tokenName).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-    const tokenPattern = `{{\\s*${escapedToken}\\s*}}`
-    if (/_rows$/i.test(tokenName)) {
-        const tableBodyPattern = new RegExp(
-            `(<tbody\\b[^>]*>)(?:(?!<\\/tbody>)[\\s\\S])*?${tokenPattern}(?:(?!<\\/tbody>)[\\s\\S])*?(<\\/tbody>)`,
-            'gi'
-        )
-        const withReplacedTableBody = source.replace(tableBodyPattern, `$1\n${replacement}\n$2`)
-        if (withReplacedTableBody !== source) {
-            return withReplacedTableBody
-        }
-    }
-
-    return source.replace(new RegExp(tokenPattern, 'gi'), replacement)
-}
-
 function buildTemplateVariableMap({ patientName, domain, practiceName, notes, jobId, additionalContext, identity = null, reportConfig = null }) {
     const { firstName, lastName } = splitPatientName(patientName)
     const reportDate = new Date().toISOString().slice(0, 10)
@@ -747,7 +725,7 @@ function buildTemplateVariableMap({ patientName, domain, practiceName, notes, jo
         patient_name: String(patientName || '').trim(),
         patient_name_first: firstName,
         patient_name_last: lastName,
-        report_date: reportDate,
+        report_date: formatAustralianDate(reportDate),
         domain: String(domain || '').trim(),
         practice_name: practice,
         practice,
@@ -985,82 +963,6 @@ async function generateOtf10Fields({
     // The document is local and a person reads it, so the real name goes back in. This is the
     // restore step for the report body; it never travels back to a model.
     return restoreIdentityDeep(parseJsonResponse(result.text), identity)
-}
-
-function buildReportFromTemplate({ templateContent, generatedReportMarkdown, variableMap }) {
-    const source = String(templateContent || '').trim()
-    if (!source) {
-        return String(generatedReportMarkdown || '').trim()
-    }
-
-    const hasGeneratedBodyToken = /{{\s*generated_report_body\s*}}/i.test(source)
-    const hasTemplateTokens = /{{\s*[a-z0-9_]+\s*}}/i.test(source)
-
-    let hydrated = source
-    for (const [tokenName, tokenValue] of Object.entries(variableMap || {})) {
-        hydrated = replaceTemplateTokenValue(hydrated, tokenName, tokenValue)
-    }
-
-    // Cover-page tokens are optional: a patient record without an NDIS number or the domain
-    // without provider details must not leave literal {{token}} text on the cover.
-    for (const tokenName of ['ndis_number', 'date_of_birth', 'address', 'provider_name', 'provider_contact', 'provider_details']) {
-        hydrated = hydrated.replace(new RegExp(`{{\\s*${tokenName}\\s*}}`, 'gi'), '')
-    }
-
-    const generatedBody = String(generatedReportMarkdown || '').trim()
-    if (!generatedBody) {
-        return hydrated
-    }
-
-    if (hasGeneratedBodyToken) {
-        const withEmbeddedBody = replaceTemplateTokenValue(hydrated, 'generated_report_body', generatedBody)
-        if (withEmbeddedBody !== hydrated) {
-            return withEmbeddedBody
-        }
-        return hydrated
-    }
-
-    // Tokenized templates already define structure; avoid duplicating large generated sections.
-    if (hasTemplateTokens) {
-        return hydrated
-    }
-
-    return `${hydrated}\n\n---\n\n${generatedBody}`
-}
-
-function removeFcaTemplateScaffolding(markdown) {
-    const output = []
-    let removingNotice = false
-    let removingGeneratedHeader = false
-
-    for (const line of String(markdown || '').replace(/\r\n/g, '\n').split('\n')) {
-        const heading = /^#{1,6}\s+(.+?)\s*#*\s*$/.exec(line.trim())
-        const headingText = String(heading?.[1] || '').trim().toLowerCase()
-
-        if (removingNotice) {
-            if (!heading) continue
-            removingNotice = false
-        }
-
-        if (removingGeneratedHeader) {
-            if (!line.trim() || /^(?:participant|practice):/i.test(line.trim())) continue
-            removingGeneratedHeader = false
-        }
-
-        if (headingText === 'clinical draft notice') {
-            removingNotice = true
-            continue
-        }
-        if (headingText === 'generated report body') continue
-        if (headingText === 'functional capacity assessment (draft)') {
-            removingGeneratedHeader = true
-            continue
-        }
-
-        output.push(line)
-    }
-
-    return output.join('\n').replace(/\n{3,}/g, '\n\n').trim()
 }
 
 function buildFormalReport({ patientName, domain, practiceName, notes, transcripts, job }) {
@@ -1322,6 +1224,33 @@ async function fetchPatientNotesText(connection, dbType, domain, patientId) {
             .join('\n\n')
     } catch (error) {
         // A domain that has never had a note stored has no `notes` table yet.
+        if (isMissingTableError(error)) return ''
+        throw error
+    }
+}
+
+/**
+ * The practice timezone for a domain: the first admin user assigned to it that has one.
+ *
+ * Reports format appointment times in the practice's local zone, not the worker host's, and the
+ * domain admin profile is where the app already stores that choice.
+ */
+async function readDomainAdminTimeZone(connection, dbType, domain) {
+    const key = String(domain || '').trim().toLowerCase()
+    if (!key) return ''
+
+    try {
+        const rows = dbType === 'postgresql'
+            ? (await connection.query(
+                `SELECT timezone FROM admin_users WHERE LOWER(domain) = $1 AND timezone IS NOT NULL AND timezone <> '' ORDER BY id ASC LIMIT 1`,
+                [key]
+            )).rows
+            : (await connection.execute(
+                `SELECT timezone FROM admin_users WHERE LOWER(domain) = ? AND timezone IS NOT NULL AND timezone <> '' ORDER BY id ASC LIMIT 1`,
+                [key]
+            ))[0]
+        return String(rows?.[0]?.timezone || '').trim()
+    } catch (error) {
         if (isMissingTableError(error)) return ''
         throw error
     }
@@ -1735,10 +1664,15 @@ async function processReportJobLocally(connection, dbType, formalReportsTable, r
 
     const isFca = isFcaReportType(queuedReportTypeId) || isFcaReportType(queuedReportTypeName)
     const isOtf10 = isOtf10ReportType(queuedReportTypeId) || isOtf10ReportType(queuedReportTypeName)
+    let builderFormData = extractBuilderFormData(queuedMetadata)
+    if (isFca && builderFormData) {
+        // Appointment times in the report-details table are rendered in the practice's zone.
+        const timeZone = await readDomainAdminTimeZone(connection, dbType, domain)
+        if (timeZone) builderFormData = { ...builderFormData, timeZone }
+    }
 
     if (isFca) {
         try {
-            const builderFormData = extractBuilderFormData(queuedMetadata)
             const reportTocOverride = builderFormData?.fcaReportContext?.includeTableOfContents
             const practiceTocDefault = queuedMetadata?.reportTypeConfig?.fcaPromptConfig
                 ?.includeTableOfContentsByDefault !== false
@@ -1881,6 +1815,14 @@ async function processReportJobLocally(connection, dbType, formalReportsTable, r
         generatedFields: otf10GeneratedFields,
         reportConfig: resolvedTemplate?.reportConfig,
     })
+    // The FCA cover's assessor and purpose carry the practice defaults, overridden by whatever the
+    // clinician left on the builder's final step for this report run.
+    const fcaCoverVariables = isFca
+        ? buildFcaCoverVariables({
+            builderFormData,
+            reportConfig: resolvedTemplate?.reportConfig,
+        })
+        : {}
 
     const composedReportMarkdown = buildReportFromTemplate({
         templateContent: queuedTemplateContent,
@@ -1888,6 +1830,7 @@ async function processReportJobLocally(connection, dbType, formalReportsTable, r
         variableMap: {
             ...templateVariables,
             ...otf10Variables,
+            ...fcaCoverVariables,
         },
     })
     const reportMarkdown = isFca && queuedTemplateContent
@@ -2327,7 +2270,9 @@ export const __testOnly = {
     buildReportUsage,
     removeFcaTemplateScaffolding,
     buildTemplateVariableMap,
+    buildFcaCoverVariables,
     buildOtf10VariableMap,
+    readDomainAdminTimeZone,
     tableRows,
     enrichTranscriptsWithSummaries,
     findTranscriptsMissingFcaSummary,

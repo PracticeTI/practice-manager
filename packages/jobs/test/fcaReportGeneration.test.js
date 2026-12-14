@@ -366,7 +366,7 @@ test('reads steering notes from the builder without treating them as evidence', 
     assert.equal(resolveFcaSteeringNotes({ additionalNotes: '   ' }), '')
 })
 
-test('leads every report with the executive summary and keeps steering notes out of the copy', async () => {
+test('starts the narrative with the executive summary and keeps steering notes out of the copy', async () => {
     const steeringNote = 'Emphasise assistive technology because new funding is available.'
     const draft = await generateFcaReportDraft({
         patientName: 'Test Participant',
@@ -382,7 +382,8 @@ test('leads every report with the executive summary and keeps steering notes out
     })
 
     const headings = draft.markdown.split('\n').filter((line) => line.startsWith('## '))
-    assert.equal(headings[0], '## 1. Executive Summary')
+    assert.equal(headings[0], '## Participant and assessment details')
+    assert.equal(headings[1], '## 1. Executive Summary')
     assert.equal(draft.meta.reportStyle.id, 'extended')
     assert.equal(draft.meta.steeringNotesSupplied, true)
     assert.equal(draft.meta.qa.findings.filter((finding) => finding.code === 'missing-section').length, 0)

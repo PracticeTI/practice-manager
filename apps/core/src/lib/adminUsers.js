@@ -182,6 +182,37 @@ export async function listAdminUsers() {
     }
 }
 
+/**
+ * The practice timezone for a domain: the first admin user assigned to it that has one.
+ *
+ * Reports format appointment times in the practice's local zone rather than the server's, and the
+ * domain admin's profile is where the app already stores that choice. An unset value leaves the
+ * caller to apply its own default.
+ */
+export async function readDomainAdminTimeZone(domain) {
+    const key = String(domain || '').trim().toLowerCase()
+    if (!key) return ''
+
+    const dbType = detectDatabaseType()
+    if (!dbType || dbType === 'mongodb') return ''
+
+    const client = await getDatabaseConnection()
+    try {
+        const result = await client.query(
+            `SELECT timezone FROM admin_users
+             WHERE LOWER(domain) = $1 AND timezone IS NOT NULL AND timezone <> ''
+             ORDER BY id ASC
+             LIMIT 1`,
+            [key]
+        )
+        return String(result.rows?.[0]?.timezone || '').trim()
+    } catch {
+        return ''
+    } finally {
+        await releaseClient(client, dbType)
+    }
+}
+
 export async function findAdminUserById(id) {
     const dbType = detectDatabaseType()
     if (!dbType || dbType === 'mongodb') return null

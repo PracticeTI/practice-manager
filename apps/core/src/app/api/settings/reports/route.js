@@ -1,6 +1,8 @@
 import { NextResponse } from 'next/server'
 import { isSuperAdmin, verifyAdminToken } from '@/lib/auth'
 import { readReportSettingsForDomain, writeReportSettingsForDomain } from '@/lib/reportSettingsStore'
+import { readDomainPracticeName } from '@/lib/domainPracticeName'
+import { readDomainAdminTimeZone } from '@/lib/adminUsers'
 import { mergeLibraryTemplates } from '@/lib/templateLibraryServer'
 import { readAiProviderModelCatalog } from '@/lib/aiProviderModelCatalog'
 import {
@@ -72,6 +74,10 @@ const DEFAULT_CONFIG = {
 	reportHeaderText: '',
 	reportHeaderLogoUrl: '',
 	daysHoursAvailable: '',
+	// FCA cover defaults. Each report can still change them on the builder's final step.
+	fcaAssessorName: '',
+	fcaAssessorCredentials: '',
+	fcaReportPurpose: '',
 	aiProvider: DEFAULT_REPORT_AI_PROVIDER,
 	aiModelTier: DEFAULT_REPORT_AI_TIER,
 	providerModels: DEFAULT_REPORT_AI_PROVIDER_MODELS,
@@ -250,6 +256,9 @@ function normalizeConfig(input, reportTypes, existingAimlApiKey = '', providerMo
 		reportHeaderText: String(source.reportHeaderText || '').trim(),
 		reportHeaderLogoUrl: String(source.reportHeaderLogoUrl || '').trim(),
 		daysHoursAvailable: String(source.daysHoursAvailable || '').trim(),
+		fcaAssessorName: String(source.fcaAssessorName || '').trim(),
+		fcaAssessorCredentials: String(source.fcaAssessorCredentials || '').trim(),
+		fcaReportPurpose: String(source.fcaReportPurpose || '').trim(),
 		aiProvider: provider,
 		aiModelTier: tier,
 		providerModels,
@@ -325,6 +334,16 @@ export async function GET(request) {
 			config: stored?.settings?.config,
 			assessmentTemplates: stored?.settings?.assessmentTemplates,
 		}, catalog?.models)
+
+		// The practice display name and timezone head the report-details table. The worker receives
+		// them with the queued job; the builder's front-page preview reads them here so the page
+		// matches.
+		const [practiceName, timeZone] = await Promise.all([
+			readDomainPracticeName(domain),
+			readDomainAdminTimeZone(domain),
+		])
+		settings.practiceName = practiceName
+		settings.timeZone = timeZone || 'Australia/Sydney'
 
 		return NextResponse.json({ success: true, settings })
 	} catch (error) {

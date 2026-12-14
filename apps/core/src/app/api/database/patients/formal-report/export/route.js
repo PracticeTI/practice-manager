@@ -24,8 +24,9 @@ import {
     configureWordFieldsOnOpen,
     insertWordTableOfContents,
 } from '@/lib/docxTableOfContents'
-import { buildReportHeaderXml } from '@/lib/docxReportHeader'
+import { buildEmptyReportHeaderXml, buildReportHeaderXml } from '@/lib/docxReportHeader'
 import { buildReportBranding } from '@/lib/reportBranding'
+import { formatAustralianDate, resolveFcaCoverDefaults } from '@/lib/fcaReportTemplate'
 import { buildWordCoverParagraphXml, buildWordCoverRuleXml } from '@/lib/reportCover'
 import { isReportPageBreak, isReportSectionHeading, stripReportPageBreaks } from '@/lib/reportPageBreaks'
 import {
@@ -206,6 +207,7 @@ function toWordParagraphXmlFromBlocks(markdown) {
     const lines = source.split('\n')
     const paragraphs = []
     let pendingTacSectionTitle = false
+    let previousBlockWasPageBreak = false
 
     let index = 0
     while (index < lines.length) {
@@ -217,8 +219,14 @@ function toWordParagraphXmlFromBlocks(markdown) {
             continue
         }
 
+        // A heading that follows an explicit page break is already at the top of the new page;
+        // marking it `pageBreakBefore` as well would print a blank page between them.
+        const followsPageBreak = previousBlockWasPageBreak
+        previousBlockWasPageBreak = false
+
         if (isReportPageBreak(trimmed)) {
             paragraphs.push('<w:p><w:r><w:br w:type="page"/></w:r></w:p>')
+            previousBlockWasPageBreak = true
             index += 1
             continue
         }
@@ -323,7 +331,7 @@ function toWordParagraphXmlFromBlocks(markdown) {
             const styleId = level <= 1 ? 'Heading1' : level === 2 ? 'Heading2' : 'Heading3'
             // Every report section starts on a new A4 page. `pageBreakBefore` on the
             // heading avoids a leading blank page when the heading is the first block.
-            const pageBreakBefore = isReportSectionHeading(level, text)
+            const pageBreakBefore = isReportSectionHeading(level, text) && !followsPageBreak
                 ? '<w:pageBreakBefore/>'
                 : ''
             paragraphs.push(`<w:p><w:pPr><w:pStyle w:val="${styleId}"/>${pageBreakBefore}</w:pPr>${toWordInlineRunsXml(text)}</w:p>`)
@@ -337,7 +345,7 @@ function toWordParagraphXmlFromBlocks(markdown) {
         if (boldHeadingMatch) {
             const headingText = normalizeDanglingEmphasis(String(boldHeadingMatch[2] || '').trim())
             if (headingText) {
-                const pageBreakBefore = isReportSectionHeading(2, headingText)
+                const pageBreakBefore = isReportSectionHeading(2, headingText) && !followsPageBreak
                     ? '<w:pageBreakBefore/>'
                     : ''
                 paragraphs.push(`<w:p><w:pPr><w:pStyle w:val="Heading2"/>${pageBreakBefore}</w:pPr>${toWordInlineRunsXml(headingText)}</w:p>`)
@@ -479,8 +487,14 @@ async function buildSimpleDocxFromText(markdown, { branding = null, includeTable
     const headerLogoAsset = header?.logoUrl ? await resolveImageAsset(header.logoUrl) : null
     const headerLogoExtent = headerLogoAsset ? getWordImageExtentForHeader(headerLogoAsset) : null
     const hasHeader = Boolean(header && (header.text || headerLogoExtent))
+    // A report whose body opens with the template's large logo carries its own page-one logo, so
+    // the running header is suppressed on the first page only.
+    const hasCoverTemplateImage = /class\s*=\s*["'][^"']*template-header-image/i.test(markdown)
+    const suppressFirstPageHeader = hasHeader && hasCoverTemplateImage
 
-    const docxBody = await buildWordBodyXmlWithImages(markdown, { skipTemplateHeaderImages: hasHeader })
+    // The cover keeps the template's large logo in the body; the running header is suppressed on
+    // page one and drawn from page two, so the two never appear together.
+    const docxBody = await buildWordBodyXmlWithImages(markdown, { skipTemplateHeaderImages: false })
     const paragraphXml = includeTableOfContents
         ? insertWordTableOfContents(docxBody.xml)
         : docxBody.xml
@@ -504,6 +518,9 @@ async function buildSimpleDocxFromText(markdown, { branding = null, includeTable
 
     const headerContentTypeXml = hasHeader
         ? '\n    <Override PartName="/word/header1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml"/>'
+        + (suppressFirstPageHeader
+            ? '\n    <Override PartName="/word/header2.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml"/>'
+            : '')
         : ''
 
     zip.file('[Content_Types].xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
@@ -525,6 +542,9 @@ ${imageDefaultTypesXml ? `${imageDefaultTypesXml}\n` : ''}    <Override PartName
 
     const headerRelationshipXml = hasHeader
         ? '\n    <Relationship Id="rIdHeader" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/header" Target="header1.xml"/>'
+        + (suppressFirstPageHeader
+            ? '\n    <Relationship Id="rIdHeaderFirst" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/header" Target="header2.xml"/>'
+            : '')
         : ''
 
     zip.file('word/_rels/document.xml.rels', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
@@ -540,6 +560,9 @@ ${imageRelationshipXml ? `${imageRelationshipXml}\n` : ''}${headerRelationshipXm
             altText: header.logoAlt || 'Practice logo',
             text: header.text,
         }))
+        if (suppressFirstPageHeader) {
+            zip.file('word/header2.xml', buildEmptyReportHeaderXml())
+        }
         if (headerLogoRelationshipId) {
             zip.file('word/_rels/header1.xml.rels', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
@@ -551,8 +574,14 @@ ${imageRelationshipXml ? `${imageRelationshipXml}\n` : ''}${headerRelationshipXm
     zip.file('word/styles.xml', buildWordStylesXml())
 
     const headerReferenceXml = hasHeader
-        ? '\n            <w:headerReference w:type="default" r:id="rIdHeader"/>'
+        ? (suppressFirstPageHeader
+            ? '\n            <w:headerReference w:type="first" r:id="rIdHeaderFirst"/>'
+            : '')
+        + '\n            <w:headerReference w:type="default" r:id="rIdHeader"/>'
         : ''
+    // `titlePg` lets the cover use its own (empty) first-page header while later pages keep the
+    // practice header.
+    const titlePageXml = suppressFirstPageHeader ? '\n            <w:titlePg/>' : ''
     const pageTopMarginTwips = hasHeader ? REPORT_BRANDED_PAGE_MARGIN_TWIPS : WORD_PAGE_MARGIN_TWIPS
     const headerOffsetTwips = hasHeader ? REPORT_HEADER_TOP_TWIPS : 708
 
@@ -585,7 +614,7 @@ ${imageRelationshipXml ? `${imageRelationshipXml}\n` : ''}${headerRelationshipXm
         <w:sectPr>${headerReferenceXml}
             <w:pgSz w:w="${WORD_PAGE_WIDTH_TWIPS}" w:h="${WORD_PAGE_HEIGHT_TWIPS}"/>
             <w:pgMar w:top="${pageTopMarginTwips}" w:right="${WORD_PAGE_MARGIN_TWIPS}" w:bottom="${WORD_PAGE_MARGIN_TWIPS}" w:left="${WORD_PAGE_MARGIN_TWIPS}" w:header="${headerOffsetTwips}" w:footer="708" w:gutter="0"/>
-            <w:cols w:space="708"/>
+            <w:cols w:space="708"/>${titlePageXml}
             <w:docGrid w:linePitch="${WORD_DOCUMENT_GRID_LINE_PITCH_TWIPS}"/>
         </w:sectPr>
     </w:body>
@@ -1677,6 +1706,9 @@ function buildTemplatePlaceholderMap({ patientName, patientId, domain, practiceN
         .map((line) => line.trim())
         .filter(Boolean)
     const resolvedPracticeName = firstNonEmptyString(practiceName, reportConfig?.practiceName, domain)
+    // A template applied after generation has no builder form data, so its cover names the
+    // practice's default assessor and purpose rather than leaving literal tokens in the document.
+    const fcaCoverDefaults = resolveFcaCoverDefaults({ reportConfig })
 
     return {
         '{{patient_name}}': fullName,
@@ -1687,7 +1719,7 @@ function buildTemplatePlaceholderMap({ patientName, patientId, domain, practiceN
         '{{domain}}': String(domain || '').trim(),
         '{{practice_name}}': resolvedPracticeName,
         '{{practice}}': resolvedPracticeName,
-        '{{report_date}}': toTodayIsoDate(),
+        '{{report_date}}': formatAustralianDate(toTodayIsoDate()),
         '{{assessment_date}}': toTodayIsoDate(),
         '{{claim_number}}': firstNonEmptyString(patientProfile?.claimNumber),
         '{{ndis_number}}': firstNonEmptyString(patientProfile?.claimNumber),
@@ -1704,6 +1736,9 @@ function buildTemplatePlaceholderMap({ patientName, patientId, domain, practiceN
         '{{provider_name}}': providerLines[0] || '',
         '{{provider_contact}}': providerLines.slice(1).join(' · '),
         '{{provider_details}}': providerDetails,
+        '{{assessor_name}}': fcaCoverDefaults.assessorName,
+        '{{assessor_credentials}}': fcaCoverDefaults.assessorCredentials,
+        '{{report_purpose}}': fcaCoverDefaults.reportPurpose,
         '{{days_hours_available}}': firstNonEmptyString(reportConfig?.daysHoursAvailable, patientProfile?.daysHoursAvailable),
     }
 }
@@ -1847,6 +1882,11 @@ function buildMarkdownFromTemplate({ templateText, reportType, patientName, pati
     if (!replacedReportBody && reportBodyMarkdown) {
         const separator = merged.trimEnd() ? '\n\n' : ''
         merged = `${merged.trimEnd()}${separator}${reportBodyMarkdown}`
+    }
+
+    // A practice without credentials must not leave the cover line ending in a bare separator.
+    if (!String(placeholderMap['{{assessor_credentials}}'] || '').trim()) {
+        merged = merged.replace(/\s*·\s*<\/p>/gi, '</p>')
     }
 
     return merged.replace(/\n{3,}/g, '\n\n').trim()
