@@ -69,6 +69,51 @@ function normalizeSelections(value) {
 }
 
 /**
+ * Shape the rows joined onto a feedback list entry for the UI.
+ *
+ * Both APIs return `selections` as JSON from a subquery; this accepts camelCase
+ * (the API alias) or snake_case (a raw row) and drops entries with no quoted text so
+ * the viewer never opens an empty passage.
+ *
+ * @param {unknown} value
+ * @returns {Array<{
+ *   id: string,
+ *   position: number,
+ *   targetType: string,
+ *   targetId: string | null,
+ *   targetField: string | null,
+ *   selectionText: string,
+ *   selectionAnchor: object,
+ *   createdAt: string | null,
+ * }>}
+ */
+export function normalizeFeedbackSelections(value) {
+    if (!Array.isArray(value)) return []
+
+    return value
+        .map((entry, index) => {
+            const source = asPlainObject(entry)
+            if (!source) return null
+            const selectionText = String(source.selectionText ?? source.selection_text ?? '')
+            if (!selectionText.trim()) return null
+            const positionValue = Number(source.position)
+
+            return {
+                id: String(source.id ?? `selection-${index}`),
+                position: Number.isFinite(positionValue) ? positionValue : index,
+                targetType: String(source.targetType ?? source.target_type ?? 'other').trim() || 'other',
+                targetId: source.targetId ?? source.target_id ?? null,
+                targetField: String(source.targetField ?? source.target_field ?? '').trim() || null,
+                selectionText,
+                selectionAnchor: asPlainObject(source.selectionAnchor ?? source.selection_anchor) ?? {},
+                createdAt: source.createdAt ?? source.created_at ?? null,
+            }
+        })
+        .filter(Boolean)
+        .sort((left, right) => left.position - right.position)
+}
+
+/**
  * @param {unknown} payload the parsed request body
  * @returns {{ error: string, status: number } | {
  *   category: string,

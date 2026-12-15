@@ -7,6 +7,7 @@ import { buildReportBranding } from '@/lib/reportBranding'
 import { normalizeCalloutVariant } from '@/lib/reportCallouts'
 import { REPORT_PAGE_HEIGHT_PX, REPORT_PAGE_WIDTH_PX } from '@/lib/reportPageMetrics'
 import { markdownToReportHtml } from '@/lib/reportMarkdownHtml'
+import ReportFeedbackOverlay from '@/admin-ui/components/ReportFeedbackOverlay'
 
 const REPORT_DOCUMENT_CLASSES = [
     'mx-auto max-w-[816px] rounded-lg border border-stone-200 bg-white px-6 py-6 shadow-sm',
@@ -531,6 +532,7 @@ export default function ReportViewerPanel({
     const [pagedPreview, setPagedPreview] = useState(true)
     const [editedPreview, setEditedPreview] = useState({ seed: '', html: '' })
     const editorRef = useRef(null)
+    const feedbackSurfaceRef = useRef(null)
     const actionsMenuRef = useRef(null)
     const editorTextRef = useRef(String(initialMarkdown || ''))
     const editorSeed = `${String(initialMarkdown || '').trim()}::${report?.id || 'new'}`
@@ -907,25 +909,31 @@ export default function ReportViewerPanel({
                 </div>
             ) : null}
 
-            {pagedPreview ? (
-                <div className="mt-4 overflow-hidden rounded-xl border border-stone-200">
-                    <A4PagedReport key={editorSeed} html={previewHtml} branding={reportBranding} emptyMessage="No report content yet." />
-                </div>
-            ) : null}
+            <p className="mt-3 text-[11px] text-stone-500">
+                Select text in the report to highlight it and send feedback or a comment.
+            </p>
 
-            <div className={`mt-4 rounded-xl border border-stone-200 bg-stone-50 p-3 ${pagedPreview ? 'hidden' : ''}`}>
-                <div className="relative">
-                    <div
-                        key={editorSeed}
-                        ref={editorRef}
-                        contentEditable
-                        suppressContentEditableWarning
-                        spellCheck
-                        onInput={handleReportEditorInput}
-                        onBlur={handleReportEditorInput}
-                        className={`${REPORT_DOCUMENT_CLASSES} ${REPORT_A4_SURFACE_CLASS} min-h-[320px] outline-none`}
-                        aria-label="Report editor"
-                    />
+            <div ref={feedbackSurfaceRef}>
+                {pagedPreview ? (
+                    <div className="mt-4 overflow-hidden rounded-xl border border-stone-200">
+                        <A4PagedReport key={editorSeed} html={previewHtml} branding={reportBranding} emptyMessage="No report content yet." />
+                    </div>
+                ) : null}
+
+                <div className={`mt-4 rounded-xl border border-stone-200 bg-stone-50 p-3 ${pagedPreview ? 'hidden' : ''}`}>
+                    <div className="relative">
+                        <div
+                            key={editorSeed}
+                            ref={editorRef}
+                            contentEditable
+                            suppressContentEditableWarning
+                            spellCheck
+                            onInput={handleReportEditorInput}
+                            onBlur={handleReportEditorInput}
+                            className={`${REPORT_DOCUMENT_CLASSES} ${REPORT_A4_SURFACE_CLASS} min-h-[320px] outline-none`}
+                            aria-label="Report editor"
+                        />
+                    </div>
                 </div>
             </div>
 
@@ -1077,6 +1085,17 @@ export default function ReportViewerPanel({
                     </div>
                 </div>
             ) : null}
+            <ReportFeedbackOverlay
+                key={`${report?.id ?? ''}:${patientId ?? ''}:${reportName}`}
+                surfaceRef={feedbackSurfaceRef}
+                editorRef={editorRef}
+                pagedPreview={pagedPreview}
+                domain={scopedBrandDomain}
+                report={report}
+                patientId={patientId}
+                reportTitle={reportName}
+                sourceHtml={previewHtml}
+            />
             <style jsx>{reportA4SurfaceStyles}</style>
         </div>
     )

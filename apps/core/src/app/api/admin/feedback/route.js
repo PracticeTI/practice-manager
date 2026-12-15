@@ -4,7 +4,11 @@ import { resolveAdminDomainScope } from '@/lib/adminDomainScope'
 import { getDomainBoundConnection } from '@/lib/domainScopedConnection'
 import { getDomainSetting } from '@/lib/appSettings'
 import { isFeedbackPageFeatureEnabled } from '@/lib/domainFeatureFlags'
-import { normalizeFeedbackStatusFilter, normalizeFeedbackSubmission } from '@/lib/userFeedback'
+import {
+    normalizeFeedbackSelections,
+    normalizeFeedbackStatusFilter,
+    normalizeFeedbackSubmission,
+} from '@/lib/userFeedback'
 
 export const runtime = 'nodejs'
 
@@ -79,6 +83,20 @@ export async function GET(request) {
                         (SELECT count(*)::int FROM user_feedback_selections s WHERE s.feedback_id = f.id) AS selection_count,
                         COALESCE((
                             SELECT json_agg(json_build_object(
+                                'id', s.id,
+                                'position', s.position,
+                                'targetType', s.target_type,
+                                'targetId', s.target_id,
+                                'targetField', s.target_field,
+                                'selectionText', s.selection_text,
+                                'selectionAnchor', s.selection_anchor,
+                                'createdAt', s.created_at
+                            ) ORDER BY s.position, s.id)
+                            FROM user_feedback_selections s
+                            WHERE s.feedback_id = f.id
+                        ), '[]'::json) AS selections,
+                        COALESCE((
+                            SELECT json_agg(json_build_object(
                                 'id', n.id,
                                 'authorUsername', n.author_username,
                                 'body', n.body,
@@ -106,6 +124,7 @@ export async function GET(request) {
                     username: row.username,
                     externalRef: row.external_ref || '',
                     selectionCount: Number(row.selection_count) || 0,
+                    selections: normalizeFeedbackSelections(row.selections),
                     createdAt: row.created_at,
                     updatedAt: row.updated_at,
                     resolvedAt: row.resolved_at,

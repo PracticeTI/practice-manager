@@ -408,6 +408,7 @@ export default function A4PagedReport({
                             aria-label={`Page ${index + 1} of ${pages.length}`}
                         >
                             <div
+                                data-report-page-content="true"
                                 className={REPORT_TYPOGRAPHY_CLASSES}
                                 style={{
                                     paddingTop: `${contentTop}px`,

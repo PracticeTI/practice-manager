@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { MessageSquarePlus, RefreshCw, Send } from 'lucide-react'
 import AdminHeader from '@/admin-ui/components/AdminHeader'
+import FeedbackSelections from '@/admin-ui/components/FeedbackSelections'
 import { getCurrentUser, getOrCreateAdminTokenForLocalhost } from '@/lib/clientAdminAuth'
 import { DEFAULT_DOMAIN_MODE, getEffectiveDomainMode } from '@/lib/domainMode'
 import { isFeedbackPageFeatureEnabled } from '@/lib/domainFeatureFlags'
@@ -354,16 +355,12 @@ export default function FeedbackAdminPage() {
                                         <span>{formatSentAt(entry.createdAt, refreshTicker)}</span>
                                         <span aria-hidden="true">•</span>
                                         <span>{entry.username}</span>
-                                        {entry.selectionCount > 0 && (
-                                            <>
-                                                <span aria-hidden="true">•</span>
-                                                <span>
-                                                    {entry.selectionCount} quoted {entry.selectionCount === 1 ? 'passage' : 'passages'}
-                                                </span>
-                                            </>
-                                        )}
                                     </div>
                                     <p className="mt-1.5 whitespace-pre-wrap text-sm text-gray-800">{entry.body}</p>
+                                    <FeedbackSelections
+                                        selections={entry.selections}
+                                        selectionCount={entry.selectionCount}
+                                    />
                                     {Array.isArray(entry.notes) && entry.notes.length > 0 && (
                                         <div className="mt-2 border-l-2 border-sky-200 pl-3">
                                             <p className="text-[11px] font-semibold uppercase tracking-wide text-sky-700">

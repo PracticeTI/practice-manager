@@ -7,6 +7,7 @@ import {
     FEEDBACK_STATUSES,
     FEEDBACK_STATUS_LABELS,
     normalizeFeedbackNote,
+    normalizeFeedbackSelections,
     normalizeFeedbackStatusFilter,
     normalizeFeedbackSubmission,
     normalizeFeedbackUpdate,
@@ -127,4 +128,58 @@ test('a status filter is optional and rejects an unknown status', () => {
     assert.equal(normalizeFeedbackStatusFilter(undefined).status, null)
     assert.equal(normalizeFeedbackStatusFilter(' Resolved ').status, 'resolved')
     assert.equal(normalizeFeedbackStatusFilter('nonsense').status, 400)
+})
+
+test('list selections normalize both the API alias and raw snake_case rows', () => {
+    const rows = normalizeFeedbackSelections([
+        {
+            id: 'b',
+            position: 1,
+            target_type: 'report_draft',
+            target_id: '42',
+            target_field: 'report_markdown',
+            selection_text: 'second quote',
+            selection_anchor: { v: 1, quote: 'second quote' },
+            created_at: '2026-12-15T01:00:00.000Z',
+        },
+        {
+            id: 'a',
+            position: 0,
+            targetType: 'patient_report',
+            targetId: '42',
+            targetField: 'report_markdown',
+            selectionText: 'first quote',
+            selectionAnchor: { v: 1, quote: 'first quote', headingPath: ['Summary'] },
+            createdAt: '2026-12-15T00:00:00.000Z',
+        },
+    ])
+
+    assert.equal(rows.length, 2)
+    assert.equal(rows[0].id, 'a')
+    assert.equal(rows[0].selectionText, 'first quote')
+    assert.deepEqual(rows[0].selectionAnchor, { v: 1, quote: 'first quote', headingPath: ['Summary'] })
+    assert.equal(rows[1].targetType, 'report_draft')
+    assert.equal(rows[1].targetId, '42')
+})
+
+test('empty or malformed list selections are dropped', () => {
+    assert.deepEqual(normalizeFeedbackSelections(null), [])
+    assert.deepEqual(normalizeFeedbackSelections('nope'), [])
+    assert.deepEqual(
+        normalizeFeedbackSelections([
+            null,
+            { selection_text: '   ' },
+            { selectionText: 'kept', selectionAnchor: [] },
+        ]),
+        [{
+            id: 'selection-2',
+            position: 2,
+            targetType: 'other',
+            targetId: null,
+            targetField: null,
+            selectionText: 'kept',
+            selectionAnchor: {},
+            createdAt: null,
+        }]
+    )
 })

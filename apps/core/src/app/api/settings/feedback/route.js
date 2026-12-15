@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server'
 import { detectDatabaseType } from '@/lib/database'
 import { isSuperAdmin, verifyAdminToken } from '@/lib/auth'
 import { getSuperAdminConnection } from '@/lib/domainScopedConnection'
+import { normalizeFeedbackSelections } from '@/lib/userFeedback'
 
 const DEFAULT_LIMIT = 100
 const MAX_LIMIT = 200
@@ -75,6 +76,20 @@ export async function GET(request) {
                     (SELECT count(*)::int FROM user_feedback_selections s WHERE s.feedback_id = f.id) AS selection_count,
                     COALESCE((
                             SELECT json_agg(json_build_object(
+                                'id', s.id,
+                                'position', s.position,
+                                'targetType', s.target_type,
+                                'targetId', s.target_id,
+                                'targetField', s.target_field,
+                                'selectionText', s.selection_text,
+                                'selectionAnchor', s.selection_anchor,
+                                'createdAt', s.created_at
+                            ) ORDER BY s.position, s.id)
+                            FROM user_feedback_selections s
+                            WHERE s.feedback_id = f.id
+                        ), '[]'::json) AS selections,
+                    COALESCE((
+                            SELECT json_agg(json_build_object(
                                 'id', n.id,
                                 'authorUsername', n.author_username,
                                 'body', n.body,
@@ -106,6 +121,7 @@ export async function GET(request) {
                 externalRef: row.external_ref || '',
                 resolutionNote: row.resolution_note || '',
                 selectionCount: Number(row.selection_count) || 0,
+                selections: normalizeFeedbackSelections(row.selections),
                 createdAt: row.created_at,
                 updatedAt: row.updated_at,
                 resolvedAt: row.resolved_at,

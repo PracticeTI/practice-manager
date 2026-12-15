@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { MessageSquarePlus, Pencil, RefreshCw, Send, Trash2 } from 'lucide-react'
+import FeedbackSelections from '@/admin-ui/components/FeedbackSelections'
 import { getOrCreateAdminTokenForLocalhost } from '@/lib/clientAdminAuth'
 import {
     FEEDBACK_CATEGORIES,
@@ -66,6 +67,7 @@ function FeedbackEntry({ entry, entryEndpoint, notesEndpoint, token, onNoteAdded
     const [deleteError, setDeleteError] = useState('')
 
     const notes = Array.isArray(entry.notes) ? entry.notes : []
+    const selections = Array.isArray(entry.selections) ? entry.selections : []
 
     const requestUpdate = async (updates) => {
         const response = await fetch(entryEndpoint, {
@@ -227,14 +229,6 @@ function FeedbackEntry({ entry, entryEndpoint, notesEndpoint, token, onNoteAdded
                 <span>{formatTimestamp(entry.createdAt)}</span>
                 <span aria-hidden="true">•</span>
                 <span>{entry.username}</span>
-                {entry.selectionCount > 0 && (
-                    <>
-                        <span aria-hidden="true">•</span>
-                        <span>
-                            {entry.selectionCount} quoted {entry.selectionCount === 1 ? 'passage' : 'passages'}
-                        </span>
-                    </>
-                )}
                 {entry.externalRef && (
                     <>
                         <span aria-hidden="true">•</span>
@@ -345,6 +339,8 @@ function FeedbackEntry({ entry, entryEndpoint, notesEndpoint, token, onNoteAdded
                     )}
                 </>
             )}
+
+            <FeedbackSelections selections={selections} selectionCount={entry.selectionCount} />
 
             {notes.length > 0 && (
                 <div className="mt-2 border-l-2 border-sky-200 pl-3">
