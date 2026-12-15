@@ -278,6 +278,29 @@ function clinicalProfileValues(metadata, acceptedLabels) {
 }
 
 /**
+ * Pronouns recorded on the participant record, so the Current Facts step can prefill them. The
+ * clinician still confirms the value before an FCA report can be queued.
+ */
+export function resolveStoredParticipantPronouns(patient) {
+    const source = safeObject(patient)
+    const metadata = safeObject(source.metadata)
+    const profileValues = clinicalProfileValues(metadata, ['Pronouns', 'Participant pronouns', 'Preferred pronouns'])
+    if (profileValues.length > 0) return profileValues[0]
+
+    const direct = cleanText(source.pronouns)
+        || cleanText(metadata.pronouns)
+        || cleanText(safeObject(metadata.splosePatient).pronouns)
+    if (direct) return direct
+
+    return readAnswer({
+        answers: safeObject(metadata.sploseAnswers),
+        labels: safeObject(metadata.sploseLabelledAnswers),
+        splosePatient: safeObject(metadata.splosePatient),
+        metadata,
+    }, ['pronouns', 'participant_pronouns', 'preferred_pronouns'], ['Pronouns', 'Participant pronouns', 'Preferred pronouns'])
+}
+
+/**
  * Resolve every stored participant source that actually has a value.
  *
  * @returns {Array<{ id: string, step: number, field: string|null, label: string, sensitivity: string,

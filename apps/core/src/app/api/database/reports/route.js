@@ -904,6 +904,16 @@ export async function POST(request) {
 
         const selectedReportTypeId = reportTypeConfig.reportTypeId || requestedReportTypeId || ''
         const effectiveReportType = reportTypeConfig.reportTypeName || requestedReportTypeId || 'default'
+        const fcaFormData = builderState?.ndisFca?.formData
+        const fcaPronouns = fcaFormData && typeof fcaFormData === 'object' && !Array.isArray(fcaFormData)
+            ? String(fcaFormData.participantPronouns || '').trim()
+            : ''
+        if ((isNdisFcaReportType(selectedReportTypeId) || isNdisFcaReportType(effectiveReportType)) && !fcaPronouns) {
+            return NextResponse.json({
+                success: false,
+                error: 'Participant pronouns are required before an FCA report can be queued.',
+            }, { status: 400 })
+        }
         // The documents the analyst is reading for this patient. The FCA report leads with the
         // analyst's findings, so the worker needs the scope to tell whether those findings match
         // this record. Only FCA reports use it, so nothing else pays for the query.

@@ -1665,6 +1665,11 @@ async function processReportJobLocally(connection, dbType, formalReportsTable, r
     const isFca = isFcaReportType(queuedReportTypeId) || isFcaReportType(queuedReportTypeName)
     const isOtf10 = isOtf10ReportType(queuedReportTypeId) || isOtf10ReportType(queuedReportTypeName)
     let builderFormData = extractBuilderFormData(queuedMetadata)
+    // Participant pronouns are settled on the Current Facts step before queuing. A report cannot be
+    // written without them, so fail the job rather than falling back to a pronoun-less draft.
+    if (isFca && !String(builderFormData?.participantPronouns || '').trim()) {
+        throw new Error('FCA report generation requires participant pronouns. Enter them on the Current Facts step and queue the report again.')
+    }
     if (isFca && builderFormData) {
         // Appointment times in the report-details table are rendered in the practice's zone.
         const timeZone = await readDomainAdminTimeZone(connection, dbType, domain)

@@ -917,6 +917,29 @@ test('section prompts carry one authoritative fact sheet and explicit pronouns',
     assert.match(messages.user, /Participant pronouns: she\/her/)
 })
 
+test('section prompts omit the pronoun line instead of storing a fallback instruction', () => {
+    const messages = buildFcaSectionMessages({
+        section: FCA_REPORT_SECTIONS.find((item) => item.id === 'referral-purpose'),
+        minWords: 300,
+        evidenceLines: ['[Evidence source: clinical notes] Current support is recorded.'],
+        style: 'standard',
+    })
+
+    assert.doesNotMatch(messages.user, /Participant pronouns/i)
+    assert.doesNotMatch(messages.user, /do not guess gendered pronouns/i)
+})
+
+test('section requests carry the confirmed participant pronouns', async () => {
+    const requests = await captureSectionRequests({
+        builderFormData: { participantPronouns: 'he/him' },
+    })
+
+    assert.ok(requests.length > 0)
+    for (const request of requests) {
+        assert.match(request.messages[1].content, /Participant pronouns: he\/him\. Use them consistently\./)
+    }
+})
+
 test('the prompt preview shows the composed prompt a section is written from', () => {
     const preview = buildFcaPromptPreview({
         promptConfig: {},
@@ -931,6 +954,7 @@ test('the prompt preview shows the composed prompt a section is written from', (
     assert.match(preview.user, /Length: aim for about 480 words/)
     assert.match(preview.user, /Support \| Frequency or hours \| Functional impact \| Reasonable and necessary rationale/)
     assert.equal(preview.user.includes('Report hierarchy'), false, 'rules that belong on the system message stay there')
+    assert.doesNotMatch(preview.user, /pronouns were not supplied|do not guess gendered pronouns/i)
 })
 
 test('the finished draft keeps every section so one can be revised later', async () => {

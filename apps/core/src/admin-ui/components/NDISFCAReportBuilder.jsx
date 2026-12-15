@@ -55,6 +55,7 @@ import {
     normalizeParticipantSourceSelection,
     participantSourcesForStep,
     resolveParticipantSourceText,
+    resolveStoredParticipantPronouns,
     setParticipantSourceIncluded,
 } from './fcaParticipantSources.js'
 import ParticipantSourcesPanel from './ParticipantSourcesPanel.jsx'
@@ -1401,6 +1402,7 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
     const [preparingSummaries, setPreparingSummaries] = useState(false)
     const [prepareMessage, setPrepareMessage] = useState('')
     const [prepareTone, setPrepareTone] = useState('info')
+    const [currentFactsError, setCurrentFactsError] = useState('')
     const [queuePreparation, setQueuePreparation] = useState(null)
     // `proceedWithQueue` is defined after the effects that may trigger it, so it is held in a ref
     // to keep those effects free of definition-order coupling.
@@ -1548,6 +1550,7 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
         const timeoutId = window.setTimeout(() => {
             coverDefaultsAppliedRef.current = false
             setFormData(buildInitialFormData(patientName, initialFormData))
+            setCurrentFactsError('')
             setCurrentStep(0)
         }, 0)
         return () => window.clearTimeout(timeoutId)
@@ -1679,6 +1682,16 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
                 }
 
                 const participantData = extractParticipantFormData(patientData?.patient)
+
+                // Pronouns are mandatory before queueing. Prefill them from the participant record
+                // when it carries them; the clinician confirms or edits the value on Current Facts.
+                const storedParticipantPronouns = resolveStoredParticipantPronouns(patientData?.patient)
+                if (storedParticipantPronouns) {
+                    setFormData((prev) => {
+                        if (String(prev.participantPronouns || '').trim()) return prev
+                        return { ...prev, participantPronouns: storedParticipantPronouns }
+                    })
+                }
 
                 // Every stored participant answer the builder knows how to use. The rows drive the
                 // per-step "stored participant data" panels and the prefill below; identity rows are
@@ -1856,6 +1869,7 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
     }, [getAttachmentRequestHeaders, hasInitialFormData, patientId, queueDomain])
 
     const handleInputChange = useCallback((field, value) => {
+        if (field === 'participantPronouns') setCurrentFactsError('')
         setFormData((prev) => ({ ...prev, [field]: value }))
     }, [])
 
@@ -2920,6 +2934,13 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
     const handleSaveAndClose = useCallback(async () => {
         if (savingDraft || queuePreparation) return
 
+        if (!String(formData.participantPronouns || '').trim()) {
+            setCurrentFactsError('Participant pronouns are required before the report can be queued. Enter the pronouns to use (for example she/her, he/him or they/them) on the Current Facts step.')
+            setCurrentStep(7)
+            return
+        }
+        setCurrentFactsError('')
+
         const missingAssessmentChoices = ASSESSMENT_INSTRUMENTS.filter(
             (item) => !String(formData.assessmentStatuses?.[item.instrument] || '').trim()
         )
@@ -2969,6 +2990,7 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
         loadTranscriptStep,
         assessmentSheets,
         formData.assessmentStatuses,
+        formData.participantPronouns,
         patientId,
         proceedWithQueue,
         queuePreparation,
@@ -3451,18 +3473,30 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
                                 <h3 className="text-sm font-semibold text-gray-900">Current facts and request</h3>
                                 <p className="mt-1 text-xs text-gray-600">
                                     These clinician-confirmed facts become the canonical record used by every report section.
-                                    Leave a field blank when the record genuinely does not establish it.
+                                    Leave a field blank when the record genuinely does not establish it, except participant pronouns,
+                                    which must be confirmed before the report can be queued.
                                 </p>
+                                {currentFactsError && (
+                                    <p className="mt-3 rounded-md border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">
+                                        {currentFactsError}
+                                    </p>
+                                )}
 
                                 <div className="mt-4 grid gap-3 md:grid-cols-2">
                                     <label className="block">
-                                        <span className="text-xs font-medium text-gray-700">Participant pronouns</span>
+                                        <span className="text-xs font-medium text-gray-700">
+                                            Participant pronouns <span className="text-rose-600" aria-hidden="true">*</span>
+                                        </span>
                                         <input
                                             value={formData.participantPronouns}
                                             onChange={(event) => handleInputChange('participantPronouns', event.target.value)}
                                             className="mt-1 w-full rounded-md border border-gray-300 px-3 py-2 text-sm"
-                                            placeholder="e.g. she/her; blank uses the participant"
+                                            placeholder="e.g. she/her, he/him, they/them"
+                                            required
                                         />
+                                        <span className="mt-1 block text-[11px] text-gray-500">
+                                            Required before queueing. Enter the pronouns to use consistently throughout the report.
+                                        </span>
                                     </label>
                                     <label className="block">
                                         <span className="text-xs font-medium text-gray-700">Current support hours and schedule</span>

@@ -1572,9 +1572,11 @@ export function buildFcaSectionMessages({
     const canonicalFactsBlock = String(canonicalFactSheet || '').trim()
         ? `Canonical current-fact sheet (shared by every section and authoritative for this report):\n${String(canonicalFactSheet).trim()}`
         : ''
+    // Pronouns are settled on the builder's Current Facts step before queuing; the builder and queue
+    // API enforce that, so a missing value never falls back to a default instruction in the prompt.
     const pronounBlock = String(participantPronouns || '').trim()
         ? `Participant pronouns: ${String(participantPronouns).trim()}. Use them consistently.`
-        : 'Participant pronouns were not supplied. Use "the participant" and do not guess gendered pronouns.'
+        : ''
 
     const user = [
         applyPromptTemplate(FCA_USER_PROMPT_TEMPLATE_DEFAULT, tokens).trim(),
@@ -2095,6 +2097,7 @@ export async function generateFcaReportDraft({
     // restored locally after composition; none are disclosed to the model.
     const participantIdentity = resolveParticipantIdentity(builderFormData)
     const identityKnown = hasIdentityValues(participantIdentity)
+    const participantPronouns = String(builderFormData?.participantPronouns || '').trim()
     // Reference guidance frames every section. It stays out of the evidence corpus on purpose
     // (buildCorpus never sees it), so its sentences can never be selected as observed evidence.
     // The built-in NDIS text is authored here and carries no participant detail, so it is sent
@@ -2152,7 +2155,7 @@ export async function generateFcaReportDraft({
                     style,
                     steeringNotes,
                     canonicalFactSheet: evidenceMap.canonicalFactSheet,
-                    participantPronouns: builderFormData?.participantPronouns,
+                    participantPronouns,
                 })
                 content = generated.content
                 // Accumulated per section so a report's real spend is knowable even though each
