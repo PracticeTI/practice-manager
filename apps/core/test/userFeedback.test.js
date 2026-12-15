@@ -1,7 +1,16 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 
-import { normalizeFeedbackNote, normalizeFeedbackSubmission } from '../src/lib/userFeedback.js'
+import {
+    FEEDBACK_CATEGORIES,
+    FEEDBACK_CATEGORY_LABELS,
+    FEEDBACK_STATUSES,
+    FEEDBACK_STATUS_LABELS,
+    normalizeFeedbackNote,
+    normalizeFeedbackStatusFilter,
+    normalizeFeedbackSubmission,
+    normalizeFeedbackUpdate,
+} from '../src/lib/userFeedback.js'
 
 test('an empty attachments list binds as JSON, not a PostgreSQL array literal', () => {
     const submission = normalizeFeedbackSubmission({ body: 'Something is wrong' })
@@ -67,4 +76,55 @@ test('a note is trimmed, and an empty or oversized one is refused', () => {
     assert.equal(normalizeFeedbackNote({}).status, 400)
     assert.equal(normalizeFeedbackNote({ body: 'x'.repeat(5001) }).status, 400)
     assert.equal(normalizeFeedbackNote({ body: 'x'.repeat(5000) }).body.length, 5000)
+})
+
+test('an update only carries the fields that were sent', () => {
+    assert.deepEqual(normalizeFeedbackUpdate({ status: 'resolved' }).updates, { status: 'resolved' })
+    assert.deepEqual(
+        normalizeFeedbackUpdate({
+            category: 'bug',
+            body: '  Updated wording  ',
+            externalRef: '  GH-12  ',
+            resolutionNote: '  Fixed in 1.3  ',
+        }).updates,
+        {
+            category: 'bug',
+            body: 'Updated wording',
+            externalRef: 'GH-12',
+            resolutionNote: 'Fixed in 1.3',
+        }
+    )
+})
+
+test('an update refuses unknown values and an empty payload', () => {
+    assert.equal(normalizeFeedbackUpdate({}).status, 400)
+    assert.equal(normalizeFeedbackUpdate(null).status, 400)
+    assert.equal(normalizeFeedbackUpdate({ status: 'nonsense' }).status, 400)
+    assert.equal(normalizeFeedbackUpdate({ category: 'nonsense' }).status, 400)
+    assert.equal(normalizeFeedbackUpdate({ body: '   ' }).status, 400)
+    assert.equal(normalizeFeedbackUpdate({ externalRef: 'x'.repeat(201) }).status, 400)
+    assert.equal(normalizeFeedbackUpdate({ resolutionNote: 'x'.repeat(5001) }).status, 400)
+})
+
+test('optional update fields can be cleared', () => {
+    assert.deepEqual(
+        normalizeFeedbackUpdate({ externalRef: '   ', resolutionNote: null }).updates,
+        { externalRef: null, resolutionNote: null }
+    )
+})
+
+test('every status has a label and every category is listed', () => {
+    for (const status of FEEDBACK_STATUSES) {
+        assert.ok(FEEDBACK_STATUS_LABELS[status], status)
+    }
+    for (const category of FEEDBACK_CATEGORIES) {
+        assert.ok(FEEDBACK_CATEGORY_LABELS[category], category)
+    }
+})
+
+test('a status filter is optional and rejects an unknown status', () => {
+    assert.equal(normalizeFeedbackStatusFilter('').status, null)
+    assert.equal(normalizeFeedbackStatusFilter(undefined).status, null)
+    assert.equal(normalizeFeedbackStatusFilter(' Resolved ').status, 'resolved')
+    assert.equal(normalizeFeedbackStatusFilter('nonsense').status, 400)
 })

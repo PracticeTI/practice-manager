@@ -4,7 +4,7 @@ import { resolveAdminDomainScope } from '@/lib/adminDomainScope'
 import { getDomainBoundConnection } from '@/lib/domainScopedConnection'
 import { getDomainSetting } from '@/lib/appSettings'
 import { isFeedbackPageFeatureEnabled } from '@/lib/domainFeatureFlags'
-import { normalizeFeedbackSubmission } from '@/lib/userFeedback'
+import { normalizeFeedbackStatusFilter, normalizeFeedbackSubmission } from '@/lib/userFeedback'
 
 export const runtime = 'nodejs'
 
@@ -47,6 +47,10 @@ export async function GET(request) {
 
     const domain = String(context.domain || '').trim().toLowerCase()
     const limit = parseLimit(searchParams.get('limit'))
+    const statusFilter = normalizeFeedbackStatusFilter(searchParams.get('status'))
+    if (statusFilter.error) {
+        return NextResponse.json({ success: false, error: statusFilter.error }, { status: statusFilter.status })
+    }
 
     try {
         if (!(await isFeedbackEnabledForDomain(domain))) {
@@ -60,6 +64,14 @@ export async function GET(request) {
         let connection = null
         try {
             connection = await getDomainBoundConnection(domain)
+
+            const conditions = ['f.domain = $1', 'f.deleted_at IS NULL']
+            const params = [domain]
+            if (statusFilter.status) {
+                params.push(statusFilter.status)
+                conditions.push(`f.status = $${params.length}`)
+            }
+            params.push(limit)
 
             const result = await connection.query(
                 `SELECT f.id, f.category, f.status, f.body, f.username, f.external_ref,
@@ -76,10 +88,10 @@ export async function GET(request) {
                             WHERE n.feedback_id = f.id
                         ), '[]'::json) AS notes
                  FROM user_feedback f
-                 WHERE f.domain = $1 AND f.deleted_at IS NULL
+                 WHERE ${conditions.join(' AND ')}
                  ORDER BY f.created_at DESC
-                 LIMIT $2`,
-                [domain, limit]
+                 LIMIT $${params.length}`,
+                params
             )
 
             return NextResponse.json({

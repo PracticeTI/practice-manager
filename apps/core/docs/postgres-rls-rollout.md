@@ -9,7 +9,9 @@ Every table with RLS enabled now carries a policy. `src/lib/rlsPolicies.js` defi
 
 | Group | Tables | Rule |
 |-------|--------|------|
-| Tenant-scoped | `activities`, `appointments`, `forms`, `notes`, `patient_*`, `report_domain_settings`, `report_templates`, `services`, `user_feedback*`, `waitlist_*`, … | `app.current_role = 'superadmin'` or `domain = app.current_domain` |
+| Tenant-scoped | `activities`, `appointments`, `forms`, `notes`, `patient_*`, `report_domain_settings`, `report_templates`, `services`, `user_feedback_selections`, `waitlist_*`, … | `app.current_role = 'superadmin'` or `domain = app.current_domain` |
+| Feedback management | `user_feedback` | read and insert for the submitting domain; update and delete only for superadmins |
+| Superadmin write | `user_feedback_notes` | read for the submitting domain; insert, update and delete only for superadmins |
 | Shared reference | `funders`, `funder_documents` | read for everyone, writes for superadmins |
 | Directory | `allied_health_providers`, `equipment_suppliers` | one catalogue shared by every domain: read for everyone; writes for superadmins, the row's own domain, or a legacy row with no domain |
 | Directory child | `*_favorites`, `*_admin_deletions` | read for everyone (the listing shows a cross-admin `favorite_count` beside the caller's own `is_favorite`); writes require an existing parent record. Ownership is `admin_key`, not the parent's domain |

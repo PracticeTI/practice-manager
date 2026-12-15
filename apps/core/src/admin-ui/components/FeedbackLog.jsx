@@ -2,12 +2,20 @@
 
 import { useCallback, useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
-import { MessageSquarePlus, RefreshCw, Send } from 'lucide-react'
+import { MessageSquarePlus, Pencil, RefreshCw, Send, Trash2 } from 'lucide-react'
 import { getOrCreateAdminTokenForLocalhost } from '@/lib/clientAdminAuth'
-import { FEEDBACK_CATEGORY_LABELS, FEEDBACK_STATUS_LABELS } from '@/lib/userFeedback'
+import {
+    FEEDBACK_CATEGORIES,
+    FEEDBACK_CATEGORY_LABELS,
+    FEEDBACK_STATUSES,
+    FEEDBACK_STATUS_LABELS,
+} from '@/lib/userFeedback'
 
 const PAGE_SIZE = 100
+const MAX_BODY_LENGTH = 10000
 const MAX_NOTE_LENGTH = 5000
+const MAX_EXTERNAL_REF_LENGTH = 200
+const MAX_RESOLUTION_NOTE_LENGTH = 5000
 
 function formatTimestamp(isoString) {
     if (!isoString) return 'Unknown time'
@@ -31,17 +39,49 @@ function formatNoteTime(isoString) {
 }
 
 /**
- * One submission, with the notes the team has added.
+ * One submission, with the notes and superadmin controls for it.
  *
  * The composer is part of this component so each entry owns its own draft: with a
  * single shared draft, typing on one submission and clicking "Add note" on another
- * would post the wrong text.
+ * would post the wrong text. The status picker saves immediately; the rest of the
+ * editable fields live behind Edit so the list stays compact.
  */
-function FeedbackEntry({ entry, notesEndpoint, token, onNoteAdded }) {
+function FeedbackEntry({ entry, entryEndpoint, notesEndpoint, token, onNoteAdded, onEntryUpdated, onEntryDeleted }) {
     const [draft, setDraft] = useState('')
     const [saving, setSaving] = useState(false)
     const [error, setError] = useState('')
+
+    const [statusSaving, setStatusSaving] = useState(false)
+    const [statusError, setStatusError] = useState('')
+
+    const [editing, setEditing] = useState(false)
+    const [editCategory, setEditCategory] = useState(entry.category)
+    const [editBody, setEditBody] = useState(entry.body)
+    const [editExternalRef, setEditExternalRef] = useState(entry.externalRef || '')
+    const [editResolutionNote, setEditResolutionNote] = useState(entry.resolutionNote || '')
+    const [savingEdit, setSavingEdit] = useState(false)
+    const [editError, setEditError] = useState('')
+
+    const [deleting, setDeleting] = useState(false)
+    const [deleteError, setDeleteError] = useState('')
+
     const notes = Array.isArray(entry.notes) ? entry.notes : []
+
+    const requestUpdate = async (updates) => {
+        const response = await fetch(entryEndpoint, {
+            method: 'PATCH',
+            headers: {
+                'Content-Type': 'application/json',
+                ...(token ? { Authorization: 'Bearer ' + token } : {}),
+            },
+            body: JSON.stringify(updates),
+        })
+        const data = await response.json().catch(() => ({}))
+        if (!response.ok || data?.success !== true) {
+            throw new Error(String(data?.error || 'Failed to update feedback'))
+        }
+        return data.feedback
+    }
 
     const submit = async (event) => {
         event.preventDefault()
@@ -75,6 +115,90 @@ function FeedbackEntry({ entry, notesEndpoint, token, onNoteAdded }) {
         }
     }
 
+    const handleStatusChange = async (event) => {
+        const previousStatus = entry.status
+        const nextStatus = event.target.value
+        if (nextStatus === previousStatus || statusSaving) return
+
+        setStatusSaving(true)
+        setStatusError('')
+        onEntryUpdated(entry.id, { status: nextStatus })
+        try {
+            const updated = await requestUpdate({ status: nextStatus })
+            onEntryUpdated(entry.id, updated)
+        } catch (err) {
+            onEntryUpdated(entry.id, { status: previousStatus })
+            setStatusError(err?.message || 'Failed to update status')
+        } finally {
+            setStatusSaving(false)
+        }
+    }
+
+    const startEditing = () => {
+        setEditCategory(entry.category)
+        setEditBody(entry.body)
+        setEditExternalRef(entry.externalRef || '')
+        setEditResolutionNote(entry.resolutionNote || '')
+        setEditError('')
+        setEditing(true)
+    }
+
+    const cancelEditing = () => {
+        setEditing(false)
+        setEditError('')
+    }
+
+    const handleSaveEdit = async (event) => {
+        event.preventDefault()
+        if (savingEdit) return
+        const body = editBody.trim()
+        if (!body) {
+            setEditError('Feedback body cannot be empty')
+            return
+        }
+
+        setSavingEdit(true)
+        setEditError('')
+        try {
+            const updated = await requestUpdate({
+                category: editCategory,
+                body,
+                externalRef: editExternalRef.trim(),
+                resolutionNote: editResolutionNote.trim(),
+            })
+            onEntryUpdated(entry.id, updated)
+            setEditing(false)
+        } catch (err) {
+            setEditError(err?.message || 'Failed to update feedback')
+        } finally {
+            setSavingEdit(false)
+        }
+    }
+
+    const handleDelete = async () => {
+        if (deleting) return
+        const confirmed = typeof window !== 'undefined'
+            && window.confirm('Delete this feedback submission? It will no longer appear in the feedback list.')
+        if (!confirmed) return
+
+        setDeleting(true)
+        setDeleteError('')
+        try {
+            const response = await fetch(entryEndpoint, {
+                method: 'DELETE',
+                headers: token ? { Authorization: 'Bearer ' + token } : undefined,
+            })
+            const data = await response.json().catch(() => ({}))
+            if (!response.ok || data?.success !== true) {
+                throw new Error(String(data?.error || 'Failed to delete feedback'))
+            }
+            onEntryDeleted(entry.id)
+        } catch (err) {
+            setDeleteError(err?.message || 'Failed to delete feedback')
+            setDeleting(false)
+        }
+    }
+
     return (
         <li className="py-3">
             <div className="flex flex-wrap items-center gap-2 text-xs text-gray-500">
@@ -84,9 +208,22 @@ function FeedbackEntry({ entry, notesEndpoint, token, onNoteAdded }) {
                 <span className="rounded-full bg-slate-50 px-2 py-0.5 font-medium text-slate-600">
                     {FEEDBACK_CATEGORY_LABELS[entry.category] || entry.category}
                 </span>
-                <span className={`rounded-full border px-2 py-0.5 font-medium ${statusBadgeClass(entry.status)}`}>
-                    {FEEDBACK_STATUS_LABELS[entry.status] || entry.status}
-                </span>
+                <label className="inline-flex items-center gap-1">
+                    <span className="sr-only">Status</span>
+                    <select
+                        value={entry.status}
+                        onChange={handleStatusChange}
+                        disabled={statusSaving}
+                        className={`rounded-full border px-2 py-0.5 text-xs font-medium disabled:opacity-60 ${statusBadgeClass(entry.status)}`}
+                    >
+                        {FEEDBACK_STATUSES.map((status) => (
+                            <option key={status} value={status}>
+                                {FEEDBACK_STATUS_LABELS[status] || status}
+                            </option>
+                        ))}
+                    </select>
+                </label>
+                {statusSaving && <span>Saving…</span>}
                 <span>{formatTimestamp(entry.createdAt)}</span>
                 <span aria-hidden="true">•</span>
                 <span>{entry.username}</span>
@@ -104,8 +241,110 @@ function FeedbackEntry({ entry, notesEndpoint, token, onNoteAdded }) {
                         <span className="text-sky-700">{entry.externalRef}</span>
                     </>
                 )}
+                <span className="ml-auto flex items-center gap-1.5">
+                    <button
+                        type="button"
+                        onClick={editing ? cancelEditing : startEditing}
+                        disabled={deleting}
+                        className="inline-flex items-center gap-1 rounded-md border border-gray-300 bg-white px-2 py-1 text-xs font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50"
+                    >
+                        <Pencil className="h-3 w-3" aria-hidden="true" />
+                        {editing ? 'Cancel' : 'Edit'}
+                    </button>
+                    <button
+                        type="button"
+                        onClick={handleDelete}
+                        disabled={deleting}
+                        className="inline-flex items-center gap-1 rounded-md border border-red-200 bg-white px-2 py-1 text-xs font-medium text-red-700 hover:bg-red-50 disabled:opacity-50"
+                    >
+                        <Trash2 className="h-3 w-3" aria-hidden="true" />
+                        {deleting ? 'Deleting…' : 'Delete'}
+                    </button>
+                </span>
             </div>
-            <p className="mt-1.5 whitespace-pre-wrap text-sm text-gray-800">{entry.body}</p>
+            {statusError && <p className="mt-1 text-xs text-red-700">{statusError}</p>}
+            {deleteError && <p className="mt-1 text-xs text-red-700">{deleteError}</p>}
+
+            {editing ? (
+                <form onSubmit={handleSaveEdit} className="mt-2 space-y-2 rounded-md border border-slate-200 bg-slate-50 p-3">
+                    <div className="grid gap-2 sm:grid-cols-2">
+                        <label className="flex flex-col gap-1 text-xs font-medium text-gray-600">
+                            Category
+                            <select
+                                value={editCategory}
+                                onChange={(event) => setEditCategory(event.target.value)}
+                                className="h-8 rounded-md border border-gray-300 bg-white px-2 text-sm text-gray-800"
+                            >
+                                {FEEDBACK_CATEGORIES.map((category) => (
+                                    <option key={category} value={category}>
+                                        {FEEDBACK_CATEGORY_LABELS[category] || category}
+                                    </option>
+                                ))}
+                            </select>
+                        </label>
+                        <label className="flex flex-col gap-1 text-xs font-medium text-gray-600">
+                            External reference
+                            <input
+                                type="text"
+                                value={editExternalRef}
+                                onChange={(event) => setEditExternalRef(event.target.value)}
+                                maxLength={MAX_EXTERNAL_REF_LENGTH}
+                                className="h-8 rounded-md border border-gray-300 bg-white px-2 text-sm text-gray-800"
+                            />
+                        </label>
+                    </div>
+                    <label className="flex flex-col gap-1 text-xs font-medium text-gray-600">
+                        Feedback
+                        <textarea
+                            value={editBody}
+                            onChange={(event) => setEditBody(event.target.value)}
+                            rows={4}
+                            maxLength={MAX_BODY_LENGTH}
+                            className="rounded-md border border-gray-300 bg-white px-2 py-1.5 text-sm text-gray-800"
+                        />
+                    </label>
+                    <label className="flex flex-col gap-1 text-xs font-medium text-gray-600">
+                        Resolution note
+                        <textarea
+                            value={editResolutionNote}
+                            onChange={(event) => setEditResolutionNote(event.target.value)}
+                            rows={2}
+                            maxLength={MAX_RESOLUTION_NOTE_LENGTH}
+                            className="rounded-md border border-gray-300 bg-white px-2 py-1.5 text-sm text-gray-800"
+                        />
+                    </label>
+                    {editError && <p className="text-xs text-red-700">{editError}</p>}
+                    <div className="flex items-center gap-2">
+                        <button
+                            type="submit"
+                            disabled={savingEdit || !editBody.trim()}
+                            className="inline-flex items-center gap-1.5 rounded-md bg-slate-900 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
+                        >
+                            {savingEdit ? 'Saving…' : 'Save changes'}
+                        </button>
+                        <button
+                            type="button"
+                            onClick={cancelEditing}
+                            disabled={savingEdit}
+                            className="rounded-md border border-gray-300 bg-white px-2.5 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50"
+                        >
+                            Cancel
+                        </button>
+                    </div>
+                </form>
+            ) : (
+                <>
+                    <p className="mt-1.5 whitespace-pre-wrap text-sm text-gray-800">{entry.body}</p>
+                    {entry.resolutionNote && (
+                        <div className="mt-2 rounded-md border border-emerald-100 bg-emerald-50 px-2.5 py-2">
+                            <p className="text-[11px] font-semibold uppercase tracking-wide text-emerald-700">
+                                Resolution note
+                            </p>
+                            <p className="mt-0.5 whitespace-pre-wrap text-sm text-gray-800">{entry.resolutionNote}</p>
+                        </div>
+                    )}
+                </>
+            )}
 
             {notes.length > 0 && (
                 <div className="mt-2 border-l-2 border-sky-200 pl-3">
@@ -253,6 +492,18 @@ export default function FeedbackLog({
         )))
     }, [])
 
+    const handleEntryUpdated = useCallback((feedbackId, updated) => {
+        if (!updated) return
+        setFeedback((previous) => previous.map((entry) => (
+            entry.id === feedbackId ? { ...entry, ...updated } : entry
+        )))
+    }, [])
+
+    const handleEntryDeleted = useCallback((feedbackId) => {
+        setFeedback((previous) => previous.filter((entry) => entry.id !== feedbackId))
+        setTotal((previous) => Math.max(0, previous - 1))
+    }, [])
+
     const handleLoadMore = () => {
         load(token, { domain: domainFilter, nextOffset: offset + PAGE_SIZE, append: true })
     }
@@ -315,15 +566,21 @@ export default function FeedbackLog({
 
             {feedback.length > 0 && (
                 <ul className="mt-4 divide-y divide-gray-100">
-                    {feedback.map((entry) => (
-                        <FeedbackEntry
-                            key={entry.id}
-                            entry={entry}
-                            token={token}
-                            notesEndpoint={`${endpoint.replace(/\/$/, '')}/${entry.id}/notes`}
-                            onNoteAdded={handleNoteAdded}
-                        />
-                    ))}
+                    {feedback.map((entry) => {
+                        const entryEndpoint = `${endpoint.replace(/\/$/, '')}/${entry.id}`
+                        return (
+                            <FeedbackEntry
+                                key={entry.id}
+                                entry={entry}
+                                entryEndpoint={entryEndpoint}
+                                token={token}
+                                notesEndpoint={`${entryEndpoint}/notes`}
+                                onNoteAdded={handleNoteAdded}
+                                onEntryUpdated={handleEntryUpdated}
+                                onEntryDeleted={handleEntryDeleted}
+                            />
+                        )
+                    })}
                 </ul>
             )}
 

@@ -37,7 +37,6 @@ export const TENANT_SCOPED_TABLES = [
     'service_agreement_items',
     'services',
     'task_entries',
-    'user_feedback',
     'user_feedback_selections',
     'waitlist_entries',
     'waitlist_offers',
@@ -136,6 +135,14 @@ export const USER_SCOPED_TABLES = ['user_settings']
 // stops a compromised or miswired route from doing it through the runtime role.
 export const SUPERADMIN_WRITE_TABLES = ['user_feedback_notes']
 
+// Feedback submissions are created by the domain that sends them (POST
+// /api/admin/feedback runs as a domain-bound session) and read back by that same
+// domain, but only a superadmin may edit the body/status or delete one. The API
+// enforces that (`PATCH`/`DELETE /api/settings/feedback/[id]` are superadmin-only);
+// narrowing the update/delete policies makes the database refuse a domain-bound
+// write too.
+export const TENANT_INSERT_SUPERADMIN_WRITE_TABLES = ['user_feedback']
+
 /**
  * Role every policy is issued to.
  *
@@ -176,6 +183,7 @@ export const RLS_POLICY_TABLES = [
     ...SERVICE_ONLY_TABLES,
     ...USER_SCOPED_TABLES,
     ...SUPERADMIN_WRITE_TABLES,
+    ...TENANT_INSERT_SUPERADMIN_WRITE_TABLES,
     ...PUBLIC_READ_TABLES,
     ...GLOBAL_STATE_TABLES,
     ...ADMIN_IDENTITY_TABLES,
@@ -395,6 +403,40 @@ function superadminWritePolicy(table, { role = DEFAULT_POLICY_ROLE } = {}) {
 }
 
 /**
+ * Tenant-readable and tenant-insertable, superadmin-updatable/deletable.
+ *
+ * Used for feedback: the domain that submitted it must be able to create and read
+ * its own rows, but editing or deleting a submission is a superadmin action. The
+ * tenant half keeps a domain-bound session to its own domain on insert and read;
+ * the update/delete policies name only the superadmin role.
+ */
+function tenantInsertSuperadminWritePolicy(table, { role = DEFAULT_POLICY_ROLE } = {}) {
+    const target = `public.${quoteIdentifier(table)}`
+    const readPolicy = quoteIdentifier(`${table}_read_policy`)
+    const predicate = tenantPredicate()
+    return [
+        `ALTER TABLE ${target} ENABLE ROW LEVEL SECURITY`,
+        ...stalePolicyNames(table).map(
+            (name) => `DROP POLICY IF EXISTS ${quoteIdentifier(name)} ON ${target}`
+        ),
+        `DROP POLICY IF EXISTS ${quoteIdentifier(`${table}_domain_policy`)} ON ${target}`,
+        `DROP POLICY IF EXISTS ${readPolicy} ON ${target}`,
+        `DROP POLICY IF EXISTS ${quoteIdentifier(`${table}_insert_policy`)} ON ${target}`,
+        `DROP POLICY IF EXISTS ${quoteIdentifier(`${table}_update_policy`)} ON ${target}`,
+        `DROP POLICY IF EXISTS ${quoteIdentifier(`${table}_delete_policy`)} ON ${target}`,
+        `CREATE POLICY ${readPolicy} ON ${target} FOR SELECT ${roleClause(role)}
+            USING (${predicate})`,
+        `CREATE POLICY ${quoteIdentifier(`${table}_insert_policy`)} ON ${target} FOR INSERT ${roleClause(role)}
+            WITH CHECK (${predicate})`,
+        `CREATE POLICY ${quoteIdentifier(`${table}_update_policy`)} ON ${target} FOR UPDATE ${roleClause(role)}
+            USING (${SUPERADMIN_PREDICATE})
+            WITH CHECK (${SUPERADMIN_PREDICATE})`,
+        `CREATE POLICY ${quoteIdentifier(`${table}_delete_policy`)} ON ${target} FOR DELETE ${roleClause(role)}
+            USING (${SUPERADMIN_PREDICATE})`,
+    ]
+}
+
+/**
  * Per-user rows inside a tenant: both the username and the domain have to match
  * the bound session. The tenant half is what `GET /api/settings/domains` already
  * relies on; the username half is what stops an admin reading a colleague's row.
@@ -494,6 +536,9 @@ export function buildPolicyStatements({ role = DEFAULT_POLICY_ROLE } = {}) {
         ...SERVICE_ONLY_TABLES.flatMap((table) => serviceOnlyPolicy(table, { role })),
         ...USER_SCOPED_TABLES.flatMap((table) => userScopedPolicy(table, { role })),
         ...SUPERADMIN_WRITE_TABLES.flatMap((table) => superadminWritePolicy(table, { role })),
+        ...TENANT_INSERT_SUPERADMIN_WRITE_TABLES.flatMap(
+            (table) => tenantInsertSuperadminWritePolicy(table, { role })
+        ),
         ...PUBLIC_READ_TABLES.flatMap((table) => publicReadPolicy(table, { role })),
         ...GLOBAL_STATE_TABLES.flatMap((table) => globalStatePolicy(table, { role })),
         ...ADMIN_IDENTITY_TABLES.flatMap((table) => adminIdentityPolicy(table, { role })),
