@@ -118,11 +118,6 @@ export default async function RootLayout({ children }) {
               © 2026 {footerBrand && (
                 <a href={footerBrand.href} target="_blank" rel="noopener noreferrer" className="text-gray-400 hover:text-gray-600 transition-colors">{footerBrand.name}</a>
               )}
-              <span className="text-gray-300"> · </span>
-              {/* AGPL-3.0 section 13: offer the corresponding source to network users. */}
-              <a href={process.env.NEXT_PUBLIC_SOURCE_URL} target="_blank" rel="noopener noreferrer" className="text-gray-400 hover:text-gray-600 transition-colors">Source</a>
-              <span className="text-gray-300"> · </span>
-              AGPL-3.0
               {/* Simulated-admin sessions hide the admin nav bar; this is the only way back. */}
               <AdminSimulationExit />
             </footer>
