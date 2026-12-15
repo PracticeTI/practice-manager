@@ -26,6 +26,7 @@ function formatTimestamp(isoString) {
 }
 
 function statusBadgeClass(status) {
+    if (status === 'new') return 'bg-sky-50 text-sky-700 border-sky-200'
     if (status === 'resolved') return 'bg-emerald-50 text-emerald-700 border-emerald-200'
     if (status === 'closed') return 'bg-gray-50 text-gray-600 border-gray-200'
     if (status === 'in_progress' || status === 'planned') return 'bg-blue-50 text-blue-700 border-blue-200'

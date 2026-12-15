@@ -29,6 +29,14 @@ function authHeader(token) {
     return token ? { Authorization: 'Bearer ' + token } : undefined
 }
 
+function statusBadgeClass(status) {
+    if (status === 'new') return 'border-sky-200 bg-sky-50 text-sky-700'
+    if (status === 'resolved') return 'border-emerald-200 bg-emerald-50 text-emerald-700'
+    if (status === 'closed') return 'border-gray-200 bg-gray-50 text-gray-600'
+    if (status === 'in_progress' || status === 'planned') return 'border-blue-200 bg-blue-50 text-blue-700'
+    return 'border-amber-200 bg-amber-50 text-amber-700'
+}
+
 function formatSentAt(isoString, now) {
     const timestamp = new Date(isoString || '').getTime()
     if (!Number.isFinite(timestamp)) return ''
@@ -349,7 +357,7 @@ export default function FeedbackAdminPage() {
                                         <span className="rounded-full bg-slate-100 px-2 py-0.5 font-medium text-slate-700">
                                             {CATEGORY_LABELS.get(entry.category) || entry.category}
                                         </span>
-                                        <span className="rounded-full bg-amber-50 px-2 py-0.5 font-medium text-amber-700">
+                                        <span className={`rounded-full border px-2 py-0.5 font-medium ${statusBadgeClass(entry.status)}`}>
                                             {FEEDBACK_STATUS_LABELS[entry.status] || entry.status}
                                         </span>
                                         <span>{formatSentAt(entry.createdAt, refreshTicker)}</span>
