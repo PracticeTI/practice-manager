@@ -35,9 +35,6 @@ export function buildFcaQueueSummary({ patientName, formData, sectionPlan, trans
         'Goals and objectives',
     ]
 
-    // The clinician's steering notes are direction rather than report content, so they are reported
-    // alongside the evidence rather than as a section the report will contain.
-    const steeringApplied = Boolean(String(safeFormData.additionalNotes || '').trim())
     const styleLabel = resolveStyleLabel(safeFormData.reportStyle)
 
     // What the builder is actually sending, so the review step shows which stored data is in play
@@ -82,7 +79,6 @@ export function buildFcaQueueSummary({ patientName, formData, sectionPlan, trans
         estimatedPages,
         estimatedPagesLabel: `${estimatedPages} A4 page${estimatedPages === 1 ? '' : 's'}`,
         styleLabel,
-        steeringApplied,
         queueNote: `The report will be queued in the background and generated at ${styleLabel} length from ${safePatientName === 'the selected participant' ? 'the builder inputs' : safePatientName}'s builder inputs, any linked notes, and the configured FCA prompt setup.${pendingNote}`,
     }
 }

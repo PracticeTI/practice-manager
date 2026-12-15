@@ -84,7 +84,7 @@ const STEPS = [
     { id: 'diagnosis', label: 'Diagnosis', title: 'Diagnosis Information' },
     { id: 'interventions', label: 'Interventions', title: 'Interventions & Supports' },
     { id: 'goals', label: 'Goals', title: 'Goals & Objectives' },
-    { id: 'additional-notes', label: 'Report Focus', title: 'Report Focus' },
+    { id: 'current-facts', label: 'Current Facts', title: 'Current Facts & Request' },
     { id: 'assessments', label: 'Assessments', title: 'Standardised Assessments' },
     { id: 'attachments', label: 'Files', title: 'Attachments & Supporting Documents' },
     { id: 'transcripts', label: 'Transcripts', title: 'Transcripts & Summaries' },
@@ -246,9 +246,6 @@ const DEFAULT_FORM_DATA = {
     reportPurpose: '',
     // Report shape, chosen on the review step: how long the worker writes each section.
     reportStyle: 'standard',
-    // Clinician steering notes. Direction for emphasis only - see the worker's
-    // `resolveFcaSteeringNotes`. They are never report copy and never scored as evidence.
-    additionalNotes: '',
     transcriptSummaryReview: '',
     // Transcripts step: which stored transcripts feed the report, and any clinician rewrites of their
     // FCA summaries. Read back by the worker as the transcript evidence selection.
@@ -3440,28 +3437,127 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
                                 onToggle={handleParticipantSourceToggle}
                             />
                             <div className="rounded-lg border border-gray-200 bg-white p-6 shadow-sm">
-                                <h2 className="text-lg font-semibold text-gray-900 mb-4">Report Focus</h2>
-                                <p className="text-gray-700 mb-4">
-                                    The participant&apos;s notes and consultation summaries already form this report&apos;s
-                                    evidence, so there is no need to repeat them here. Supporting files are reviewed in the next step.
-                                    Use this box only to steer emphasis — for example when
-                                    new funding becomes available, or to prioritise particular supports. It directs wording and priority; it is
-                                    not evidence, and nothing is added to the report that the record does not already support.
+                                <h3 className="text-sm font-semibold text-gray-900">Current facts and request</h3>
+                                <p className="mt-1 text-xs text-gray-600">
+                                    These clinician-confirmed facts become the canonical record used by every report section.
+                                    Leave a field blank when the record genuinely does not establish it.
                                 </p>
-                                <div className="rounded-lg border border-gray-200 bg-white p-6 shadow-sm">
-                                    <label className="block text-sm font-medium text-gray-700 mb-2">
-                                        Steering notes (emphasis only)
+
+                                <div className="mt-4 grid gap-3 md:grid-cols-2">
+                                    <label className="block">
+                                        <span className="text-xs font-medium text-gray-700">Participant pronouns</span>
+                                        <input
+                                            value={formData.participantPronouns}
+                                            onChange={(event) => handleInputChange('participantPronouns', event.target.value)}
+                                            className="mt-1 w-full rounded-md border border-gray-300 px-3 py-2 text-sm"
+                                            placeholder="e.g. she/her; blank uses the participant"
+                                        />
                                     </label>
-                                    <textarea
-                                        value={formData.additionalNotes}
-                                        onChange={(e) => handleInputChange('additionalNotes', e.target.value)}
-                                        className="w-full px-4 py-3 rounded-md border border-gray-300 focus:ring-2 focus:ring-blue-500 focus:border-transparent font-mono text-sm"
-                                        rows={6}
-                                        placeholder="e.g. New funding is available this plan period — emphasise assistive technology and home modification needs, and quantify the support hours each recommendation implies."
-                                    />
-                                    <p className="mt-2 text-xs text-gray-500">
-                                        Not reproduced in the report. Where the evidence does not support a steer, the report says so rather than
-                                        asserting it.
+                                    <label className="block">
+                                        <span className="text-xs font-medium text-gray-700">Current support hours and schedule</span>
+                                        <input
+                                            value={formData.currentSupportSchedule}
+                                            onChange={(event) => handleInputChange('currentSupportSchedule', event.target.value)}
+                                            className="mt-1 w-full rounded-md border border-gray-300 px-3 py-2 text-sm"
+                                            placeholder="e.g. 6 hours/day: 4 hours morning + 2 hours afternoon"
+                                        />
+                                    </label>
+                                    <label className="block md:col-span-2">
+                                        <span className="text-xs font-medium text-gray-700">Current hospital / rehab status</span>
+                                        <input
+                                            value={formData.currentHospitalStatus}
+                                            onChange={(event) => handleInputChange('currentHospitalStatus', event.target.value)}
+                                            className="mt-1 w-full rounded-md border border-gray-300 px-3 py-2 text-sm"
+                                            placeholder="Include relevant dates and current status"
+                                        />
+                                    </label>
+                                    {[
+                                        ['feedingAssistance', 'Feeding assistance'],
+                                        ['communicationStatus', 'Communication / access method'],
+                                        ['transferAssistance', 'Transfer assistance'],
+                                        ['bedAndPositioning', 'Bed and positioning'],
+                                        ['equipmentStatus', 'Current equipment status'],
+                                        ['homeModificationStatus', 'Home modifications / quotes'],
+                                        ['fallsHistory', 'Falls history and count'],
+                                    ].map(([key, label]) => (
+                                        <label key={key} className="block">
+                                            <span className="text-xs font-medium text-gray-700">{label}</span>
+                                            <textarea
+                                                rows={2}
+                                                value={formData[key]}
+                                                onChange={(event) => handleInputChange(key, event.target.value)}
+                                                className="mt-1 w-full rounded-md border border-gray-300 px-3 py-2 text-sm"
+                                            />
+                                        </label>
+                                    ))}
+                                </div>
+
+                                <div className="mt-4 rounded-md border border-teal-200 bg-teal-50 p-3">
+                                    <p className="text-xs font-semibold text-teal-900">Funding request</p>
+                                    {(Array.isArray(formData.fundingRequests) ? formData.fundingRequests : []).map((request, index) => (
+                                        <div key={`funding-request-${index}`} className="mt-2 grid gap-2 md:grid-cols-2">
+                                            <label className="block">
+                                                <span className="text-[11px] font-medium text-teal-900">Support requested</span>
+                                                <input
+                                                    value={request.support}
+                                                    onChange={(event) => {
+                                                        const requests = [...formData.fundingRequests]
+                                                        requests[index] = { ...requests[index], support: event.target.value }
+                                                        handleInputChange('fundingRequests', requests)
+                                                    }}
+                                                    className="mt-1 w-full rounded-md border border-teal-200 px-2 py-1.5 text-sm"
+                                                />
+                                            </label>
+                                            <label className="block">
+                                                <span className="text-[11px] font-medium text-teal-900">Current schedule</span>
+                                                <input
+                                                    value={request.currentSchedule}
+                                                    onChange={(event) => {
+                                                        const requests = [...formData.fundingRequests]
+                                                        requests[index] = { ...requests[index], currentSchedule: event.target.value }
+                                                        handleInputChange('fundingRequests', requests)
+                                                    }}
+                                                    className="mt-1 w-full rounded-md border border-teal-200 px-2 py-1.5 text-sm"
+                                                />
+                                            </label>
+                                            <label className="block">
+                                                <span className="text-[11px] font-medium text-teal-900">Requested schedule</span>
+                                                <input
+                                                    value={request.requestedSchedule}
+                                                    onChange={(event) => {
+                                                        const requests = [...formData.fundingRequests]
+                                                        requests[index] = { ...requests[index], requestedSchedule: event.target.value }
+                                                        handleInputChange('fundingRequests', requests)
+                                                    }}
+                                                    className="mt-1 w-full rounded-md border border-teal-200 px-2 py-1.5 text-sm"
+                                                />
+                                            </label>
+                                            <label className="block">
+                                                <span className="text-[11px] font-medium text-teal-900">Rationale</span>
+                                                <input
+                                                    value={request.rationale}
+                                                    onChange={(event) => {
+                                                        const requests = [...formData.fundingRequests]
+                                                        requests[index] = { ...requests[index], rationale: event.target.value }
+                                                        handleInputChange('fundingRequests', requests)
+                                                    }}
+                                                    className="mt-1 w-full rounded-md border border-teal-200 px-2 py-1.5 text-sm"
+                                                />
+                                            </label>
+                                        </div>
+                                    ))}
+                                    <button
+                                        type="button"
+                                        onClick={() => handleInputChange('fundingRequests', [
+                                            ...(formData.fundingRequests || []),
+                                            { support: '', currentSchedule: '', requestedSchedule: '', rationale: '' },
+                                        ])}
+                                        className="mt-2 rounded-md border border-teal-300 bg-white px-2.5 py-1.5 text-xs font-medium text-teal-800"
+                                    >
+                                        Add another request
+                                    </button>
+                                    <p className="mt-2 text-[11px] text-teal-800">
+                                        The generated wording can also be edited manually in the report editor after generation.
                                     </p>
                                 </div>
                             </div>
@@ -4201,189 +4297,63 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
                             </div>
 
                             <div className="rounded-lg border border-gray-200 bg-white p-6 shadow-sm">
-                                <h3 className="text-sm font-semibold text-gray-900">Current facts and request</h3>
-                                <p className="mt-1 text-xs text-gray-600">
-                                    These clinician-confirmed facts become the canonical record used by every report section.
-                                    Leave a field blank when the record genuinely does not establish it.
-                                </p>
-
-                                <div className="mt-4 grid gap-3 md:grid-cols-2">
-                                    <label className="block">
-                                        <span className="text-xs font-medium text-gray-700">Participant pronouns</span>
-                                        <input
-                                            value={formData.participantPronouns}
-                                            onChange={(event) => handleInputChange('participantPronouns', event.target.value)}
-                                            className="mt-1 w-full rounded-md border border-gray-300 px-3 py-2 text-sm"
-                                            placeholder="e.g. she/her; blank uses the participant"
-                                        />
-                                    </label>
-                                    <label className="block">
-                                        <span className="text-xs font-medium text-gray-700">Current support hours and schedule</span>
-                                        <input
-                                            value={formData.currentSupportSchedule}
-                                            onChange={(event) => handleInputChange('currentSupportSchedule', event.target.value)}
-                                            className="mt-1 w-full rounded-md border border-gray-300 px-3 py-2 text-sm"
-                                            placeholder="e.g. 6 hours/day: 4 hours morning + 2 hours afternoon"
-                                        />
-                                    </label>
-                                    <label className="block md:col-span-2">
-                                        <span className="text-xs font-medium text-gray-700">Current hospital / rehab status</span>
-                                        <input
-                                            value={formData.currentHospitalStatus}
-                                            onChange={(event) => handleInputChange('currentHospitalStatus', event.target.value)}
-                                            className="mt-1 w-full rounded-md border border-gray-300 px-3 py-2 text-sm"
-                                            placeholder="Include relevant dates and current status"
-                                        />
-                                    </label>
-                                    {[
-                                        ['feedingAssistance', 'Feeding assistance'],
-                                        ['communicationStatus', 'Communication / access method'],
-                                        ['transferAssistance', 'Transfer assistance'],
-                                        ['bedAndPositioning', 'Bed and positioning'],
-                                        ['equipmentStatus', 'Current equipment status'],
-                                        ['homeModificationStatus', 'Home modifications / quotes'],
-                                        ['fallsHistory', 'Falls history and count'],
-                                    ].map(([key, label]) => (
-                                        <label key={key} className="block">
-                                            <span className="text-xs font-medium text-gray-700">{label}</span>
-                                            <textarea
-                                                rows={2}
-                                                value={formData[key]}
-                                                onChange={(event) => handleInputChange(key, event.target.value)}
-                                                className="mt-1 w-full rounded-md border border-gray-300 px-3 py-2 text-sm"
-                                            />
-                                        </label>
-                                    ))}
-                                </div>
-
-                                <div className="mt-4 rounded-md border border-teal-200 bg-teal-50 p-3">
-                                    <p className="text-xs font-semibold text-teal-900">Funding request</p>
-                                    {(Array.isArray(formData.fundingRequests) ? formData.fundingRequests : []).map((request, index) => (
-                                        <div key={`funding-request-${index}`} className="mt-2 grid gap-2 md:grid-cols-2">
-                                            <label className="block">
-                                                <span className="text-[11px] font-medium text-teal-900">Support requested</span>
-                                                <input
-                                                    value={request.support}
-                                                    onChange={(event) => {
-                                                        const requests = [...formData.fundingRequests]
-                                                        requests[index] = { ...requests[index], support: event.target.value }
-                                                        handleInputChange('fundingRequests', requests)
-                                                    }}
-                                                    className="mt-1 w-full rounded-md border border-teal-200 px-2 py-1.5 text-sm"
-                                                />
-                                            </label>
-                                            <label className="block">
-                                                <span className="text-[11px] font-medium text-teal-900">Current schedule</span>
-                                                <input
-                                                    value={request.currentSchedule}
-                                                    onChange={(event) => {
-                                                        const requests = [...formData.fundingRequests]
-                                                        requests[index] = { ...requests[index], currentSchedule: event.target.value }
-                                                        handleInputChange('fundingRequests', requests)
-                                                    }}
-                                                    className="mt-1 w-full rounded-md border border-teal-200 px-2 py-1.5 text-sm"
-                                                />
-                                            </label>
-                                            <label className="block">
-                                                <span className="text-[11px] font-medium text-teal-900">Requested schedule</span>
-                                                <input
-                                                    value={request.requestedSchedule}
-                                                    onChange={(event) => {
-                                                        const requests = [...formData.fundingRequests]
-                                                        requests[index] = { ...requests[index], requestedSchedule: event.target.value }
-                                                        handleInputChange('fundingRequests', requests)
-                                                    }}
-                                                    className="mt-1 w-full rounded-md border border-teal-200 px-2 py-1.5 text-sm"
-                                                />
-                                            </label>
-                                            <label className="block">
-                                                <span className="text-[11px] font-medium text-teal-900">Rationale</span>
-                                                <input
-                                                    value={request.rationale}
-                                                    onChange={(event) => {
-                                                        const requests = [...formData.fundingRequests]
-                                                        requests[index] = { ...requests[index], rationale: event.target.value }
-                                                        handleInputChange('fundingRequests', requests)
-                                                    }}
-                                                    className="mt-1 w-full rounded-md border border-teal-200 px-2 py-1.5 text-sm"
-                                                />
-                                            </label>
-                                        </div>
-                                    ))}
+                                <div className="flex flex-wrap items-start justify-between gap-2">
+                                    <div>
+                                        <p className="text-sm font-semibold text-gray-900">Report cover</p>
+                                        <p className="mt-0.5 text-xs text-gray-600">
+                                            Pre-filled from the practice&apos;s report settings. Change any value for this report run.
+                                        </p>
+                                    </div>
                                     <button
                                         type="button"
-                                        onClick={() => handleInputChange('fundingRequests', [
-                                            ...(formData.fundingRequests || []),
-                                            { support: '', currentSchedule: '', requestedSchedule: '', rationale: '' },
-                                        ])}
-                                        className="mt-2 rounded-md border border-teal-300 bg-white px-2.5 py-1.5 text-xs font-medium text-teal-800"
+                                        onClick={handlePreviewFrontPages}
+                                        disabled={frontPagesPreviewLoading}
+                                        className="rounded-md border border-teal-300 bg-white px-3 py-1.5 text-xs font-medium text-teal-800 hover:bg-teal-50 disabled:cursor-not-allowed disabled:opacity-60"
                                     >
-                                        Add another request
+                                        {frontPagesPreviewLoading ? 'Preparing preview…' : 'Preview front pages'}
                                     </button>
-                                    <p className="mt-2 text-[11px] text-teal-800">
-                                        The generated wording can also be edited manually in the report editor after generation.
-                                    </p>
                                 </div>
-
-                                <div className="mt-4 rounded-md border border-gray-200 bg-gray-50 p-3">
-                                    <div className="flex flex-wrap items-start justify-between gap-2">
-                                        <div>
-                                            <p className="text-sm font-semibold text-gray-900">Report cover</p>
-                                            <p className="mt-0.5 text-xs text-gray-600">
-                                                Pre-filled from the practice&apos;s report settings. Change any value for this report run.
-                                            </p>
-                                        </div>
-                                        <button
-                                            type="button"
-                                            onClick={handlePreviewFrontPages}
-                                            disabled={frontPagesPreviewLoading}
-                                            className="rounded-md border border-teal-300 bg-white px-3 py-1.5 text-xs font-medium text-teal-800 hover:bg-teal-50 disabled:cursor-not-allowed disabled:opacity-60"
-                                        >
-                                            {frontPagesPreviewLoading ? 'Preparing preview…' : 'Preview front pages'}
-                                        </button>
-                                    </div>
-                                    <div className="mt-3 grid gap-3 md:grid-cols-3">
-                                        <label className="block">
-                                            <span className="text-xs font-medium text-gray-700">Assessing OT</span>
-                                            <input
-                                                value={formData.assessorName}
-                                                onChange={(event) => handleInputChange('assessorName', event.target.value)}
-                                                className="mt-1 w-full rounded-md border border-gray-300 px-3 py-2 text-sm"
-                                            />
-                                        </label>
-                                        <label className="block">
-                                            <span className="text-xs font-medium text-gray-700">Credentials</span>
-                                            <input
-                                                value={formData.assessorCredentials}
-                                                onChange={(event) => handleInputChange('assessorCredentials', event.target.value)}
-                                                className="mt-1 w-full rounded-md border border-gray-300 px-3 py-2 text-sm"
-                                                placeholder="e.g. Occupational Therapist · AHPRA registered"
-                                            />
-                                        </label>
-                                        <label className="block">
-                                            <span className="text-xs font-medium text-gray-700">Signature date</span>
-                                            <input
-                                                type="date"
-                                                value={formData.signatureDate}
-                                                onChange={(event) => handleInputChange('signatureDate', event.target.value)}
-                                                className="mt-1 w-full rounded-md border border-gray-300 px-3 py-2 text-sm"
-                                            />
-                                        </label>
-                                    </div>
-                                    <label className="mt-3 block">
-                                        <span className="text-xs font-medium text-gray-700">Report purpose</span>
-                                        <textarea
-                                            rows={2}
-                                            value={formData.reportPurpose}
-                                            onChange={(event) => handleInputChange('reportPurpose', event.target.value)}
+                                <div className="mt-3 grid gap-3 md:grid-cols-3">
+                                    <label className="block">
+                                        <span className="text-xs font-medium text-gray-700">Assessing OT</span>
+                                        <input
+                                            value={formData.assessorName}
+                                            onChange={(event) => handleInputChange('assessorName', event.target.value)}
                                             className="mt-1 w-full rounded-md border border-gray-300 px-3 py-2 text-sm"
-                                            placeholder="In support of a change of circumstances request for an increase in funded core supports"
                                         />
-                                        <span className="mt-1 block text-[11px] text-gray-500">
-                                            Printed under “Prepared for the National Disability Insurance Agency” on the cover.
-                                        </span>
+                                    </label>
+                                    <label className="block">
+                                        <span className="text-xs font-medium text-gray-700">Credentials</span>
+                                        <input
+                                            value={formData.assessorCredentials}
+                                            onChange={(event) => handleInputChange('assessorCredentials', event.target.value)}
+                                            className="mt-1 w-full rounded-md border border-gray-300 px-3 py-2 text-sm"
+                                            placeholder="e.g. Occupational Therapist · AHPRA registered"
+                                        />
+                                    </label>
+                                    <label className="block">
+                                        <span className="text-xs font-medium text-gray-700">Signature date</span>
+                                        <input
+                                            type="date"
+                                            value={formData.signatureDate}
+                                            onChange={(event) => handleInputChange('signatureDate', event.target.value)}
+                                            className="mt-1 w-full rounded-md border border-gray-300 px-3 py-2 text-sm"
+                                        />
                                     </label>
                                 </div>
+                                <label className="mt-3 block">
+                                    <span className="text-xs font-medium text-gray-700">Report purpose</span>
+                                    <textarea
+                                        rows={2}
+                                        value={formData.reportPurpose}
+                                        onChange={(event) => handleInputChange('reportPurpose', event.target.value)}
+                                        className="mt-1 w-full rounded-md border border-gray-300 px-3 py-2 text-sm"
+                                        placeholder="In support of a change of circumstances request for an increase in funded core supports"
+                                    />
+                                    <span className="mt-1 block text-[11px] text-gray-500">
+                                        Printed under “Prepared for the National Disability Insurance Agency” on the cover.
+                                    </span>
+                                </label>
                             </div>
 
                             <div className="rounded-lg border border-gray-200 bg-white p-6 shadow-sm">
@@ -4399,9 +4369,6 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
                                         )}
                                         <div><span className="font-medium">Style:</span> {queueSummary.styleLabel}</div>
                                         <div><span className="font-medium">Estimated length:</span> about {queueSummary.estimatedPagesLabel}</div>
-                                        {queueSummary.steeringApplied && (
-                                            <div><span className="font-medium">Steering:</span> your report focus notes will direct emphasis</div>
-                                        )}
                                     </div>
                                 </div>
                                 <div className="mt-4 rounded-md border border-gray-200 bg-gray-50 p-3 text-sm text-gray-700">

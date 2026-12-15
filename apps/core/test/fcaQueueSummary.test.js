@@ -5,9 +5,7 @@ import { buildFcaQueueSummary } from '../src/admin-ui/components/fcaQueueSummary
 test('builds a queue summary with recipient, purpose, inclusions, and page estimate', () => {
     const summary = buildFcaQueueSummary({
         patientName: 'Alex Example',
-        formData: {
-            additionalNotes: 'Follow-up note',
-        },
+        formData: {},
         sectionPlan: [
             { id: 'one', minWords: 300 },
             { id: 'two', minWords: 200 },
@@ -28,7 +26,6 @@ test('reports the executive summary and the selected report style', () => {
         patientName: 'Alex Example',
         formData: {
             reportStyle: 'extended',
-            additionalNotes: 'New funding is available - emphasise assistive technology.',
         },
         sectionPlan: [
             { id: 'executive-summary', minWords: 650 },
@@ -39,7 +36,6 @@ test('reports the executive summary and the selected report style', () => {
     assert.equal(summary.inclusions[0], 'Executive summary for the NDIA planner')
     assert.equal(summary.inclusions.includes('Additional notes and suggestions'), false)
     assert.equal(summary.styleLabel, 'Extended')
-    assert.equal(summary.steeringApplied, true)
     assert.equal(summary.estimatedWords, 1380)
     assert.match(summary.queueNote, /Extended length/)
 })
@@ -52,7 +48,6 @@ test('defaults to the standard style when none is chosen', () => {
     })
 
     assert.equal(summary.styleLabel, 'Standard')
-    assert.equal(summary.steeringApplied, false)
 })
 
 test('names the linked score sheets in the evidence the review step reports', () => {
