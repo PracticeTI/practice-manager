@@ -730,7 +730,7 @@ function buildTemplateVariableMap({ patientName, domain, practiceName, notes, jo
         practice_name: practice,
         practice,
         ndis_number: String(identity?.ndisNumber || '').trim(),
-        date_of_birth: String(identity?.dateOfBirth || '').trim(),
+        date_of_birth: formatAustralianDate(identity?.dateOfBirth),
         address: String(identity?.address || '').trim(),
         provider_name: providerLines[0] || '',
         provider_contact: providerLines.slice(1).join(' · '),
@@ -800,26 +800,26 @@ function buildOtf10VariableMap({ patientMetadata, generatedFields = null, report
     const fieldValue = (key, fallback = '') => String(generatedFields?.[key] || '').trim() || fallback
 
     return {
-        date_of_birth: patientIntakeValue(
+        date_of_birth: formatAustralianDate(patientIntakeValue(
             profile,
             ['date_of_birth', 'dob'],
             ['Date of birth'],
             ['dateOfBirth', 'date_of_birth']
-        ),
+        )),
         claim_number: patientIntakeValue(
             profile,
             ['claim_or_reference_number', 'tac_claim_number', 'ndis_number'],
             ['NDIS number/ TAC Claim Number/Work Cover Reference Number'],
             ['claimNumber', 'claim_number', 'ndisNumber', 'ndis_number']
         ),
-        accident_date: patientIntakeValue(
+        accident_date: formatAustralianDate(patientIntakeValue(
             profile,
             ['accident_date_if_tac', 'accident_date'],
             ['Accident date (if TAC)'],
             ['accidentDate', 'accident_date']
-        ),
-        review_date: new Date().toISOString().slice(0, 10),
-        initial_home_services_assessment_date: profileValue('initialHomeServicesAssessmentDate'),
+        )),
+        review_date: formatAustralianDate(new Date().toISOString().slice(0, 10)),
+        initial_home_services_assessment_date: formatAustralianDate(profileValue('initialHomeServicesAssessmentDate')),
         contributors_rows: tableRows(generatedFields?.contributors, ['name', 'relationship', 'contact', 'date', 'engagement']),
         household_goals: fieldValue('household_goals', OTF10_FIELD_UNAVAILABLE),
         social_situation_changes: fieldValue('social_situation_changes'),
@@ -837,7 +837,7 @@ function buildOtf10VariableMap({ patientMetadata, generatedFields = null, report
         summary_of_plan: fieldValue('summary_of_plan', OTF10_FIELD_UNAVAILABLE),
         further_assessment_recommendation: fieldValue('further_assessment_recommendation'),
         days_hours_available: configValue('daysHoursAvailable') || profileValue('daysHoursAvailable'),
-        provider_date: new Date().toISOString().slice(0, 10),
+        provider_date: formatAustralianDate(new Date().toISOString().slice(0, 10)),
         provider_details: configValue('providerDetails') || profileValue('providerDetails'),
         privacy_statement: '',
     }

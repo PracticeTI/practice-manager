@@ -7,6 +7,7 @@ import {
     buildFcaReportDetailsMarkdownFromRows,
     buildReportFromTemplate,
     formatAppointmentHistoryLines,
+    formatAustralianDate,
     removeFcaTemplateScaffolding,
     resolveFcaCoverDefaults,
 } from '../src/jobs/fcaReportTemplate.js'
@@ -35,6 +36,14 @@ const COVER_TEMPLATE = [
     '',
     '{{generated_report_body}}',
 ].join('\n')
+
+test('Australian date formatting accepts ISO and Australian entries', () => {
+    assert.equal(formatAustralianDate('1961-10-28'), '28/10/1961')
+    assert.equal(formatAustralianDate('28/10/1961'), '28/10/1961')
+    assert.equal(formatAustralianDate('28 October 1961'), '28/10/1961')
+    assert.equal(formatAustralianDate('1961-02-30'), '1961-02-30')
+    assert.equal(formatAustralianDate(''), '')
+})
 
 test('FCA cover defaults read the report header line and provider details', () => {
     const defaults = resolveFcaCoverDefaults({

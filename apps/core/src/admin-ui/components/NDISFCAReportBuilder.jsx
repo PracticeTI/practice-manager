@@ -16,10 +16,11 @@ import {
     toAttachmentEntry,
 } from '@/lib/fcaAttachments'
 import { FCA_USER_PROMPT_TEMPLATE_DEFAULT, FCA_VOICE_PROMPT_DEFAULT } from '@/lib/fcaPromptDefaults'
-import { buildFcaFrontPagesPreviewMarkdown, resolveFcaCoverDefaults } from '@/lib/fcaReportTemplate'
+import { buildFcaFrontPagesPreviewMarkdown, formatAustralianDate, resolveFcaCoverDefaults } from '@/lib/fcaReportTemplate'
 import { buildReportBranding } from '@/lib/reportBranding'
 import { markdownToReportHtml } from '@/lib/reportMarkdownHtml'
 import A4PagedReport from '@/components/A4PagedReport'
+import AustralianDateInput from '@/components/AustralianDateInput'
 import { FcaPromptSettingsDialog } from '@/admin-ui/components/FcaPromptSetupModal.jsx'
 import FcaReportContextModal from '@/admin-ui/components/FcaReportContextModal.jsx'
 import { buildFcaQueueSummary } from './fcaQueueSummary.js'
@@ -665,7 +666,7 @@ function generateMarkdownReport(data) {
         md += `## Participant Information\n\n`
         md += `**Name:** ${doc.participantName}\n`
         if (doc.ndisNumber) md += `**NDIS Number:** ${doc.ndisNumber}\n`
-        if (doc.dateOfBirth) md += `**Date of Birth:** ${doc.dateOfBirth}\n`
+        if (doc.dateOfBirth) md += `**Date of Birth:** ${formatAustralianDate(doc.dateOfBirth)}\n`
         if (doc.address) md += `**Address:** ${doc.address}\n`
         if (doc.planNominee) md += `**Plan Nominee:** ${doc.planNominee}\n`
         if (doc.planManager) md += `**Plan Manager:** ${doc.planManager}\n`
@@ -3132,10 +3133,9 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
                                 </div>
                                 <div>
                                     <label className="block text-sm font-medium text-gray-700 mb-2">Date of Birth</label>
-                                    <input
-                                        type="date"
+                                    <AustralianDateInput
                                         value={formData.dateOfBirth}
-                                        onChange={(e) => handleInputChange('dateOfBirth', e.target.value)}
+                                        onChange={(next) => handleInputChange('dateOfBirth', next)}
                                         className="w-full px-4 py-2 rounded-md border border-gray-300 focus:ring-2 focus:ring-blue-500 focus:border-transparent"
                                     />
                                 </div>

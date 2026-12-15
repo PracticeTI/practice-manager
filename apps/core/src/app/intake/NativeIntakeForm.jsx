@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect, useMemo, useState } from 'react'
+import AustralianDateInput from '@/components/AustralianDateInput'
 
 function FieldLabel({ question }) {
     return (
@@ -102,15 +103,28 @@ function QuestionField({ question, value, onChange, onToggle }) {
         )
     }
 
+    if (question.type === 'date') {
+        return (
+            <label className="block text-sm">
+                <FieldLabel question={question} />
+                <AustralianDateInput
+                    value={value || ''}
+                    placeholder={question.placeholder || 'dd/mm/yyyy'}
+                    onChange={(next) => onChange(question.id, next)}
+                    className={baseClass}
+                />
+                {question.help ? <span className="mt-1 block text-xs text-gray-500">{question.help}</span> : null}
+            </label>
+        )
+    }
+
     const inputType = question.type === 'email'
         ? 'email'
         : question.type === 'phone'
             ? 'tel'
-            : question.type === 'date'
-                ? 'date'
-                : question.type === 'number'
-                    ? 'number'
-                    : 'text'
+            : question.type === 'number'
+                ? 'number'
+                : 'text'
 
     return (
         <label className="block text-sm">

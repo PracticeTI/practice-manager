@@ -50,7 +50,7 @@ test('OTF10 patient fields come from Patient Intake Data', () => {
         variableMap,
     })
 
-    assert.equal(report, '1955-10-01 | 88/10682 | 1988-01-01')
+    assert.equal(report, '01/10/1955 | 88/10682 | 01/01/1988')
 })
 
 test('OTF10 patient fields fall back to exact Patient Intake Data labels', () => {
@@ -64,9 +64,9 @@ test('OTF10 patient fields fall back to exact Patient Intake Data labels', () =>
         },
     })
 
-    assert.equal(variableMap.date_of_birth, '1990-03-15')
+    assert.equal(variableMap.date_of_birth, '15/03/1990')
     assert.equal(variableMap.claim_number, 'NDIS-123')
-    assert.equal(variableMap.accident_date, '2024-05-20')
+    assert.equal(variableMap.accident_date, '20/05/2024')
 })
 
 test('OTF10 provider defaults come from domain report settings', () => {
@@ -168,6 +168,7 @@ test('FCA cover tokens come from the identity block and report settings', () => 
     })
 
     assert.equal(variableMap.ndis_number, '431874971')
+    assert.equal(variableMap.date_of_birth, '28/10/1961')
     assert.equal(variableMap.provider_name, 'Kate O’Callaghan')
     assert.equal(variableMap.provider_contact, 'Example Practice · kate@example.com')
     assert.equal(variableMap.provider_details, 'Kate O’Callaghan · Example Practice · kate@example.com')

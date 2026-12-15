@@ -18,25 +18,39 @@ export const FCA_DEFAULT_REPORT_PURPOSE =
 /** Longest value a report-details cell may carry before it is clipped. */
 const REPORT_DETAIL_MAX_VALUE_CHARS = 220
 
-/** An ISO or parseable date as dd/mm/yyyy, in Australian report style. */
+function isValidDateParts(year, month, day) {
+    const date = new Date(Date.UTC(year, month - 1, day))
+    return date.getUTCFullYear() === year
+        && date.getUTCMonth() === month - 1
+        && date.getUTCDate() === day
+}
+
+/** An ISO, Australian or parseable date as dd/mm/yyyy, in Australian report style. */
 export function formatAustralianDate(value) {
-    const text = String(value || '').trim()
+    const text = String(value ?? '').trim()
     if (!text) return ''
-    const iso = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text)
-    if (iso) return `${iso[3]}/${iso[2]}/${iso[1]}`
+    const iso = /^(\d{4})-(\d{2})-(\d{2})(?:$|T)/.exec(text)
+    if (iso) {
+        return isValidDateParts(Number(iso[1]), Number(iso[2]), Number(iso[3]))
+            ? `${iso[3]}/${iso[2]}/${iso[1]}`
+            : text
+    }
+    const australian = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(text)
+    if (australian) {
+        return isValidDateParts(Number(australian[3]), Number(australian[2]), Number(australian[1]))
+            ? `${australian[1].padStart(2, '0')}/${australian[2].padStart(2, '0')}/${australian[3]}`
+            : text
+    }
     const parsed = Date.parse(text)
     if (!Number.isFinite(parsed)) return text
-    return new Intl.DateTimeFormat('en-AU', {
-        day: '2-digit',
-        month: '2-digit',
-        year: 'numeric',
-        timeZone: 'UTC',
-    }).format(new Date(parsed))
+    const date = new Date(parsed)
+    const pad = (number) => String(number).padStart(2, '0')
+    return `${pad(date.getDate())}/${pad(date.getMonth() + 1)}/${date.getFullYear()}`
 }
 
 export function formatAustralianDatesInText(value) {
     return String(value || '').replace(
-        /\b(20\d{2})-(\d{2})-(\d{2})\b/g,
+        /\b((?:19|20)\d{2})-(\d{2})-(\d{2})\b/g,
         '$3/$2/$1'
     )
 }

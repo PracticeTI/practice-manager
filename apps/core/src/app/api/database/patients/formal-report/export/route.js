@@ -1665,7 +1665,7 @@ function buildOtf10DerivedPlaceholderMap(reportMarkdown) {
     const recommendationItems = extractBulletItems(recommendations || fallbackText)
 
     return {
-        '{{review_date}}': toTodayIsoDate(),
+        '{{review_date}}': formatAustralianDate(toTodayIsoDate()),
         '{{initial_home_services_assessment_date}}': '',
         '{{contributors_rows}}': htmlTableRowsFromItems(reviewItems.slice(0, 3), 3),
         '{{household_goals}}': review || fallbackText,
@@ -1684,7 +1684,7 @@ function buildOtf10DerivedPlaceholderMap(reportMarkdown) {
         '{{summary_of_plan}}': summary || recommendations || fallbackText,
         '{{further_assessment_recommendation}}': referral || '',
         '{{days_hours_available}}': '',
-        '{{provider_date}}': toTodayIsoDate(),
+        '{{provider_date}}': formatAustralianDate(toTodayIsoDate()),
         '{{privacy_statement}}': '',
     }
 }
@@ -1720,11 +1720,11 @@ function buildTemplatePlaceholderMap({ patientName, patientId, domain, practiceN
         '{{practice_name}}': resolvedPracticeName,
         '{{practice}}': resolvedPracticeName,
         '{{report_date}}': formatAustralianDate(toTodayIsoDate()),
-        '{{assessment_date}}': toTodayIsoDate(),
+        '{{assessment_date}}': formatAustralianDate(toTodayIsoDate()),
         '{{claim_number}}': firstNonEmptyString(patientProfile?.claimNumber),
         '{{ndis_number}}': firstNonEmptyString(patientProfile?.claimNumber),
-        '{{accident_date}}': firstNonEmptyString(patientProfile?.accidentDate),
-        '{{date_of_birth}}': firstNonEmptyString(patientProfile?.dateOfBirth),
+        '{{accident_date}}': formatAustralianDate(firstNonEmptyString(patientProfile?.accidentDate)),
+        '{{date_of_birth}}': formatAustralianDate(firstNonEmptyString(patientProfile?.dateOfBirth)),
         '{{contact_first_name}}': firstNonEmptyString(patientProfile?.contactFirstName),
         '{{contact_last_name}}': firstNonEmptyString(patientProfile?.contactLastName),
         '{{contact_relationship}}': firstNonEmptyString(patientProfile?.contactRelationship),

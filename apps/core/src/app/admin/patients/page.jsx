@@ -4,6 +4,7 @@ import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'rea
 import { useRouter, useSearchParams } from 'next/navigation'
 import { ChevronDown, ChevronLeft, ChevronRight, MoreVertical, Plus } from 'lucide-react'
 import AdminHeader from '@/admin-ui/components/AdminHeader'
+import AustralianDateInput from '@/components/AustralianDateInput'
 import ReportViewerPanel from '@/admin-ui/components/ReportViewerPanel'
 import PatientCasesPanel from '@/admin-ui/components/PatientCasesPanel'
 import PatientQuotesPanel from '@/admin-ui/components/PatientQuotesPanel'
@@ -1511,10 +1512,9 @@ function PatientModal({
 
         if (lowerType === 'date') {
             return (
-                <input
-                    type="date"
+                <AustralianDateInput
                     value={String(value || '')}
-                    onChange={(event) => onChangeField(field.id, event.target.value)}
+                    onChange={(next) => onChangeField(field.id, next)}
                     className="mt-1 w-full rounded-md border border-gray-300 px-3 py-2 text-sm"
                 />
             )

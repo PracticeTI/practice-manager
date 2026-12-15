@@ -4,6 +4,7 @@ import { Fragment } from 'react'
 import { ChevronRight } from 'lucide-react'
 import AssistantAvatar from '@/admin-ui/components/AssistantAvatar'
 import InfoTooltip from '@/components/InfoTooltip'
+import AustralianDateInput from '@/components/AustralianDateInput'
 import { NDIS_PRICING_REGIONS, normalizeNdisPricingRegion } from '@/lib/ndisSupportCatalogue'
 import { AGENT_CARD_STYLES, ASSESSMENT_AGENT_DEFINITIONS, DEFAULT_ANALYST_AGENT_CONFIG, DEFAULT_BILLING_AGENT_CONFIG, DEFAULT_FCA_SUMMARISER_WORKER_PROMPT, DEFAULT_HSR_CREATOR_WORKER_PROMPT, DEFAULT_HSR_SUMMARISER_WORKER_PROMPT, DEFAULT_REPORTING_AGENT_CONFIG, DEFAULT_SCRIBE_AGENT_CONFIG, FCA_SUMMARY_STYLE, getReportTypeLabel, REPORTING_COMPARATIVE_OPTIONS, USE_COLORED_AGENT_CARD_BACKGROUNDS } from './patientPageConfig'
 import { AnalysisEvidenceDocumentsPanel } from './PatientPageParts'
@@ -155,10 +156,9 @@ export default function PatientOverviewTab({
                                     </label>
                                     <label className="block">
                                         <span className="block text-xs font-medium text-gray-700">Date of birth</span>
-                                        <input
-                                            type="date"
+                                        <AustralianDateInput
                                             value={overviewDob}
-                                            onChange={(event) => onChangeOverviewDob(event.target.value)}
+                                            onChange={onChangeOverviewDob}
                                             className="mt-1 w-full rounded-md border border-gray-300 px-3 py-2 text-sm"
                                         />
                                     </label>

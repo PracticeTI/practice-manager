@@ -5,6 +5,7 @@
 // practice that already runs it keeps exactly the behaviour it had.
 
 import { useState, useEffect, useRef } from 'react'
+import AustralianDateInput from '@/components/AustralianDateInput'
 
 function createSessionId() {
   if (typeof globalThis !== 'undefined') {
@@ -152,9 +153,19 @@ export default function SploseIntakeChat() {
       )
     }
 
+    if (type.includes('date')) {
+      return (
+        <AustralianDateInput
+          value={value}
+          onChange={next => updateAnswer(field.id, next)}
+          className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-violet-400"
+          placeholder={field.label}
+        />
+      )
+    }
+
     let inputType = 'text'
-    if (type.includes('date')) inputType = 'date'
-    else if (type.includes('email')) inputType = 'email'
+    if (type.includes('email')) inputType = 'email'
     else if (type.includes('phone')) inputType = 'tel'
     else if (type.includes('number') || type.includes('numeric')) inputType = 'number'
 
