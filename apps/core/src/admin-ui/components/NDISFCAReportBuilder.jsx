@@ -3053,9 +3053,9 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
     }
 
     return (
-        <div className="w-full h-full flex flex-col bg-gradient-to-br from-blue-50 to-teal-50">
+        <div className="relative w-full h-full flex flex-col bg-gradient-to-br from-blue-50 to-teal-50">
             {/* Header */}
-            <div className="border-b border-gray-200 bg-white/80 backdrop-blur px-6 py-4 shadow-sm">
+            <div className="border-b border-gray-200 bg-white/80 backdrop-blur px-6 py-4 pr-14 shadow-sm">
                 <div className="flex items-center justify-between gap-4">
                     <div className="flex-1">
                         <h1 className="text-2xl font-bold text-gray-900">{step.title}</h1>
@@ -3066,11 +3066,6 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
                             </p>
                         )}
                     </div>
-                    <ModalCloseButton
-                        onClick={handleCloseWithSave}
-                        disabled={savingDraft}
-                        ariaLabel="Close builder"
-                    />
                 </div>
 
                 {/* Progress Bar */}
@@ -3086,6 +3081,13 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
                     </span>
                 </div>
             </div>
+
+            <ModalCloseButton
+                onClick={handleCloseWithSave}
+                disabled={savingDraft}
+                ariaLabel="Close builder"
+                className="absolute right-3 top-3 z-20"
+            />
 
             {/* Main Content */}
             <div className="flex-1 overflow-auto">
