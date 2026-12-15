@@ -211,6 +211,17 @@ test('builds guardrails that discourage copying stems and generic openings', () 
     assert.doesNotMatch(guardrails, /Sarah Chen/)
 })
 
+test('guardrails forbid attributing findings to clinical notes or records', () => {
+    const guardrails = buildPromptGuardrails()
+
+    assert.match(guardrails, /Clinical notes document/)
+    assert.match(guardrails, /Clinical records describe/)
+    assert.match(guardrails, /has been reported as/)
+    assert.match(guardrails, /State the finding itself/)
+    assert.doesNotMatch(guardrails, /Prefer precise phrasing such as "The clinical notes record/)
+    assert.doesNotMatch(guardrails, /assessing OT, or a clinical record/)
+})
+
 test('sanitizes names, addresses, and contact details from LLM context', () => {
     const sanitized = sanitizeLlmContextText(
         'Sarah Chen lives at 26 Somers Ave Malvern VIC 3144. Contact 0400 123 456 or sarah@example.com. Support worker Mary Jones attended.',
