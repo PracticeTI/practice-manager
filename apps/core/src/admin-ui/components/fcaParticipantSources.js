@@ -194,7 +194,7 @@ const SOURCE_DEFS = [
     },
     {
         id: 'booking_contact',
-        step: 8,
+        step: 3,
         label: 'Booking contact',
         sensitivity: PARTICIPANT_SOURCE_SENSITIVITY.IDENTITY,
         keys: ['booking_contact'],

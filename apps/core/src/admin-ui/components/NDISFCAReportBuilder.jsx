@@ -3464,17 +3464,10 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
 
                     {currentStep === 7 && (
                         <div className="space-y-6">
-                            <ParticipantSourcesPanel
-                                rows={participantSourceRowsForStep(8)}
-                                selection={formData.participantSources}
-                                onToggle={handleParticipantSourceToggle}
-                            />
                             <div className="rounded-lg border border-gray-200 bg-white p-6 shadow-sm">
                                 <h3 className="text-sm font-semibold text-gray-900">Current facts and request</h3>
                                 <p className="mt-1 text-xs text-gray-600">
                                     These clinician-confirmed facts become the canonical record used by every report section.
-                                    Leave a field blank when the record genuinely does not establish it, except participant pronouns,
-                                    which must be confirmed before the report can be queued.
                                 </p>
                                 {currentFactsError && (
                                     <p className="mt-3 rounded-md border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">
