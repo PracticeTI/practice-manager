@@ -15,9 +15,9 @@ test('builds a queue summary with recipient, purpose, inclusions, and page estim
     assert.equal(summary.recipient, 'Alex Example')
     assert.equal(summary.purpose.includes('NDIS Functional Capacity Assessment'), true)
     assert.equal(summary.inclusions.includes('Participant details and demographics'), true)
-    // 500 words of section targets is one A4 page at the shared page metrics; the old floor of 15
-    // was standing in for a page size the estimate did not have.
-    assert.equal(summary.estimatedPagesLabel, '2 A4 pages')
+    // 500 words across two sections is two pages once every section starts a new page, plus the
+    // cover, details page and a table of contents.
+    assert.equal(summary.estimatedPagesLabel, '5 A4 pages')
     assert.match(summary.queueNote, /Alex Example/)
 })
 

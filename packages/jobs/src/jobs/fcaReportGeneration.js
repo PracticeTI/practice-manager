@@ -25,14 +25,14 @@ export const FCA_REPORT_BLUEPRINT = [
     {
         id: 'participant-context',
         title: 'Participant Context and Living Situation',
-        minWords: 420,
+        minWords: 450,
         keywords: ['family', 'home', 'housing', 'support worker', 'community', 'carer'],
         subheadings: ['Living arrangements and informal supports', 'Current funded support and carer context'],
     },
     {
         id: 'medical-background',
         title: 'Clinical Background and Relevant History',
-        minWords: 540,
+        minWords: 480,
         keywords: ['diagnosis', 'medical', 'neurology', 'pain', 'fatigue', 'history'],
     },
     {
@@ -54,21 +54,21 @@ export const FCA_REPORT_BLUEPRINT = [
     {
         id: 'current-functioning',
         title: 'Current Functional Presentation',
-        minWords: 660,
+        minWords: 480,
         keywords: ['mobility', 'communication', 'cognition', 'transfer', 'safety'],
         subheadings: ['Mobility and transfers', 'Communication and cognition', 'Learning, self-management and social interaction'],
     },
     {
         id: 'adl-personal-care',
         title: 'Personal Care and Activities of Daily Living',
-        minWords: 660,
+        minWords: 480,
         keywords: ['toileting', 'showering', 'dressing', 'grooming', 'eating', 'feeding'],
         subheadings: ['Personal care', 'Continence and toileting', 'Eating, swallowing and medication'],
     },
     {
         id: 'domestic-community',
         title: 'Domestic Function and Community Participation',
-        minWords: 570,
+        minWords: 450,
         keywords: ['domestic', 'cleaning', 'laundry', 'transport', 'community', 'access'],
         subheadings: ['Domestic activities', 'Community access and participation'],
     },
@@ -91,7 +91,7 @@ export const FCA_REPORT_BLUEPRINT = [
     {
         id: 'risk-safeguarding',
         title: 'Risk Profile and Safeguarding Considerations',
-        minWords: 540,
+        minWords: 480,
         keywords: ['risk', 'fall', 'behaviour', 'escalation', 'supervision', 'unsafe'],
         subheadings: ['Specific risks and incidents', 'Supervision needs and limits of equipment', 'Informal support sustainability'],
     },
@@ -132,7 +132,7 @@ export const FCA_REPORT_BLUEPRINT = [
     {
         id: 'recommendations-funding',
         title: 'Recommendations and Funding Rationale',
-        minWords: 780,
+        minWords: 480,
         keywords: ['recommend', 'support', 'funding', 'reasonable', 'necessary', 'hours'],
         subheadings: ['Requested support and hours', 'Assistive technology and home modifications', 'Therapeutic supports and review'],
     },
@@ -193,14 +193,14 @@ export const FCA_REPORT_STYLES = {
     [FCA_REPORT_STYLE_EXTENDED]: {
         id: FCA_REPORT_STYLE_EXTENDED,
         label: 'Extended',
-        // Body sections roughly 2.2x, taking the standard report (~19 A4 pages) to ~40.
-        bodyWordMultiplier: 2.2,
+        // Body sections roughly 2.3x, taking the standard report (~25 A4 pages) to ~50.
+        bodyWordMultiplier: 2.3,
         summaryMinWords: 1000,
     },
 }
 
-/** Words per A4 page used for the length estimate. Keep in step with the builder. */
-export const FCA_WORDS_PER_PAGE = 350
+/** Dense words per A4 page used for the length estimate. Keep in step with the builder. */
+export const FCA_WORDS_PER_PAGE = 500
 
 function resolveStyleInput(styleInput) {
     if (styleInput && typeof styleInput === 'object' && !Array.isArray(styleInput)) {

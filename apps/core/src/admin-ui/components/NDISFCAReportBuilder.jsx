@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { joinNoteText } from '@/lib/notes'
-import { REPORT_WORDS_PER_PAGE_ESTIMATE } from '@/lib/reportPageMetrics'
+import { estimateReportPages, reportAppendixWordCounts } from '@/lib/reportPageMetrics'
 import { getOrCreateAdminTokenForLocalhost } from '@/lib/clientAdminAuth'
 import {
     buildAttachmentRows,
@@ -269,15 +269,11 @@ const FCA_REPORT_STYLES = [
     {
         id: 'extended',
         label: 'Extended',
-        bodyWordMultiplier: 2.2,
+        bodyWordMultiplier: 2.3,
         summaryMinWords: 1000,
         description: 'Expanded evidence and funding rationale for complex or contested plans, with section summaries and key findings boxed.',
     },
 ]
-
-// The length estimate uses the same page metrics the preview paginates with, so "about N A4 pages"
-// and the page the report actually lays out do not disagree because of a stray constant.
-const FCA_WORDS_PER_PAGE = REPORT_WORDS_PER_PAGE_ESTIMATE
 
 const FCA_SECTION_PROMPT_PLAN = [
     // Leads every report, in both styles, for the NDIA planner who may read only this section.
@@ -298,10 +294,10 @@ const FCA_SECTION_PROMPT_PLAN = [
     {
         id: 'participant-context',
         title: 'Participant Context and Living Situation',
-        minWords: 420,
+        minWords: 450,
         subheadings: ['Living arrangements and informal supports', 'Current funded support and carer context'],
     },
-    { id: 'medical-background', title: 'Clinical Background and Relevant History', minWords: 540 },
+    { id: 'medical-background', title: 'Clinical Background and Relevant History', minWords: 480 },
     {
         id: 'change-of-circumstances',
         title: 'Change of Circumstances Since the Last Plan Review',
@@ -317,19 +313,19 @@ const FCA_SECTION_PROMPT_PLAN = [
     {
         id: 'current-functioning',
         title: 'Current Functional Presentation',
-        minWords: 660,
+        minWords: 480,
         subheadings: ['Mobility and transfers', 'Communication and cognition', 'Learning, self-management and social interaction'],
     },
     {
         id: 'adl-personal-care',
         title: 'Personal Care and Activities of Daily Living',
-        minWords: 660,
+        minWords: 480,
         subheadings: ['Personal care', 'Continence and toileting', 'Eating, swallowing and medication'],
     },
     {
         id: 'domestic-community',
         title: 'Domestic Function and Community Participation',
-        minWords: 570,
+        minWords: 450,
         subheadings: ['Domestic activities', 'Community access and participation'],
     },
     {
@@ -347,7 +343,7 @@ const FCA_SECTION_PROMPT_PLAN = [
     {
         id: 'risk-safeguarding',
         title: 'Risk Profile and Safeguarding Considerations',
-        minWords: 540,
+        minWords: 480,
         subheadings: ['Specific risks and incidents', 'Supervision needs and limits of equipment', 'Informal support sustainability'],
     },
     {
@@ -378,7 +374,7 @@ const FCA_SECTION_PROMPT_PLAN = [
     {
         id: 'recommendations-funding',
         title: 'Recommendations and Funding Rationale',
-        minWords: 780,
+        minWords: 480,
         subheadings: ['Requested support and hours', 'Assistive technology and home modifications', 'Therapeutic supports and review'],
     },
     { id: 'rationale-conclusion', title: 'Conclusion and Review Recommendations', minWords: 360 },
@@ -404,9 +400,10 @@ function buildFcaSectionPlan(styleValue) {
 }
 
 /** Approximate finished length for the chosen style, shown on the review step. */
-function estimateFcaReportLength(styleValue) {
-    const words = buildFcaSectionPlan(styleValue).reduce((total, section) => total + section.minWords, 0)
-    return { words, pages: Math.max(1, Math.ceil(words / FCA_WORDS_PER_PAGE)) }
+function estimateFcaReportLength(styleValue, estimateOptions = {}) {
+    const sectionPlan = buildFcaSectionPlan(styleValue)
+    const words = sectionPlan.reduce((total, section) => total + section.minWords, 0)
+    return { words, pages: estimateReportPages({ sectionPlan, ...estimateOptions }) }
 }
 
 // Mirrors the worker's transport (two/src/lib/jobs/chatModelRequest.js): OpenAI-compatible vendors
@@ -2830,6 +2827,19 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
         }
     }, [promptSummary.config])
 
+    const reportEstimateOptions = useMemo(() => {
+        const tocOverride = formData.fcaReportContext?.includeTableOfContents
+        const coverDefaults = resolveFcaCoverDefaults({ reportConfig: reportSettings?.config })
+        const assessorName = String(formData.assessorName || '').trim() || coverDefaults.assessorName
+        return {
+            includeTableOfContents: typeof tocOverride === 'boolean'
+                ? tocOverride
+                : promptSummary.config?.includeTableOfContentsByDefault !== false,
+            includeSignature: Boolean(assessorName),
+            appendixWordCounts: reportAppendixWordCounts(formData.assessmentSheets),
+        }
+    }, [formData.assessmentSheets, formData.assessorName, formData.fcaReportContext, promptSummary.config, reportSettings])
+
     const queueSummary = useMemo(() => buildFcaQueueSummary({
         patientName,
         formData,
@@ -2841,7 +2851,8 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
             pendingEvidenceCount: missingEvidenceRows.length,
         },
         fileCount: attachmentFiles.length,
-    }), [attachmentFiles.length, formData, includedTranscriptCount, missingEvidenceRows.length, patientName, transcriptRows])
+        estimateOptions: reportEstimateOptions,
+    }), [attachmentFiles.length, formData, includedTranscriptCount, missingEvidenceRows.length, patientName, reportEstimateOptions, transcriptRows])
 
     const handleNextStep = useCallback(async () => {
         if (savingDraft) return
@@ -4205,7 +4216,7 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
                                 <div className="mt-3 grid gap-3 sm:grid-cols-2">
                                     {FCA_REPORT_STYLES.map((style) => {
                                         const selected = resolveFcaReportStyle(formData.reportStyle).id === style.id
-                                        const estimate = estimateFcaReportLength(style.id)
+                                        const estimate = estimateFcaReportLength(style.id, reportEstimateOptions)
                                         return (
                                             <button
                                                 key={style.id}

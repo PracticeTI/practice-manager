@@ -1,4 +1,4 @@
-import { REPORT_WORDS_PER_PAGE_ESTIMATE } from '../../lib/reportPageMetrics.js'
+import { estimateReportPages, reportAppendixWordCounts } from '../../lib/reportPageMetrics.js'
 
 /** Report style labels, mirroring the worker's `FCA_REPORT_STYLES`. */
 const FCA_REPORT_STYLE_LABELS = {
@@ -11,19 +11,28 @@ function resolveStyleLabel(value) {
     return FCA_REPORT_STYLE_LABELS[normalized] || FCA_REPORT_STYLE_LABELS.standard
 }
 
-export function buildFcaQueueSummary({ patientName, formData, sectionPlan, transcriptSummary, fileCount }) {
+export function buildFcaQueueSummary({ patientName, formData, sectionPlan, transcriptSummary, fileCount, estimateOptions }) {
     const safePatientName = String(patientName || '').trim() || 'the selected participant'
     const safeFormData = formData && typeof formData === 'object' && !Array.isArray(formData) ? formData : {}
     const safeTranscripts = transcriptSummary && typeof transcriptSummary === 'object' && !Array.isArray(transcriptSummary)
         ? transcriptSummary
         : null
-    const estimatedWords = (Array.isArray(sectionPlan) ? sectionPlan : []).reduce((total, section) => {
+    const safeSectionPlan = Array.isArray(sectionPlan) ? sectionPlan : []
+    const estimatedWords = safeSectionPlan.reduce((total, section) => {
         const sectionWords = Number(section?.minWords)
         return total + (Number.isFinite(sectionWords) ? sectionWords : 0)
     }, 0)
-    // No floor: a floor was standing in for a page size, and it made every short report claim 15
-    // pages. The page size now comes from the same metrics the preview and the DOCX use.
-    const estimatedPages = Math.max(1, Math.ceil(estimatedWords / REPORT_WORDS_PER_PAGE_ESTIMATE))
+    const tocOverride = safeFormData.fcaReportContext?.includeTableOfContents
+    const fallbackOptions = {
+        includeTableOfContents: typeof tocOverride === 'boolean' ? tocOverride : true,
+        includeSignature: Boolean(String(safeFormData.assessorName || '').trim()),
+        appendixWordCounts: reportAppendixWordCounts(safeFormData.assessmentSheets),
+    }
+    const estimatedPages = estimateReportPages({
+        sectionPlan: safeSectionPlan,
+        ...fallbackOptions,
+        ...(estimateOptions && typeof estimateOptions === 'object' ? estimateOptions : {}),
+    })
     const inclusionItems = [
         'Executive summary for the NDIA planner',
         'Participant details and demographics',

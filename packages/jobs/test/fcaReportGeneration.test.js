@@ -340,7 +340,7 @@ test('scales body sections for the extended style and keeps the summary at its o
     const extended = resolveFcaReportStyle('extended')
 
     assert.equal(resolveFcaSectionMinWords(section, {}, standard), 780)
-    assert.equal(resolveFcaSectionMinWords(section, {}, extended), 1720)
+    assert.equal(resolveFcaSectionMinWords(section, {}, extended), 1790)
     assert.equal(resolveFcaSectionMinWords(FCA_EXECUTIVE_SUMMARY_SECTION, {}, standard), 800)
     assert.equal(resolveFcaSectionMinWords(FCA_EXECUTIVE_SUMMARY_SECTION, {}, extended), 1000)
 })
@@ -350,7 +350,7 @@ test('scales a configured section override with the style instead of ignoring it
     const promptConfig = { sectionMinWords: { 'recommendations-funding': 900 } }
 
     assert.equal(resolveFcaSectionMinWords(section, promptConfig), 900)
-    assert.equal(resolveFcaSectionMinWords(section, promptConfig, 'extended'), 1980)
+    assert.equal(resolveFcaSectionMinWords(section, promptConfig, 'extended'), 2070)
 })
 
 test('falls back to the standard style for an unknown style value', () => {
@@ -928,7 +928,7 @@ test('the prompt preview shows the composed prompt a section is written from', (
     assert.equal(preview.reportStyle, 'standard')
     assert.match(preview.system, /Report hierarchy/)
     assert.match(preview.user, /Section: Recommendations and Funding Rationale/)
-    assert.match(preview.user, /Length: aim for about 780 words/)
+    assert.match(preview.user, /Length: aim for about 480 words/)
     assert.match(preview.user, /Support \| Frequency or hours \| Functional impact \| Reasonable and necessary rationale/)
     assert.equal(preview.user.includes('Report hierarchy'), false, 'rules that belong on the system message stay there')
 })

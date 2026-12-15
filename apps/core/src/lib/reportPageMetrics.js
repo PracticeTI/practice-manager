@@ -326,11 +326,88 @@ export const REPORT_PAGE_SCOPE_CLASS = 'report-page'
 export const REPORT_PAGE_CSS = buildReportPageCss(REPORT_PAGE_SCOPE_CLASS)
 
 /**
- * Words per A4 page, for the length estimate the builder shows before a report exists.
+ * Words that fill one dense A4 page at these metrics.
  *
- * Measured, not guessed: a real 8,119-word FCA paginates to 19 A4 pages through the preview
- * paginator at these metrics, an average of 425 words per page (a dense page carries ~500-560; the
- * last page of a section drops to ~300 because of the heading that follows). The old 350 was a page
- * size the document did not have, so every estimate read long.
+ * Measured against a real FCA: a dense page carries ~500-560 words, while the average across a
+ * flowing document was 425 because section ends ran short. Sections now always start a new page, so
+ * the estimator rounds each section against the full-page capacity instead of treating the whole
+ * report as one continuous flow; the unused part of each section's last page is what made a flat
+ * words-per-page division read short.
  */
-export const REPORT_WORDS_PER_PAGE_ESTIMATE = 425
+export const REPORT_WORDS_PER_PAGE_ESTIMATE = 500
+
+/** Pages the report structure adds before, between and after the body sections. */
+export const REPORT_COVER_PAGE_ESTIMATE = 1
+export const REPORT_DETAILS_PAGE_ESTIMATE = 1
+export const REPORT_SIGNATURE_PAGE_ESTIMATE = 1
+export const REPORT_TOC_ENTRIES_PER_PAGE = 40
+
+/** Strip markup and count whitespace-separated words in report content. */
+export function countReportWords(value) {
+    const text = String(value || '')
+        .replace(/<[^>]*>/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim()
+    return text ? text.split(' ').length : 0
+}
+
+/** Word counts for the score sheets reproduced as appendices. */
+export function reportAppendixWordCounts(sheets) {
+    return (Array.isArray(sheets) ? sheets : [])
+        .filter((sheet) => sheet?.instrument && sheet?.content)
+        .map((sheet) => countReportWords(sheet.content))
+}
+
+/**
+ * Estimate the A4 page count the finished report will paginate to.
+ *
+ * Every report opens with a cover and a report-details page, the optional table of contents lists
+ * the heading levels Word includes (H2 and H3), an assessor signature block starts on its own page
+ * when present, every body section starts on a new page, and each linked score sheet is reproduced
+ * in an appendix on a new page. Those fixed and rounded pages are what the flat words-per-page
+ * estimate missed.
+ */
+export function estimateReportPages({
+    sectionPlan = [],
+    includeTableOfContents = true,
+    includeSignature = true,
+    appendixWordCounts = [],
+} = {}) {
+    const sections = Array.isArray(sectionPlan) ? sectionPlan : []
+    const appendices = Array.isArray(appendixWordCounts) ? appendixWordCounts : []
+    const wordsPerPage = REPORT_WORDS_PER_PAGE_ESTIMATE
+
+    const sectionPages = sections.reduce((total, section) => {
+        const raw = typeof section === 'object' && section !== null
+            ? section.minWords ?? section.words
+            : section
+        const words = Number(raw)
+        if (!Number.isFinite(words) || words <= 0) return total
+        return total + Math.ceil(words / wordsPerPage)
+    }, 0)
+
+    const appendixPages = appendices.reduce((total, entry) => {
+        const words = Number(entry)
+        const safeWords = Number.isFinite(words) && words > 0 ? words : 0
+        return total + Math.max(1, Math.ceil(safeWords / wordsPerPage))
+    }, 0)
+
+    const subheadingCount = sections.reduce((total, section) => (
+        total + (Array.isArray(section?.subheadings) ? section.subheadings.filter(Boolean).length : 0)
+    ), 0)
+    const tocEntries = 1 // title
+        + 1 // participant and assessment details
+        + sections.length
+        + subheadingCount
+        + (includeSignature ? 1 : 0)
+        + appendices.length
+    const tocPages = includeTableOfContents
+        ? Math.max(1, Math.ceil(tocEntries / REPORT_TOC_ENTRIES_PER_PAGE))
+        : 0
+
+    const fixedPages = REPORT_COVER_PAGE_ESTIMATE
+        + REPORT_DETAILS_PAGE_ESTIMATE
+        + (includeSignature ? REPORT_SIGNATURE_PAGE_ESTIMATE : 0)
+
+    return Math.max(1, fixedPages + tocPages + sectionPages + appendixPages)
+}
