@@ -148,12 +148,13 @@ export const REPORT_COVER_SCALE = {
 // reports. The palette lives here so the preview stylesheet and the DOCX writer paint the same box.
 //
 // The treatments are the practice's own, taken from its reference FCA:
-// - `evidence`  green, used once for a weight-of-evidence note.
-// - `summary`   rose, for the short bold-labelled precis that closes a substantial section.
-// - `finding`   outlined navy, for a key clinical determination that is not a recommendation.
-// - `opinion`   solid navy, for the funding request and the closing clinical opinion.
-// - `notice`    outlined navy cover box: the reference cover's "Prepared for ..." panel, drawn with
-//               a hairline rule and a heavy left edge rather than the uniform callout border.
+// - `evidence`        green, used once for a weight-of-evidence note.
+// - `summary`         rose, for the short bold-labelled precis that closes a substantial section.
+// - `finding`         outlined navy, for a key clinical determination that is not a recommendation.
+// - `recommendation`  outlined teal, for the funding request.
+// - `opinion`         solid navy, for the closing clinical opinion.
+// - `notice`          outlined navy cover box: the reference cover's "Prepared for ..." panel, drawn
+//                     with a hairline rule and a heavy left edge rather than the uniform callout border.
 export const REPORT_CALLOUT_BORDER_SIZE_EIGHTHS = 12
 export const REPORT_CALLOUT_BORDER_SPACE_POINTS = 8
 export const REPORT_CALLOUT_PADDING_PX = pointsToPx(REPORT_CALLOUT_BORDER_SPACE_POINTS)
@@ -176,6 +177,12 @@ export const REPORT_CALLOUT_VARIANTS = {
         fillColor: 'EDF0F6',
         textColor: '1C1917',
         labelColor: '011A4C',
+    },
+    recommendation: {
+        borderColor: '115E59',
+        fillColor: 'CCFBF1',
+        textColor: '1C1917',
+        labelColor: '115E59',
     },
     opinion: {
         borderColor: '011A4C',

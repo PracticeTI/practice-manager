@@ -29,7 +29,8 @@ test('callout marker aliases resolve to the drawn palettes', () => {
     assert.equal(normalizeCalloutVariant('in-short'), 'summary')
     assert.equal(normalizeCalloutVariant('determination'), 'finding')
     assert.equal(normalizeCalloutVariant('clinical-opinion'), 'opinion')
-    assert.equal(normalizeCalloutVariant('recommendation'), 'opinion')
+    assert.equal(normalizeCalloutVariant('recommendation'), 'recommendation')
+    assert.equal(normalizeCalloutVariant('funding-request'), 'recommendation')
 })
 
 test('callout marker keeps the rest of the line as content', () => {
@@ -100,6 +101,7 @@ test('the DOCX border is a full box in the variant colour', () => {
     }
     assert.match(buildCalloutBorderXml('summary'), /w:color="8A1538"/)
     assert.match(buildCalloutBorderXml('finding'), /w:color="011A4C"/)
+    assert.match(buildCalloutBorderXml('recommendation'), /w:color="115E59"/)
     assert.match(buildCalloutBorderXml('opinion'), /w:color="011A4C"/)
     assert.equal(buildCalloutBorderXml('unknown'), '')
 })
@@ -108,15 +110,20 @@ test('the DOCX fill matches the variant palette', () => {
     assert.match(buildCalloutShadingXml('evidence'), /w:fill="ECF5E6"/)
     assert.match(buildCalloutShadingXml('summary'), /w:fill="FBEEF2"/)
     assert.match(buildCalloutShadingXml('finding'), /w:fill="EDF0F6"/)
+    assert.match(buildCalloutShadingXml('recommendation'), /w:fill="CCFBF1"/)
     assert.match(buildCalloutShadingXml('opinion'), /w:fill="011A4C"/)
     assert.equal(buildCalloutShadingXml('unknown'), '')
 })
 
-test('the recommendation alias renders as the solid navy opinion box', () => {
-    const palette = resolveCalloutPalette('recommendation')
-    assert.equal(palette.name, 'opinion')
-    assert.equal(palette.fillColor, REPORT_CALLOUT_VARIANTS.opinion.fillColor)
-    assert.equal(palette.textColor, 'FFFFFF')
+test('each writer callout variant has its own background colour', () => {
+    const names = ['summary', 'evidence', 'finding', 'recommendation', 'opinion']
+    const fills = names.map((name) => resolveCalloutPalette(name).fillColor)
+    assert.equal(new Set(fills).size, names.length)
+
+    const recommendation = resolveCalloutPalette('recommendation')
+    assert.equal(recommendation.name, 'recommendation')
+    assert.equal(recommendation.fillColor, REPORT_CALLOUT_VARIANTS.recommendation.fillColor)
+    assert.equal(recommendation.textColor, '1C1917')
 })
 
 test('the preview stylesheet paints both callout variants', () => {
