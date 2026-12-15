@@ -298,6 +298,8 @@ export default function A4PagedReport({
     pageHeight = REPORT_A4_PAGE_HEIGHT,
     branding = null,
     maxPages = 0,
+    startPage = 1,
+    zoom = 1,
     emptyMessage = 'No report content.',
 }) {
     const sourceRef = useRef(null)
@@ -310,6 +312,12 @@ export default function A4PagedReport({
     const pageLimit = Number.isFinite(Number(maxPages)) && Number(maxPages) > 0
         ? Math.floor(Number(maxPages))
         : Infinity
+    const firstVisiblePageIndex = Math.max(0, (Math.floor(Number(startPage)) || 1) - 1)
+    const visiblePages = pages.slice(firstVisiblePageIndex)
+    const pageZoom = Number(zoom)
+    const zoomStyle = Number.isFinite(pageZoom) && pageZoom > 0 && pageZoom !== 1
+        ? { zoom: String(pageZoom) }
+        : undefined
 
     // A branded header reserves the top of every page, so the body starts at the branded margin
     // instead of the plain one. Without branding the layout is unchanged.
@@ -386,46 +394,49 @@ export default function A4PagedReport({
                 className="invisible pointer-events-none absolute -left-[10000px] top-0 h-auto overflow-visible"
             />
 
-            <div className={`w-full overflow-x-auto bg-stone-200/70 px-4 py-6 print:overflow-visible print:bg-white print:p-0 ${className}`}>
-                {isPaginating && pages.length === 0 ? (
+            <div className={`w-full overflow-x-auto bg-stone-200/70 px-4 py-6 print:overflow-visible print:bg-white print:p-0 ${className}`} style={zoomStyle}>
+                {isPaginating && visiblePages.length === 0 ? (
                     <div className="mx-auto flex h-40 max-w-[794px] items-center justify-center rounded-sm bg-white text-sm text-stone-400 shadow-sm">
                         Laying out A4 pages…
                     </div>
                 ) : null}
 
-                {!isPaginating && pages.length === 0 ? (
+                {!isPaginating && visiblePages.length === 0 ? (
                     <div className="mx-auto flex h-40 max-w-[794px] items-center justify-center rounded-sm bg-white text-sm text-stone-400 shadow-sm">
                         {emptyMessage}
                     </div>
                 ) : null}
 
                 <div className="mx-auto flex w-max min-w-full flex-col items-center gap-8">
-                    {pages.map((pageHtml, index) => (
-                        <article
-                            key={`${index}-${pageHtml.length}`}
-                            className="relative shrink-0 bg-white shadow-[0_2px_10px_rgba(28,25,23,0.18)] print:break-after-page print:shadow-none"
-                            style={{ width: `${pageWidth}px`, minHeight: `${pageHeight}px` }}
-                            aria-label={`Page ${index + 1} of ${pages.length}`}
-                        >
-                            <div
-                                data-report-page-content="true"
-                                className={REPORT_TYPOGRAPHY_CLASSES}
-                                style={{
-                                    paddingTop: `${contentTop}px`,
-                                    paddingRight: `${margin.right}px`,
-                                    paddingBottom: `${margin.bottom}px`,
-                                    paddingLeft: `${margin.left}px`,
-                                }}
-                                dangerouslySetInnerHTML={{ __html: pageHtml }}
-                            />
-                            {activeBranding && !(index === 0 && coverSuppressesHeader)
-                                ? <ReportPageHeader branding={activeBranding} margin={margin} />
-                                : null}
-                            <div className="pointer-events-none absolute inset-x-0 bottom-4 text-center text-[11px] tabular-nums text-stone-400">
-                                Page {index + 1} of {pages.length}
-                            </div>
-                        </article>
-                    ))}
+                    {visiblePages.map((pageHtml, index) => {
+                        const pageNumber = firstVisiblePageIndex + index + 1
+                        return (
+                            <article
+                                key={`${pageNumber}-${pageHtml.length}`}
+                                className="relative shrink-0 bg-white shadow-[0_2px_10px_rgba(28,25,23,0.18)] print:break-after-page print:shadow-none"
+                                style={{ width: `${pageWidth}px`, minHeight: `${pageHeight}px` }}
+                                aria-label={`Page ${pageNumber} of ${pages.length}`}
+                            >
+                                <div
+                                    data-report-page-content="true"
+                                    className={REPORT_TYPOGRAPHY_CLASSES}
+                                    style={{
+                                        paddingTop: `${contentTop}px`,
+                                        paddingRight: `${margin.right}px`,
+                                        paddingBottom: `${margin.bottom}px`,
+                                        paddingLeft: `${margin.left}px`,
+                                    }}
+                                    dangerouslySetInnerHTML={{ __html: pageHtml }}
+                                />
+                                {activeBranding && !(pageNumber === 1 && coverSuppressesHeader)
+                                    ? <ReportPageHeader branding={activeBranding} margin={margin} />
+                                    : null}
+                                <div className="pointer-events-none absolute inset-x-0 bottom-4 text-center text-[11px] tabular-nums text-stone-400">
+                                    Page {pageNumber} of {pages.length}
+                                </div>
+                            </article>
+                        )
+                    })}
                 </div>
             </div>
         </>

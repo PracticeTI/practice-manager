@@ -16,7 +16,7 @@ import {
     toAttachmentEntry,
 } from '@/lib/fcaAttachments'
 import { FCA_USER_PROMPT_TEMPLATE_DEFAULT, FCA_VOICE_PROMPT_DEFAULT } from '@/lib/fcaPromptDefaults'
-import { buildFcaFrontPagesPreviewMarkdown, formatAustralianDate, resolveFcaCoverDefaults } from '@/lib/fcaReportTemplate'
+import { buildFcaFrontPagesPreviewMarkdown, formatAppointmentHistoryLines, formatAustralianDate, resolveFcaCoverDefaults } from '@/lib/fcaReportTemplate'
 import { buildReportBranding } from '@/lib/reportBranding'
 import { markdownToReportHtml } from '@/lib/reportMarkdownHtml'
 import A4PagedReport from '@/components/A4PagedReport'
@@ -224,6 +224,12 @@ const DEFAULT_FORM_DATA = {
     backgroundSummary: '',
     concerns: ['', '', ''],
     diagnosisSummary: '',
+    // Report-details (page 2) fields collected on the Current Facts step.
+    secondaryDisability: '',
+    currentNdisPlan: '',
+    supportRequested: '',
+    informalSupport: '',
+    planManagement: '',
     interventions: ['', '', ''],
     currentInterventions: ['', '', ''],
     recommendedInterventions: ['', '', ''],
@@ -1343,6 +1349,8 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
     const [frontPagesPreview, setFrontPagesPreview] = useState(null)
     const [frontPagesPreviewLoading, setFrontPagesPreviewLoading] = useState(false)
     const [frontPagesPreviewError, setFrontPagesPreviewError] = useState('')
+    // 'cover' previews only page one (Review step); 'details' previews page two (Current Facts step).
+    const [frontPagesPreviewMode, setFrontPagesPreviewMode] = useState('cover')
     const coverDefaultsAppliedRef = useRef(false)
     const [showPromptSettings, setShowPromptSettings] = useState(false)
     const [showReportContextModal, setShowReportContextModal] = useState(false)
@@ -2652,7 +2660,9 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
     }, [fetchReportSettings])
 
     useEffect(() => {
-        if (currentStep !== 11) return undefined
+        // The Current Facts step shows the assessing OT on the report-details pane, so the
+        // practice defaults are loaded there as well as on Review.
+        if (currentStep !== 7 && currentStep !== 11) return undefined
         let cancelled = false
 
         async function loadSummary() {
@@ -2683,10 +2693,10 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
         }
     }, [fetchPromptSummaryConfig])
 
-    // The final step's cover details prefill from the practice's report settings once per builder
-    // session. A value already restored from a draft, or typed by the clinician, is never replaced.
+    // The cover details prefill from the practice's report settings once per builder session. A
+    // value already restored from a draft, or typed by the clinician, is never replaced.
     useEffect(() => {
-        if (currentStep !== 11 || !reportSettings || coverDefaultsAppliedRef.current) return
+        if ((currentStep !== 7 && currentStep !== 11) || !reportSettings || coverDefaultsAppliedRef.current) return
         coverDefaultsAppliedRef.current = true
 
         const defaults = resolveFcaCoverDefaults({ reportConfig: reportSettings.config })
@@ -2699,9 +2709,10 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
         })
     }, [currentStep, reportSettings])
 
-    // Renders the cover and the report-details page with this run's values, using the same template,
-    // markdown pipeline and A4 paginator as the finished report.
-    const handlePreviewFrontPages = useCallback(async () => {
+    // Renders the cover and/or the report-details page with this run's values, using the same
+    // template, markdown pipeline and A4 paginator as the finished report.
+    const handlePreviewFrontPages = useCallback(async (mode = 'front-pages') => {
+        setFrontPagesPreviewMode(mode)
         setFrontPagesPreviewError('')
         setFrontPagesPreview(null)
         setFrontPagesPreviewLoading(true)
@@ -2766,7 +2777,7 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
                 branding: buildReportBranding({ domain: queueDomain, settings }),
             })
         } catch (error) {
-            setFrontPagesPreviewError(error?.message || 'Could not build the front pages preview')
+            setFrontPagesPreviewError(error?.message || 'Could not build the page preview')
         } finally {
             setFrontPagesPreviewLoading(false)
         }
@@ -3079,7 +3090,7 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
 
             {/* Main Content */}
             <div className="flex-1 overflow-auto">
-                <div className="mx-auto max-w-2xl px-6 py-8">
+                <div className={`mx-auto px-6 py-8 ${currentStep === 7 ? 'max-w-6xl' : 'max-w-2xl'}`}>
                     {/* Step Content */}
                     {currentStep === 0 && (
                         <div className="space-y-6">
@@ -3463,7 +3474,7 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
                     )}
 
                     {currentStep === 7 && (
-                        <div className="space-y-6">
+                        <div className="grid items-start gap-6 lg:grid-cols-2">
                             <div className="rounded-lg border border-gray-200 bg-white p-6 shadow-sm">
                                 <h3 className="text-sm font-semibold text-gray-900">Current facts and request</h3>
                                 <p className="mt-1 text-xs text-gray-600">
@@ -3490,15 +3501,6 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
                                         <span className="mt-1 block text-[11px] text-gray-500">
                                             Required before queueing. Enter the pronouns to use consistently throughout the report.
                                         </span>
-                                    </label>
-                                    <label className="block">
-                                        <span className="text-xs font-medium text-gray-700">Current support hours and schedule</span>
-                                        <input
-                                            value={formData.currentSupportSchedule}
-                                            onChange={(event) => handleInputChange('currentSupportSchedule', event.target.value)}
-                                            className="mt-1 w-full rounded-md border border-gray-300 px-3 py-2 text-sm"
-                                            placeholder="e.g. 6 hours/day: 4 hours morning + 2 hours afternoon"
-                                        />
                                     </label>
                                     <label className="block md:col-span-2">
                                         <span className="text-xs font-medium text-gray-700">Current hospital / rehab status</span>
@@ -3597,6 +3599,132 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
                                     <p className="mt-2 text-[11px] text-teal-800">
                                         The generated wording can also be edited manually in the report editor after generation.
                                     </p>
+                                </div>
+                            </div>
+
+                            <div className="rounded-lg border border-gray-200 bg-white p-6 shadow-sm">
+                                <div>
+                                    <h3 className="text-sm font-semibold text-gray-900">Report details</h3>
+                                    <p className="mt-1 text-xs text-gray-600">
+                                        The critical participant and assessment details printed on page two of the report.
+                                    </p>
+                                </div>
+
+                                <div className="mt-4 grid gap-3 md:grid-cols-2">
+                                    <label className="block">
+                                        <span className="text-xs font-medium text-gray-700">Participant</span>
+                                        <input
+                                            value={formData.participantName}
+                                            onChange={(event) => handleInputChange('participantName', event.target.value)}
+                                            className="mt-1 w-full rounded-md border border-gray-300 px-3 py-2 text-sm"
+                                            placeholder="First and Last Name"
+                                        />
+                                    </label>
+                                    <label className="block">
+                                        <span className="text-xs font-medium text-gray-700">NDIS participant number</span>
+                                        <input
+                                            value={formData.ndisNumber}
+                                            onChange={(event) => handleInputChange('ndisNumber', event.target.value)}
+                                            className="mt-1 w-full rounded-md border border-gray-300 px-3 py-2 text-sm"
+                                            placeholder="e.g., 123456789"
+                                        />
+                                    </label>
+                                    <label className="block">
+                                        <span className="text-xs font-medium text-gray-700">Date of birth</span>
+                                        <AustralianDateInput
+                                            value={formData.dateOfBirth}
+                                            onChange={(next) => handleInputChange('dateOfBirth', next)}
+                                            className="mt-1 w-full rounded-md border border-gray-300 px-3 py-2 text-sm"
+                                        />
+                                    </label>
+                                    <label className="block">
+                                        <span className="text-xs font-medium text-gray-700">Address</span>
+                                        <input
+                                            value={formData.address}
+                                            onChange={(event) => handleInputChange('address', event.target.value)}
+                                            className="mt-1 w-full rounded-md border border-gray-300 px-3 py-2 text-sm"
+                                            placeholder="Street address"
+                                        />
+                                    </label>
+                                    {[
+                                        ['diagnosisSummary', 'Primary disability', "Describe the participant's primary disability and diagnosis"],
+                                        ['secondaryDisability', 'Secondary disability', 'Secondary disability or condition, if any'],
+                                        ['currentNdisPlan', 'Current NDIS plan', 'e.g. plan dates, goals and funding categories'],
+                                        ['currentSupportSchedule', 'Currently funded core supports', 'e.g. 6 hours/day: 4 hours morning + 2 hours afternoon'],
+                                        ['supportRequested', 'Support requested', 'Defaults to the funding request on the left when left blank'],
+                                        ['informalSupport', 'Informal support', 'e.g. who provides informal care and what they do'],
+                                    ].map(([key, label, placeholder]) => (
+                                        <label key={key} className="block md:col-span-2">
+                                            <span className="text-xs font-medium text-gray-700">{label}</span>
+                                            <textarea
+                                                rows={2}
+                                                value={formData[key] || ''}
+                                                onChange={(event) => handleInputChange(key, event.target.value)}
+                                                className="mt-1 w-full rounded-md border border-gray-300 px-3 py-2 text-sm"
+                                                placeholder={placeholder}
+                                            />
+                                        </label>
+                                    ))}
+                                    <label className="block">
+                                        <span className="text-xs font-medium text-gray-700">Plan management</span>
+                                        <input
+                                            value={formData.planManagement || ''}
+                                            onChange={(event) => handleInputChange('planManagement', event.target.value)}
+                                            className="mt-1 w-full rounded-md border border-gray-300 px-3 py-2 text-sm"
+                                            placeholder="e.g. Self-managed, Plan-managed or NDIA-managed"
+                                        />
+                                    </label>
+                                    <label className="block">
+                                        <span className="text-xs font-medium text-gray-700">Support coordinator</span>
+                                        <input
+                                            value={formData.supportCoordinator}
+                                            onChange={(event) => handleInputChange('supportCoordinator', event.target.value)}
+                                            className="mt-1 w-full rounded-md border border-gray-300 px-3 py-2 text-sm"
+                                            placeholder="e.g. Yes / No or coordinator details"
+                                        />
+                                    </label>
+                                    <label className="block md:col-span-2">
+                                        <span className="text-xs font-medium text-gray-700">Assessing Occupational Therapist</span>
+                                        <input
+                                            value={formData.assessorName || ''}
+                                            onChange={(event) => handleInputChange('assessorName', event.target.value)}
+                                            className="mt-1 w-full rounded-md border border-gray-300 px-3 py-2 text-sm"
+                                            placeholder="e.g. Kate O'Callaghan"
+                                        />
+                                        <input
+                                            value={formData.assessorCredentials || ''}
+                                            onChange={(event) => handleInputChange('assessorCredentials', event.target.value)}
+                                            className="mt-1 w-full rounded-md border border-gray-300 px-3 py-2 text-sm"
+                                            placeholder="Credentials, e.g. Occupational Therapist · AHPRA registered"
+                                        />
+                                    </label>
+                                    <div className="block md:col-span-2">
+                                        <span className="text-xs font-medium text-gray-700">Assessment dates</span>
+                                        <div className="mt-1 max-h-40 overflow-y-auto rounded-md border border-gray-200 bg-gray-50 px-3 py-2 text-xs text-gray-700 [&_li]:mb-1 [&_ul]:list-disc [&_ul]:pl-4">
+                                            {formData.appointmentHistory ? (
+                                                <div
+                                                    dangerouslySetInnerHTML={{
+                                                        __html: formatAppointmentHistoryLines(formData.appointmentHistory, {
+                                                            timeZone: reportSettings?.timeZone || 'Australia/Sydney',
+                                                        }),
+                                                    }}
+                                                />
+                                            ) : (
+                                                <p className="text-gray-500">No appointments recorded yet.</p>
+                                            )}
+                                        </div>
+                                    </div>
+                                </div>
+
+                                <div className="mt-5 flex justify-end border-t border-gray-200 pt-4">
+                                    <button
+                                        type="button"
+                                        onClick={() => handlePreviewFrontPages('details')}
+                                        disabled={frontPagesPreviewLoading}
+                                        className="rounded-md border border-teal-300 bg-white px-3 py-1.5 text-xs font-medium text-teal-800 hover:bg-teal-50 disabled:cursor-not-allowed disabled:opacity-60"
+                                    >
+                                        Preview
+                                    </button>
                                 </div>
                             </div>
                         </div>
@@ -4335,21 +4463,11 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
                             </div>
 
                             <div className="rounded-lg border border-gray-200 bg-white p-6 shadow-sm">
-                                <div className="flex flex-wrap items-start justify-between gap-2">
-                                    <div>
-                                        <p className="text-sm font-semibold text-gray-900">Report cover</p>
-                                        <p className="mt-0.5 text-xs text-gray-600">
-                                            Pre-filled from the practice&apos;s report settings. Change any value for this report run.
-                                        </p>
-                                    </div>
-                                    <button
-                                        type="button"
-                                        onClick={handlePreviewFrontPages}
-                                        disabled={frontPagesPreviewLoading}
-                                        className="rounded-md border border-teal-300 bg-white px-3 py-1.5 text-xs font-medium text-teal-800 hover:bg-teal-50 disabled:cursor-not-allowed disabled:opacity-60"
-                                    >
-                                        {frontPagesPreviewLoading ? 'Preparing preview…' : 'Preview front pages'}
-                                    </button>
+                                <div>
+                                    <p className="text-sm font-semibold text-gray-900">Report cover</p>
+                                    <p className="mt-0.5 text-xs text-gray-600">
+                                        Pre-filled from the practice&apos;s report settings. Change any value for this report run.
+                                    </p>
                                 </div>
                                 <div className="mt-3 grid gap-3 md:grid-cols-3">
                                     <label className="block">
@@ -4388,10 +4506,17 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
                                         className="mt-1 w-full rounded-md border border-gray-300 px-3 py-2 text-sm"
                                         placeholder="In support of a change of circumstances request for an increase in funded core supports"
                                     />
-                                    <span className="mt-1 block text-[11px] text-gray-500">
-                                        Printed under “Prepared for the National Disability Insurance Agency” on the cover.
-                                    </span>
                                 </label>
+                                <div className="mt-4 flex justify-end border-t border-gray-200 pt-4">
+                                    <button
+                                        type="button"
+                                        onClick={() => handlePreviewFrontPages('cover')}
+                                        disabled={frontPagesPreviewLoading}
+                                        className="rounded-md border border-teal-300 bg-white px-3 py-1.5 text-xs font-medium text-teal-800 hover:bg-teal-50 disabled:cursor-not-allowed disabled:opacity-60"
+                                    >
+                                        Preview
+                                    </button>
+                                </div>
                             </div>
 
                             <div className="rounded-lg border border-gray-200 bg-white p-6 shadow-sm">
@@ -4534,7 +4659,11 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
                     className="fixed inset-0 z-[85] flex items-center justify-center bg-gray-900/60 p-4"
                     role="dialog"
                     aria-modal="true"
-                    aria-label="Front pages preview"
+                    aria-label={frontPagesPreviewMode === 'cover'
+                        ? 'Report cover preview'
+                        : frontPagesPreviewMode === 'details'
+                            ? 'Report details preview'
+                            : 'Front pages preview'}
                     onClick={() => {
                         if (frontPagesPreviewLoading) return
                         setFrontPagesPreview(null)
@@ -4547,10 +4676,19 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
                     >
                         <div className="flex items-start justify-between gap-3 border-b border-gray-200 px-5 py-4">
                             <div className="min-w-0">
-                                <h3 className="text-base font-semibold text-gray-900">Front pages preview</h3>
+                                <h3 className="text-base font-semibold text-gray-900">
+                                    {frontPagesPreviewMode === 'cover'
+                                        ? 'Report cover preview'
+                                        : frontPagesPreviewMode === 'details'
+                                            ? 'Report details preview'
+                                            : 'Front pages preview'}
+                                </h3>
                                 <p className="mt-0.5 text-xs text-gray-600">
-                                    The cover and the report-details page, rendered with the values above. The generated
-                                    narrative starts on the next page.
+                                    {frontPagesPreviewMode === 'cover'
+                                        ? 'The report cover rendered with the values on this step. The generated narrative starts on the next page.'
+                                        : frontPagesPreviewMode === 'details'
+                                            ? 'Page two of the report, rendered with the participant and assessment details in this step.'
+                                            : 'The cover and the report-details page, rendered with the values above. The generated narrative starts on the next page.'}
                                 </p>
                             </div>
                             <button
@@ -4568,7 +4706,7 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
                         <div className="min-h-0 flex-1 overflow-y-auto bg-stone-200/70 p-4">
                             {frontPagesPreviewLoading ? (
                                 <div className="mx-auto flex h-40 max-w-[794px] items-center justify-center rounded-sm bg-white text-sm text-stone-500 shadow-sm">
-                                    Preparing the front pages…
+                                    Preparing the preview…
                                 </div>
                             ) : frontPagesPreviewError ? (
                                 <div className="mx-auto max-w-[794px] rounded-md border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
@@ -4578,8 +4716,14 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
                                 <A4PagedReport
                                     html={frontPagesPreviewHtml}
                                     branding={frontPagesPreview?.branding || null}
-                                    maxPages={FRONT_PAGES_PREVIEW_COUNT}
-                                    emptyMessage="No front pages to preview."
+                                    maxPages={frontPagesPreviewMode === 'cover' ? 1 : FRONT_PAGES_PREVIEW_COUNT}
+                                    startPage={frontPagesPreviewMode === 'details' ? FRONT_PAGES_PREVIEW_COUNT : 1}
+                                    zoom={frontPagesPreviewMode === 'cover' ? 0.8 : 1}
+                                    emptyMessage={frontPagesPreviewMode === 'cover'
+                                        ? 'No cover page to preview.'
+                                        : frontPagesPreviewMode === 'details'
+                                            ? 'No report-details page to preview.'
+                                            : 'No front pages to preview.'}
                                 />
                             )}
                         </div>

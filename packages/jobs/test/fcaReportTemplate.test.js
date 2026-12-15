@@ -5,6 +5,7 @@ import {
     buildFcaCoverVariables,
     buildFcaFrontPagesPreviewMarkdown,
     buildFcaReportDetailsMarkdownFromRows,
+    buildReportDetailsRows,
     buildReportFromTemplate,
     formatAppointmentHistoryLines,
     formatAustralianDate,
@@ -187,6 +188,88 @@ test('the front pages preview uses the report-details table when no draft body i
     assert.match(markdown, /\| Participant \| Justin McAdam \|/)
     assert.match(markdown, /\| Assessing occupational therapist \| Amelia Brooks, Senior Occupational Therapist \|/)
     assert.doesNotMatch(markdown, /\{\{generated_report_body\}\}/)
+})
+
+test('the report-details rows include the critical page-two fields in order', () => {
+    const rows = buildReportDetailsRows({
+        participantIdentity: {
+            participantName: 'Stored Name',
+            ndisNumber: '111111111',
+            dateOfBirth: '1960-01-01',
+            address: 'Stored Address',
+        },
+        builderFormData: {
+            participantName: 'Edited Name',
+            ndisNumber: '431874971',
+            dateOfBirth: '1961-10-28',
+            address: '29 Alderford Dr, Wantirna VIC 3152',
+            diagnosisSummary: 'Myotonic Dystrophy Type 1',
+            secondaryDisability: 'Atrial fibrillation',
+            currentNdisPlan: 'Plan 01/01/2026 to 31/12/2026',
+            currentSupportSchedule: '6 hours/day: 4 hours morning + 2 hours afternoon',
+            informalSupport: 'Spouse provides overnight supervision',
+            planManagement: 'Plan-managed',
+            supportCoordinator: 'Yes',
+            assessorName: 'Amelia Brooks',
+            assessorCredentials: 'Senior Occupational Therapist',
+            appointmentHistory: '- 2026-09-01T02:15:00.000Z to 2026-09-01T03:45:00.000Z | OT assessment',
+            fundingRequests: [{
+                support: 'Core supports - personal care',
+                currentSchedule: '4 hours/day',
+                requestedSchedule: '20 hours/day',
+                rationale: 'Assessed need',
+            }],
+        },
+        patientName: 'Patient Row',
+        practiceName: 'South East OT',
+    })
+
+    const labels = rows.map((row) => row.label)
+    assert.deepEqual(labels, [
+        'Participant',
+        'NDIS participant number',
+        'Date of birth',
+        'Address',
+        'Primary disability',
+        'Secondary disability',
+        'Current NDIS plan',
+        'Currently funded core supports',
+        'Support requested',
+        'Informal support',
+        'Plan management',
+        'Support coordinator',
+        'Assessing occupational therapy service',
+        'Assessing occupational therapist',
+        'Assessment dates',
+    ])
+
+    const byLabel = new Map(rows.map((row) => [row.label, row.value]))
+    assert.equal(byLabel.get('Participant'), 'Edited Name')
+    assert.equal(byLabel.get('NDIS participant number'), '431874971')
+    assert.equal(byLabel.get('Date of birth'), '28/10/1961')
+    assert.equal(byLabel.get('Address'), '29 Alderford Dr, Wantirna VIC 3152')
+    assert.equal(byLabel.get('Secondary disability'), 'Atrial fibrillation')
+    assert.equal(byLabel.get('Current NDIS plan'), 'Plan 01/01/2026 to 31/12/2026')
+    assert.equal(byLabel.get('Currently funded core supports'), '6 hours/day: 4 hours morning + 2 hours afternoon')
+    assert.equal(
+        byLabel.get('Support requested'),
+        'Core supports - personal care — current: 4 hours/day; requested: 20 hours/day'
+    )
+    assert.equal(byLabel.get('Informal support'), 'Spouse provides overnight supervision')
+    assert.equal(byLabel.get('Plan management'), 'Plan-managed')
+    assert.equal(byLabel.get('Assessing occupational therapist'), 'Amelia Brooks, Senior Occupational Therapist')
+    assert.match(byLabel.get('Assessment dates'), /<li>01\/09\/2026, 12:15 pm – 1:45 pm · OT assessment<\/li>/)
+})
+
+test('an explicit support requested summary wins over the funding request rows', () => {
+    const rows = buildReportDetailsRows({
+        builderFormData: {
+            supportRequested: 'Increase personal care to 20 hours/day',
+            fundingRequests: [{ support: 'Core supports', requestedSchedule: '20 hours/day' }],
+        },
+    })
+
+    assert.equal(rows.find((row) => row.label === 'Support requested')?.value, 'Increase personal care to 20 hours/day')
 })
 
 test('appointment history is listed one appointment per line with Australian dates', () => {

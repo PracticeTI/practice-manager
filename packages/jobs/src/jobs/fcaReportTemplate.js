@@ -148,6 +148,27 @@ export function formatAppointmentHistoryLines(value, { timeZone = '' } = {}) {
     return `<ul>${appointments.map((item) => `<li>${escapeHtmlForCell(item)}</li>`).join('')}</ul>`
 }
 
+function summarizeFundingRequests(value) {
+    const requests = Array.isArray(value) ? value : []
+    return requests
+        .map((request) => {
+            const support = String(request?.support || '').replace(/\s+/g, ' ').trim()
+            const current = String(request?.currentSchedule || '').replace(/\s+/g, ' ').trim()
+            const requested = String(request?.requestedSchedule || '').replace(/\s+/g, ' ').trim()
+            if (!support && !current && !requested) return ''
+            const schedule = current && requested
+                ? `current: ${current}; requested: ${requested}`
+                : current
+                    ? `current: ${current}`
+                    : requested
+                        ? `requested: ${requested}`
+                        : ''
+            return [support, schedule].filter(Boolean).join(' — ')
+        })
+        .filter(Boolean)
+        .join('; ')
+}
+
 /**
  * The identifying and assessment detail block that leads an FCA, ahead of section 1.
  *
@@ -167,21 +188,33 @@ export function buildReportDetailsRows({ participantIdentity, builderFormData, p
     }
 
     return [
-        { label: 'Participant', value: identity.participantName || patientName },
-        { label: 'NDIS participant number', value: identity.ndisNumber },
-        { label: 'Date of birth', value: formatAustralianDate(identity.dateOfBirth) },
-        { label: 'Address', value: identity.address },
+        { label: 'Participant', value: firstNonEmptyString(form.participantName, identity.participantName, patientName) },
+        { label: 'NDIS participant number', value: firstNonEmptyString(form.ndisNumber, identity.ndisNumber) },
+        { label: 'Date of birth', value: formatAustralianDate(firstNonEmptyString(form.dateOfBirth, identity.dateOfBirth)) },
+        { label: 'Address', value: firstNonEmptyString(form.address, identity.address) },
         { label: 'Primary disability', value: form.diagnosisSummary },
-        { label: 'Support coordinator', value: form.supportCoordinator },
+        { label: 'Secondary disability', value: form.secondaryDisability },
+        { label: 'Current NDIS plan', value: form.currentNdisPlan },
         {
-            label: 'Assessment dates',
-            value: formatAppointmentHistoryLines(form.appointmentHistory, { timeZone: form.timeZone }),
-            allowHtml: true,
+            label: 'Currently funded core supports',
+            value: firstNonEmptyString(form.currentSupportSchedule, form.currentlyFundedCoreSupports),
         },
+        {
+            label: 'Support requested',
+            value: firstNonEmptyString(form.supportRequested, summarizeFundingRequests(form.fundingRequests)),
+        },
+        { label: 'Informal support', value: form.informalSupport },
+        { label: 'Plan management', value: firstNonEmptyString(form.planManagement, form.planManager) },
+        { label: 'Support coordinator', value: form.supportCoordinator },
         { label: 'Assessing occupational therapy service', value: practiceName },
         {
             label: 'Assessing occupational therapist',
             value: [form.assessorName, form.assessorCredentials].filter(Boolean).join(', '),
+        },
+        {
+            label: 'Assessment dates',
+            value: formatAppointmentHistoryLines(form.appointmentHistory, { timeZone: form.timeZone }),
+            allowHtml: true,
         },
     ]
         .map((row) => ({
