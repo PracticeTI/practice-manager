@@ -186,7 +186,7 @@ test('the front pages preview uses the report-details table when no draft body i
     assert.match(markdown, /\| Item \| Detail \|/)
     assert.match(markdown, /^## Participant and assessment details$/m)
     assert.match(markdown, /\| Participant \| Justin McAdam \|/)
-    assert.match(markdown, /\| Assessing occupational therapist \| Amelia Brooks, Senior Occupational Therapist \|/)
+    assert.match(markdown, /\| Assessing occupational therapist \| Amelia Brooks, Senior Occupational Therapist<br>South East OT \|/)
     assert.doesNotMatch(markdown, /\{\{generated_report_body\}\}/)
 })
 
@@ -238,7 +238,6 @@ test('the report-details rows include the critical page-two fields in order', ()
         'Informal support',
         'Plan management',
         'Support coordinator',
-        'Assessing occupational therapy service',
         'Assessing occupational therapist',
         'Assessment dates',
     ])
@@ -257,7 +256,7 @@ test('the report-details rows include the critical page-two fields in order', ()
     )
     assert.equal(byLabel.get('Informal support'), 'Spouse provides overnight supervision')
     assert.equal(byLabel.get('Plan management'), 'Plan-managed')
-    assert.equal(byLabel.get('Assessing occupational therapist'), 'Amelia Brooks, Senior Occupational Therapist')
+    assert.equal(byLabel.get('Assessing occupational therapist'), 'Amelia Brooks, Senior Occupational Therapist<br>South East OT')
     assert.match(byLabel.get('Assessment dates'), /<li>01\/09\/2026, 12:15 pm – 1:45 pm · OT assessment<\/li>/)
 })
 
@@ -270,6 +269,17 @@ test('an explicit support requested summary wins over the funding request rows',
     })
 
     assert.equal(rows.find((row) => row.label === 'Support requested')?.value, 'Increase personal care to 20 hours/day')
+})
+
+test('report-details rows keep unfilled fields visible as not provided', () => {
+    const rows = buildReportDetailsRows({ builderFormData: {} })
+
+    assert.equal(rows.length, 14)
+    assert.equal(rows.find((row) => row.label === 'Secondary disability')?.value, 'Not provided')
+    assert.equal(rows.find((row) => row.label === 'Plan management')?.value, 'Not provided')
+    const markdown = buildFcaReportDetailsMarkdownFromRows(rows)
+    assert.match(markdown, /\| Secondary disability \| Not provided \|/)
+    assert.match(markdown, /\| Assessment dates \| Not provided \|/)
 })
 
 test('appointment history is listed one appointment per line with Australian dates', () => {

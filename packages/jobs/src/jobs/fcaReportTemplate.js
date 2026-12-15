@@ -174,8 +174,8 @@ function summarizeFundingRequests(value) {
  *
  * Every value is already known to the practice, so the rows are composed rather than written by a
  * model: a model restating an NDIS number or date of birth is how a report ends up disagreeing with
- * the plan it cites. A row is dropped when no value was supplied, so the table never carries a
- * placeholder.
+ * the plan it cites. Every row is kept so the report-details page always carries the full set of
+ * critical fields; a value the practice has not supplied yet is marked "Not provided".
  */
 export function buildReportDetailsRows({ participantIdentity, builderFormData, patientName, practiceName }) {
     const identity = asPlainObject(participantIdentity)
@@ -206,10 +206,12 @@ export function buildReportDetailsRows({ participantIdentity, builderFormData, p
         { label: 'Informal support', value: form.informalSupport },
         { label: 'Plan management', value: firstNonEmptyString(form.planManagement, form.planManager) },
         { label: 'Support coordinator', value: form.supportCoordinator },
-        { label: 'Assessing occupational therapy service', value: practiceName },
         {
             label: 'Assessing occupational therapist',
-            value: [form.assessorName, form.assessorCredentials].filter(Boolean).join(', '),
+            value: [
+                [form.assessorName, form.assessorCredentials].filter(Boolean).join(', '),
+                practiceName,
+            ].filter(Boolean).join('<br>'),
         },
         {
             label: 'Assessment dates',
@@ -217,12 +219,14 @@ export function buildReportDetailsRows({ participantIdentity, builderFormData, p
             allowHtml: true,
         },
     ]
-        .map((row) => ({
-            label: row.label,
+        .map((row) => {
             // Appointment lines are rendered as a list inside the cell; clipping would cut the HTML.
-            value: row.allowHtml ? String(row.value || '').trim() : clip(row.value),
-        }))
-        .filter((row) => row.value)
+            const value = row.allowHtml ? String(row.value || '').trim() : clip(row.value)
+            return {
+                label: row.label,
+                value: value || 'Not provided',
+            }
+        })
 }
 
 /** Render the detail rows as a two-column table; an empty table is omitted entirely. */
