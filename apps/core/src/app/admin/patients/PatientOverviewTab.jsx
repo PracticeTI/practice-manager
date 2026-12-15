@@ -4,6 +4,7 @@ import { Fragment } from 'react'
 import { ChevronRight } from 'lucide-react'
 import AssistantAvatar from '@/admin-ui/components/AssistantAvatar'
 import InfoTooltip from '@/components/InfoTooltip'
+import ModalCloseButton from '@/components/ModalCloseButton'
 import AustralianDateInput from '@/components/AustralianDateInput'
 import { NDIS_PRICING_REGIONS, normalizeNdisPricingRegion } from '@/lib/ndisSupportCatalogue'
 import { AGENT_CARD_STYLES, ASSESSMENT_AGENT_DEFINITIONS, DEFAULT_ANALYST_AGENT_CONFIG, DEFAULT_BILLING_AGENT_CONFIG, DEFAULT_FCA_SUMMARISER_WORKER_PROMPT, DEFAULT_HSR_CREATOR_WORKER_PROMPT, DEFAULT_HSR_SUMMARISER_WORKER_PROMPT, DEFAULT_REPORTING_AGENT_CONFIG, DEFAULT_SCRIBE_AGENT_CONFIG, FCA_SUMMARY_STYLE, getReportTypeLabel, REPORTING_COMPARATIVE_OPTIONS, USE_COLORED_AGENT_CARD_BACKGROUNDS } from './patientPageConfig'
@@ -598,13 +599,10 @@ export default function PatientOverviewTab({
                                         >
                                             <div className="flex items-center justify-between border-b border-gray-200 px-4 py-3">
                                                 <span className="text-sm font-semibold text-gray-900">{settingsLabel} settings</span>
-                                                <button
-                                                    type="button"
+                                                <ModalCloseButton
                                                     onClick={() => void onCloseAgentSettings()}
-                                                    className="rounded-md border border-gray-300 px-2 py-1 text-xs font-medium text-gray-600 hover:bg-gray-50"
-                                                >
-                                                    Close
-                                                </button>
+                                                    ariaLabel="Close agent settings"
+                                                />
                                             </div>
 
                                             <div className="max-h-[72vh] space-y-3 overflow-y-auto p-4">

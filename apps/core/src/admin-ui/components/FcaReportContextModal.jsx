@@ -6,7 +6,7 @@
  * dialog instead, so a practitioner can steer one report without touching the house style.
  */
 import { useState } from 'react'
-
+import ModalCloseButton from '@/components/ModalCloseButton'
 import { FCA_SECTION_DEFAULTS } from '@/admin-ui/components/FcaPromptSetupModal.jsx'
 import { FCA_VOICE_PROMPT_DEFAULT } from '@/lib/fcaPromptDefaults'
 
@@ -58,13 +58,7 @@ export default function FcaReportContextModal({ context, practiceConfig, onMutat
                             These apply to this report only. The practice defaults stay as they are.
                         </p>
                     </div>
-                    <button
-                        type="button"
-                        onClick={onClose}
-                        className="rounded-md border border-gray-300 bg-white px-2.5 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-50"
-                    >
-                        Close
-                    </button>
+                    <ModalCloseButton onClick={onClose} ariaLabel="Close report prompt" />
                 </div>
 
                 <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-5 text-xs text-gray-700">

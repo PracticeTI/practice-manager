@@ -21,6 +21,7 @@ import { buildReportBranding } from '@/lib/reportBranding'
 import { markdownToReportHtml } from '@/lib/reportMarkdownHtml'
 import A4PagedReport from '@/components/A4PagedReport'
 import AustralianDateInput from '@/components/AustralianDateInput'
+import ModalCloseButton from '@/components/ModalCloseButton'
 import { FcaPromptSettingsDialog } from '@/admin-ui/components/FcaPromptSetupModal.jsx'
 import FcaReportContextModal from '@/admin-ui/components/FcaReportContextModal.jsx'
 import { buildFcaQueueSummary } from './fcaQueueSummary.js'
@@ -3065,13 +3066,11 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
                             </p>
                         )}
                     </div>
-                    <button
+                    <ModalCloseButton
                         onClick={handleCloseWithSave}
                         disabled={savingDraft}
-                        className="text-gray-500 hover:text-gray-700 font-medium text-sm disabled:opacity-50 disabled:cursor-not-allowed"
-                    >
-                        ✕ Close
-                    </button>
+                        ariaLabel="Close builder"
+                    />
                 </div>
 
                 {/* Progress Bar */}
@@ -3418,13 +3417,10 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
                                     >
                                         <div className="flex items-center justify-between border-b border-gray-200 px-4 py-3">
                                             <span className="text-sm font-semibold text-gray-900">{interventionInfoSuggestion.intervention}</span>
-                                            <button
-                                                type="button"
+                                            <ModalCloseButton
                                                 onClick={() => setInterventionInfoSuggestion(null)}
-                                                className="rounded-md border border-gray-300 px-2 py-1 text-xs font-medium text-gray-600 hover:bg-gray-50"
-                                            >
-                                                Close
-                                            </button>
+                                                ariaLabel="Close intervention justification"
+                                            />
                                         </div>
                                         <div className="p-4">
                                             <p className="text-sm text-gray-700">{interventionInfoSuggestion.justification}</p>
@@ -4637,13 +4633,10 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
                                     <p className="mt-0.5 truncate text-xs text-gray-500">{assessmentSheetPreview.source}</p>
                                 )}
                             </div>
-                            <button
-                                type="button"
+                            <ModalCloseButton
                                 onClick={() => setAssessmentSheetPreview(null)}
-                                className="rounded-md border border-gray-300 bg-white px-3 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-50"
-                            >
-                                Close
-                            </button>
+                                ariaLabel="Close score sheet preview"
+                            />
                         </div>
                         <div className="min-h-0 flex-1 overflow-y-auto bg-gray-50 p-6">
                             <article className="mx-auto max-w-4xl rounded-md border border-gray-200 bg-white p-6 shadow-sm">
@@ -4691,17 +4684,14 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
                                             : 'The cover and the report-details page, rendered with the values above. The generated narrative starts on the next page.'}
                                 </p>
                             </div>
-                            <button
-                                type="button"
+                            <ModalCloseButton
                                 onClick={() => {
                                     setFrontPagesPreview(null)
                                     setFrontPagesPreviewError('')
                                 }}
                                 disabled={frontPagesPreviewLoading}
-                                className="rounded-md border border-gray-300 bg-white px-3 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50"
-                            >
-                                Close
-                            </button>
+                                ariaLabel="Close page preview"
+                            />
                         </div>
                         <div className="min-h-0 flex-1 overflow-y-auto bg-stone-200/70 p-4">
                             {frontPagesPreviewLoading ? (
@@ -4742,9 +4732,16 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
             {showQueueContextMenu && (
                 <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 px-4" role="dialog" aria-modal="true">
                     <div className="w-full max-w-3xl rounded-xl border border-gray-200 bg-white shadow-2xl">
-                        <div className="border-b border-gray-200 px-5 py-4">
-                            <p className="text-sm font-semibold text-gray-900">Queue Context Review</p>
-                            <p className="mt-1 text-xs text-gray-600">Optional advanced check before queueing. You can close this and use one-click queue as normal.</p>
+                        <div className="flex items-start justify-between gap-3 border-b border-gray-200 px-5 py-4">
+                            <div>
+                                <p className="text-sm font-semibold text-gray-900">Queue Context Review</p>
+                                <p className="mt-1 text-xs text-gray-600">Optional advanced check before queueing. You can close this and use one-click queue as normal.</p>
+                            </div>
+                            <ModalCloseButton
+                                onClick={() => setShowQueueContextMenu(false)}
+                                disabled={savingDraft}
+                                ariaLabel="Close queue context review"
+                            />
                         </div>
                         <div className="p-5 space-y-3">
                             <p className="text-xs font-medium uppercase tracking-wide text-gray-500">FCA Worker Prompt Inputs (composed by the worker)</p>
@@ -4761,14 +4758,6 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
                             </div>
                         </div>
                         <div className="flex items-center justify-end gap-2 border-t border-gray-200 px-5 py-4">
-                            <button
-                                type="button"
-                                onClick={() => setShowQueueContextMenu(false)}
-                                disabled={savingDraft}
-                                className="rounded-md border border-gray-300 bg-white px-3 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50"
-                            >
-                                Close
-                            </button>
                             <button
                                 type="button"
                                 onClick={async () => {

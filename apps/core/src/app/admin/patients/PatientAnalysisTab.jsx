@@ -1,6 +1,7 @@
 'use client'
 
 import InfoTooltip from '@/components/InfoTooltip'
+import ModalCloseButton from '@/components/ModalCloseButton'
 import { AnalysisSupportSourceBadges } from './PatientPageParts'
 import { formatDraftTimestamp } from './patientUtils'
 export default function PatientAnalysisTab({
@@ -215,13 +216,10 @@ export default function PatientAnalysisTab({
                                     >
                                         <div className="flex items-center justify-between border-b border-gray-200 px-4 py-3">
                                             <span className="text-sm font-semibold text-gray-900">Analysis worker prompt</span>
-                                            <button
-                                                type="button"
+                                            <ModalCloseButton
                                                 onClick={() => setShowAnalysisPrompt(false)}
-                                                className="rounded-md border border-gray-300 px-2 py-1 text-xs font-medium text-gray-600 hover:bg-gray-50"
-                                            >
-                                                Close
-                                            </button>
+                                                ariaLabel="Close analysis worker prompt"
+                                            />
                                         </div>
                                         <div className="overflow-auto p-4">
                                             <pre className="whitespace-pre-wrap break-words overflow-x-hidden rounded-md border border-gray-200 bg-gray-50 p-4 text-xs text-gray-800">{analysisWorkerPrompt || 'No worker prompt is recorded for this analysis.'}</pre>
@@ -244,13 +242,10 @@ export default function PatientAnalysisTab({
                                     >
                                         <div className="flex items-center justify-between border-b border-gray-200 px-4 py-3">
                                             <span className="text-sm font-semibold text-gray-900">Analysis metadata</span>
-                                            <button
-                                                type="button"
+                                            <ModalCloseButton
                                                 onClick={() => setShowAnalysisMetadata(false)}
-                                                className="rounded-md border border-gray-300 px-2 py-1 text-xs font-medium text-gray-600 hover:bg-gray-50"
-                                            >
-                                                Close
-                                            </button>
+                                                ariaLabel="Close analysis metadata"
+                                            />
                                         </div>
                                         <div className="overflow-auto p-4">
                                             <pre className="whitespace-pre-wrap break-words overflow-x-hidden rounded-md border border-gray-200 bg-gray-50 p-4 text-xs text-gray-800">{JSON.stringify(patientAnalysis, null, 2)}</pre>

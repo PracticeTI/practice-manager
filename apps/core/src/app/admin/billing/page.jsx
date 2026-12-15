@@ -3,6 +3,7 @@
 import { Suspense, useCallback, useEffect, useMemo, useState } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import AdminHeader from '@/admin-ui/components/AdminHeader'
+import ModalCloseButton from '@/components/ModalCloseButton'
 import { getCurrentUser, getOrCreateAdminTokenForLocalhost } from '@/lib/clientAdminAuth'
 import { DEFAULT_DOMAIN_MODE, getEffectiveDomainMode } from '@/lib/domainMode'
 import { BILLING_EVENT_TYPES } from '@/lib/billingMetadata'
@@ -135,13 +136,7 @@ function BillingModal({
                     <div>
                         <h2 className="text-lg font-semibold text-gray-900">{form.id ? 'Edit Billing Event' : 'Add Billing Event'}</h2>
                     </div>
-                    <button
-                        type="button"
-                        onClick={onClose}
-                        className="rounded-md border border-gray-300 px-3 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-50"
-                    >
-                        Close
-                    </button>
+                    <ModalCloseButton onClick={onClose} ariaLabel="Close billing event" />
                 </div>
 
                 <div className="max-h-[70vh] overflow-y-auto px-6 py-4">

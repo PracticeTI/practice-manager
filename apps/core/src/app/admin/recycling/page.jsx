@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import AdminHeader from '@/admin-ui/components/AdminHeader'
+import ModalCloseButton from '@/components/ModalCloseButton'
 import { getCurrentUser, getOrCreateAdminTokenForLocalhost } from '@/lib/clientAdminAuth'
 import { DEFAULT_DOMAIN_MODE, getEffectiveDomainMode } from '@/lib/domainMode'
 import { readStoredDefaultDomain } from '@/lib/defaultDomainPreference'
@@ -399,16 +400,7 @@ export default function RecyclingAdminPage() {
                                 <h2 className="mt-1 text-lg font-semibold text-gray-900">{previewItem.title || 'Untitled item'}</h2>
                                 <p className="mt-1 text-sm text-gray-600">{previewItem.subtitle || 'No details available'}</p>
                             </div>
-                            <button
-                                type="button"
-                                onClick={() => setPreviewItem(null)}
-                                className="rounded-md p-2 text-gray-500 hover:bg-gray-100 hover:text-gray-700"
-                                aria-label="Close preview"
-                            >
-                                <svg className="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
-                                </svg>
-                            </button>
+                            <ModalCloseButton onClick={() => setPreviewItem(null)} ariaLabel="Close preview" />
                         </div>
 
                         <div className="max-h-[65vh] overflow-y-auto px-6 py-5">
@@ -445,13 +437,6 @@ export default function RecyclingAdminPage() {
                                 </a>
                             ) : <span />}
                             <div className="flex gap-2">
-                                <button
-                                    type="button"
-                                    onClick={() => setPreviewItem(null)}
-                                    className="rounded-md border border-gray-300 bg-white px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50"
-                                >
-                                    Close
-                                </button>
                                 <button
                                     type="button"
                                     onClick={() => handleRestoreItem(previewItem)}

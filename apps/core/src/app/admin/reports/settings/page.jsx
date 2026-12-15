@@ -7,6 +7,7 @@ import { remark } from 'remark'
 import remarkHtml from 'remark-html'
 import { normalizeCalloutVariant, remarkReportCallouts } from '@/lib/reportCallouts'
 import AdminHeader from '@/admin-ui/components/AdminHeader'
+import ModalCloseButton from '@/components/ModalCloseButton'
 import { buildCalloutCssRules, buildCoverCssRules, REPORT_PAGE_HEIGHT_PX, REPORT_PAGE_WIDTH_PX } from '@/lib/reportPageMetrics'
 import { getCurrentUser, getOrCreateAdminTokenForLocalhost } from '@/lib/clientAdminAuth'
 import { getEffectiveDomainMode } from '@/lib/domainMode'
@@ -3544,13 +3545,7 @@ export default function ReportSettingsPage() {
                                     <h3 className="text-base font-semibold text-gray-900">DOCX Preview</h3>
                                     <p className="mt-1 text-xs text-gray-600">{docxPreviewName || 'Template'}</p>
                                 </div>
-                                <button
-                                    type="button"
-                                    onClick={closeDocxPreview}
-                                    className="rounded-md border border-gray-300 bg-white px-3 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-50"
-                                >
-                                    Close
-                                </button>
+                                <ModalCloseButton onClick={closeDocxPreview} ariaLabel="Close DOCX preview" />
                             </div>
 
                             <div className="mt-4 min-h-0 flex-1 overflow-y-auto pr-1">
@@ -3587,13 +3582,10 @@ export default function ReportSettingsPage() {
                                     >
                                         {loadingTemplateLibrary ? 'Loading...' : 'Refresh'}
                                     </button>
-                                    <button
-                                        type="button"
+                                    <ModalCloseButton
                                         onClick={() => setIsTemplateLibraryModalOpen(false)}
-                                        className="rounded-md border border-gray-300 bg-white px-2.5 py-1 text-xs font-medium text-gray-700 hover:bg-gray-50"
-                                    >
-                                        Close
-                                    </button>
+                                        ariaLabel="Close template library"
+                                    />
                                 </div>
                             </div>
 
@@ -3640,14 +3632,11 @@ export default function ReportSettingsPage() {
                                     <h3 className="text-base font-semibold text-gray-900">Import Template Pack</h3>
                                     <p className="mt-1 text-sm text-gray-600">This will apply the selected package to the active domain.</p>
                                 </div>
-                                <button
-                                    type="button"
+                                <ModalCloseButton
                                     onClick={closeImportTemplatePackConfirm}
                                     disabled={importingTemplatePack}
-                                    className="rounded-md border border-gray-300 bg-white px-2.5 py-1 text-xs font-medium text-gray-700 hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-60"
-                                >
-                                    Close
-                                </button>
+                                    ariaLabel="Close import template pack"
+                                />
                             </div>
 
                             <div className="mt-4 rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">

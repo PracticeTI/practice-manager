@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import A4PagedReport from '@/components/A4PagedReport'
+import ModalCloseButton from '@/components/ModalCloseButton'
 import { getAdminAuthHeaders } from '@/lib/clientAdminAuth'
 import { buildReportBranding } from '@/lib/reportBranding'
 import { normalizeCalloutVariant } from '@/lib/reportCallouts'
@@ -886,14 +887,11 @@ export default function ReportViewerPanel({
                 </button>
 
                 {typeof onClose === 'function' ? (
-                    <button
-                        type="button"
+                    <ModalCloseButton
                         onClick={handleClose}
                         disabled={saving || loading || deleting}
-                        className="rounded-md border border-gray-300 bg-white px-2.5 py-1 text-xs font-medium text-gray-700 hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-60"
-                    >
-                        Close
-                    </button>
+                        ariaLabel="Close report viewer"
+                    />
                 ) : null}
             </div>
 
@@ -962,13 +960,7 @@ export default function ReportViewerPanel({
                                 <h3 className="text-sm font-semibold text-gray-900">Report versions</h3>
                                 <p className="mt-0.5 text-xs text-gray-500">{reportName}</p>
                             </div>
-                            <button
-                                type="button"
-                                onClick={() => setVersionsOpen(false)}
-                                className="rounded-md border border-gray-300 bg-white px-2.5 py-1 text-xs font-medium text-gray-700 hover:bg-gray-50"
-                            >
-                                Close
-                            </button>
+                            <ModalCloseButton onClick={() => setVersionsOpen(false)} ariaLabel="Close report versions" />
                         </div>
 
                         <div className="overflow-auto p-4">
@@ -1043,13 +1035,7 @@ export default function ReportViewerPanel({
                         <div className="border-b border-gray-200 px-4 py-3">
                             <div className="flex items-center justify-between gap-2">
                                 <h3 className="text-sm font-semibold text-gray-900">Report Metadata</h3>
-                                <button
-                                    type="button"
-                                    onClick={() => setReportMetadataOpen(false)}
-                                    className="rounded-md border border-gray-300 bg-white px-2.5 py-1 text-xs font-medium text-gray-700 hover:bg-gray-50"
-                                >
-                                    Close
-                                </button>
+                                <ModalCloseButton onClick={() => setReportMetadataOpen(false)} ariaLabel="Close report metadata" />
                             </div>
                         </div>
 

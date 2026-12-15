@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react'
 import { ArrowDown } from 'lucide-react'
 import AssessmentMarkdownPreview from '@/admin-ui/components/AssessmentMarkdownPreview'
+import ModalCloseButton from '@/components/ModalCloseButton'
 import { formatMicrophonePermissionLabel } from './patientMedia'
 import { describeSummaryStyleLabel } from './patientPageConfig'
 import { TranscriptRowsDisplay } from './PatientPageParts'
@@ -534,13 +535,10 @@ export default function PatientTranscriptsTab({
                                             >
                                                 <div className="flex items-center justify-between border-b border-gray-200 px-4 py-3">
                                                     <span className="text-sm font-semibold text-gray-900">{selectedSummaryLabel} worker prompt</span>
-                                                    <button
-                                                        type="button"
+                                                    <ModalCloseButton
                                                         onClick={() => setShowSummaryPrompt(false)}
-                                                        className="rounded-md border border-gray-300 px-2 py-1 text-xs font-medium text-gray-600 hover:bg-gray-50"
-                                                    >
-                                                        Close
-                                                    </button>
+                                                        ariaLabel="Close worker prompt"
+                                                    />
                                                 </div>
                                                 <div className="overflow-auto p-4">
                                                     <pre className="whitespace-pre-wrap break-words overflow-x-hidden rounded-md border border-gray-200 bg-gray-50 p-4 text-xs text-gray-800">{scribeWorkerPrompt || 'No worker prompt is recorded for this summary.'}</pre>
@@ -563,13 +561,10 @@ export default function PatientTranscriptsTab({
                                             >
                                                 <div className="flex items-center justify-between border-b border-gray-200 px-4 py-3">
                                                     <span className="text-sm font-semibold text-gray-900">{selectedSummaryLabel} metadata</span>
-                                                    <button
-                                                        type="button"
+                                                    <ModalCloseButton
                                                         onClick={() => setShowSummaryMetadata(false)}
-                                                        className="rounded-md border border-gray-300 px-2 py-1 text-xs font-medium text-gray-600 hover:bg-gray-50"
-                                                    >
-                                                        Close
-                                                    </button>
+                                                        ariaLabel="Close summary metadata"
+                                                    />
                                                 </div>
                                                 <div className="overflow-auto p-4">
                                                     <pre className="whitespace-pre-wrap break-words overflow-x-hidden rounded-md border border-gray-200 bg-gray-50 p-4 text-xs text-gray-800">{JSON.stringify(selectedSummary, null, 2)}</pre>

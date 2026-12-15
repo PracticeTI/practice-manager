@@ -7,7 +7,7 @@
  * screen.
  */
 import { useEffect, useRef, useState } from 'react'
-
+import ModalCloseButton from '@/components/ModalCloseButton'
 import { getOrCreateAdminTokenForLocalhost } from '@/lib/clientAdminAuth'
 import {
     FCA_LANGUAGE_MANIFEST,
@@ -417,16 +417,6 @@ export function FcaPromptSetupModal({ promptConfig: rawPromptConfig, domainLabel
                         </p>
                     </div>
                     <div className="flex shrink-0 items-center gap-2">
-                        {onCancel && (
-                            <button
-                                type="button"
-                                onClick={onCancel}
-                                disabled={saving}
-                                className="rounded-md border border-gray-300 bg-white px-2.5 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-60"
-                            >
-                                Close
-                            </button>
-                        )}
                         <button
                             type="button"
                             onClick={resetPromptConfig}
@@ -442,6 +432,13 @@ export function FcaPromptSetupModal({ promptConfig: rawPromptConfig, domainLabel
                         >
                             {saving ? 'Saving...' : 'Save & Close'}
                         </button>
+                        {onCancel && (
+                            <ModalCloseButton
+                                onClick={onCancel}
+                                disabled={saving}
+                                ariaLabel="Close prompt setup"
+                            />
+                        )}
                     </div>
                 </div>
 
@@ -721,10 +718,10 @@ export function FcaPromptSettingsDialog({ domain, onClose, onSaved }) {
         return (
             <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/40 p-4">
                 <div className="rounded-lg bg-white p-4 shadow-xl">
-                    <p className="text-sm text-rose-700">{state.error}</p>
-                    <button type="button" onClick={onClose} className="mt-3 rounded-md border border-gray-300 bg-white px-2.5 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-50">
-                        Close
-                    </button>
+                    <div className="flex items-start justify-between gap-3">
+                        <p className="text-sm text-rose-700">{state.error}</p>
+                        <ModalCloseButton onClick={onClose} ariaLabel="Close prompt setup error" />
+                    </div>
                 </div>
             </div>
         )

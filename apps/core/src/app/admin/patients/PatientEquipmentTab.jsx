@@ -1,6 +1,7 @@
 'use client'
 
 import { MoreVertical } from 'lucide-react'
+import ModalCloseButton from '@/components/ModalCloseButton'
 import { resolveSourcingReplyTo, resolveSourcingSenderEmail } from '@/lib/equipmentQuoteRequest'
 import { isSourcingInProgress, normalizeSourcingStatus, SOURCING_STATUS_QUOTE_RECEIVED, sourcingStatusBadgeClass, sourcingStatusLabel } from '@/lib/equipmentSourcingStatus'
 import { formatEquipmentMatchReason, SourcingSupplierLogo } from './PatientPageParts'
@@ -198,17 +199,24 @@ export default function PatientEquipmentTab({
                                         className="flex max-h-[92vh] w-full max-w-3xl flex-col overflow-hidden rounded-none border border-gray-300 bg-white shadow-2xl"
                                         onClick={(event) => event.stopPropagation()}
                                     >
-                                        <div className="border-b border-gray-200 px-5 py-4">
-                                            <p className="text-xs font-semibold uppercase text-gray-500">
-                                                {sourcingWizardItem.step === 3
-                                                    ? 'Step 3 · Request a quote'
-                                                    : sourcingWizardItem.step === 2
-                                                        ? 'Step 2 · Choose a supplier'
-                                                        : 'Step 1 · Confirm item'}
-                                            </p>
-                                            <h4 id="equipment-sourcing-wizard-title" className="mt-1 text-base font-semibold text-gray-900">
-                                                Source equipment
-                                            </h4>
+                                        <div className="flex items-start justify-between gap-3 border-b border-gray-200 px-5 py-4">
+                                            <div>
+                                                <p className="text-xs font-semibold uppercase text-gray-500">
+                                                    {sourcingWizardItem.step === 3
+                                                        ? 'Step 3 · Request a quote'
+                                                        : sourcingWizardItem.step === 2
+                                                            ? 'Step 2 · Choose a supplier'
+                                                            : 'Step 1 · Confirm item'}
+                                                </p>
+                                                <h4 id="equipment-sourcing-wizard-title" className="mt-1 text-base font-semibold text-gray-900">
+                                                    Source equipment
+                                                </h4>
+                                            </div>
+                                            <ModalCloseButton
+                                                onClick={closeSourcingWizard}
+                                                disabled={sourcingWizardSaving}
+                                                ariaLabel="Close sourcing wizard"
+                                            />
                                         </div>
                                         <div className="flex-1 space-y-4 overflow-y-auto p-5">
                                             {sourcingWizardError && (
@@ -447,14 +455,16 @@ export default function PatientEquipmentTab({
                                             )}
                                         </div>
                                         <div className="flex items-center justify-end gap-2 border-t border-gray-200 px-5 py-4">
-                                            <button
-                                                type="button"
-                                                onClick={closeSourcingWizard}
-                                                disabled={sourcingWizardSaving}
-                                                className="rounded-md border border-gray-300 bg-white px-3 py-2 text-xs font-medium text-gray-700 hover:bg-gray-50"
-                                            >
-                                                {sourcingQuoteSent ? 'Close' : 'Cancel'}
-                                            </button>
+                                            {!sourcingQuoteSent && (
+                                                <button
+                                                    type="button"
+                                                    onClick={closeSourcingWizard}
+                                                    disabled={sourcingWizardSaving}
+                                                    className="rounded-md border border-gray-300 bg-white px-3 py-2 text-xs font-medium text-gray-700 hover:bg-gray-50"
+                                                >
+                                                    Cancel
+                                                </button>
+                                            )}
                                             {sourcingWizardItem.step > 1 && !sourcingQuoteSent && (
                                                 <button
                                                     type="button"
