@@ -15,8 +15,8 @@ import { clearAdminSession, getAdminAuthHeaders, getCurrentUser, getOrCreateAdmi
 import { getAdminDomainMode } from '@/lib/adminActiveDomain'
 import {
   getDefaultDomainFeatureFlags,
-  getDefaultDomainFeatureSettings,
   normalizeDomainFeatureFlags,
+  resolveDomainFeatureSettings,
 } from '@/lib/domainFeatureFlags'
 import { DEFAULT_DISPLAY_POLICY, normalizeDisplayPolicy, shouldShowPracticeContent } from '@/lib/displayPolicy'
 import {
@@ -1139,9 +1139,11 @@ export default function AdminDashboard() {
 
       const data = await response.json().catch(() => ({}))
       const savedDomainSettings = data?.domains?.[settingsDomainKey] || {}
-      const domainSettings = settingsDomainKey === 'default'
-        ? { ...getDefaultDomainFeatureSettings(), ...savedDomainSettings }
-        : savedDomainSettings
+      // Every domain falls back to the core defaults until it has stored settings;
+      // the default domain key can be a private-overlay domain, not only 'default'.
+      const domainSettings = resolveDomainFeatureSettings(savedDomainSettings, {
+        websiteEnabledDefault: data?.websiteEnabledDefault,
+      })
       const patientsEnabledForDomain = domainSettings?.patientsEnabled === true
       const reportsCardEnabledForDomain = patientsEnabledForDomain && domainSettings?.reportsCardEnabled !== false
       const casesCardEnabledForDomain = patientsEnabledForDomain && domainSettings?.casesCardEnabled !== false

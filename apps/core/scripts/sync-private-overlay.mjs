@@ -100,6 +100,8 @@ const EMPTY_TAILWIND_SOURCES = `${CSS_GENERATED_HEADER}
 const args = new Set(process.argv.slice(2))
 const cleanMode = args.has('--clean')
 const checkMode = args.has('--check')
+// Desktop (Solo) builds use the public tree only; the private overlay is hosted-only.
+const excludeOverlay = ['1', 'true', 'yes'].includes(String(process.env.PRIVATE_OVERLAY_EXCLUDE || '').trim().toLowerCase())
 
 function log(message) {
   process.stdout.write(`[private-overlay] ${message}\n`)
@@ -418,14 +420,14 @@ if (checkMode) {
 
 removePreviousOverlay()
 
-if (cleanMode) {
+if (cleanMode || excludeOverlay) {
   fs.rmSync(checkoutRoot, { recursive: true, force: true })
   writeGenerated(registryPath, EMPTY_REGISTRY, [])
   writeGenerated(landingsPath, EMPTY_LANDINGS, [])
   writeGenerated(tailwindThemePath, EMPTY_TAILWIND_THEME, [])
   writeGenerated(tailwindSourcesPath, EMPTY_TAILWIND_SOURCES, [])
   clearExcludeBlock(repoRoot)
-  log('unmounted the private overlay')
+  log(excludeOverlay ? 'private overlay excluded for this build' : 'unmounted the private overlay')
   process.exit(0)
 }
 

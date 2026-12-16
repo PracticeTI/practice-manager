@@ -190,18 +190,21 @@ exercises the launch path.
 ### Packaging
 
 ```bash
-npm run build
-npm run prepare:standalone --workspace @practice-manager/desktop
+npm run build:desktop
 npm run package:dir --workspace @practice-manager/desktop    # unpacked app, for testing
 npm run package --workspace @practice-manager/desktop        # dmg / zip / nsis
 ```
 
-`prepare:standalone` stages the Next.js standalone server (app code, traced `node_modules`,
-static assets, `public/`, report templates) plus the migration SQL and runner under
-`deploy/desktop/.stage/standalone`, which `electron-builder` ships as
-`resources/app/standalone`. The Electron bundle contains the shell, the setup wizard and the
-portable PostgreSQL binaries for the local-database option; the core server runs on
-Electron's embedded Node 24 runtime, so no system Node.js is required.
+The private overlay is for the hosted deployment only, so the desktop build uses the public
+core tree: `build:desktop` builds `apps/core` with the private overlay excluded (removing and
+restoring a mounted overlay around the build), then stages the Next.js standalone server
+(app code, traced `node_modules`, static assets, `public/`, report templates) plus the
+migration SQL and runner under `deploy/desktop/.stage/standalone`, which `electron-builder`
+ships as `resources/app/standalone`. A clean public checkout can also use `npm run build`
+followed by `npm run prepare:standalone --workspace @practice-manager/desktop`. The Electron
+bundle contains the shell, the setup wizard and the portable PostgreSQL binaries for the
+local-database option; the core server runs on Electron's embedded Node 24 runtime, so no
+system Node.js is required.
 
 The packaged app resolves its server from `Contents/Resources/app/standalone` and spawns it
 with its own executable (`ELECTRON_RUN_AS_NODE=1`), so a Finder/Start Menu launch needs

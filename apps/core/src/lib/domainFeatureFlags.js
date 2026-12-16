@@ -197,11 +197,11 @@ export function getDefaultDomainFeatureFlags(domainKey, env = process.env) {
  * Feature settings used when creating a domain and when the default domain has
  * no saved settings. This is the hard-coded launch state shown in Features.
  */
-export function getDefaultDomainFeatureSettings() {
+export function getDefaultDomainFeatureSettings(env = process.env) {
     return {
         homePageBlockEditorEnabled: false,
         recentUpdatesEnabled: false,
-        ...getDefaultDomainFeatureFlags('default'),
+        ...getDefaultDomainFeatureFlags('default', env),
         // Files stay in the database unless a practice chooses another backend.
         fileStorageBackend: DEFAULT_FILE_STORAGE_BACKEND,
         patientsEnabled: true,
@@ -224,6 +224,24 @@ export function getDefaultDomainFeatureSettings() {
         [WORKER_VISIBILITY_KEY]: { ...DEFAULT_WORKER_VISIBILITY },
         homepagePalette: { enabled: false, editMode: false },
     }
+}
+
+/**
+ * Default feature settings for a domain in the admin portal.
+ *
+ * The runtime edition is only known on the server, so callers pass the
+ * `websiteEnabledDefault` the domains API reported; without it the local
+ * environment decides (tests, server renders).
+ */
+export function resolveDomainFeatureSettings(savedSettings, { websiteEnabledDefault } = {}) {
+    const defaults = getDefaultDomainFeatureSettings()
+    if (typeof websiteEnabledDefault === 'boolean') {
+        defaults[WEBSITE_FEATURE_FLAG_KEY] = websiteEnabledDefault
+    }
+    const saved = savedSettings && typeof savedSettings === 'object' && !Array.isArray(savedSettings)
+        ? savedSettings
+        : {}
+    return { ...defaults, ...saved }
 }
 
 /**

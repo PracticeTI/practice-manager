@@ -1,7 +1,6 @@
 # electron-builder configuration for the Solo (Desktop) installer.
 #
-#   npm run build
-#   npm run prepare:standalone --workspace @practice-manager/desktop
+#   npm run build:desktop
 #   npm run package:dir --workspace @practice-manager/desktop      # unpacked .app
 #   npm run package --workspace @practice-manager/desktop          # installers
 #

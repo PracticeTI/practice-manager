@@ -2,7 +2,7 @@
 /**
  * Assemble the self-contained server the installer ships.
  *
- *   npm run build && npm run prepare:standalone --workspace @practice-manager/desktop
+ *   npm run build:desktop
  *
  * `next build` emits `.next/standalone` (server.js, traced node_modules, app code) but
  * leaves out the static assets and `public/`, which it expects the host to copy. This
@@ -32,9 +32,18 @@ if (!existsSync(path.join(APP_IN_STANDALONE, 'server.js'))) {
   fail('no standalone build found — run `npm run build` first')
 }
 
+// Next keeps its dev-server cache under `.next/dev`; tracing can drag that cache (including
+// stale chunks from a mounted private overlay) into the standalone tree, but the packaged
+// server never reads it.
+function isNextDevCache(source) {
+  const parts = path.relative(STANDALONE, source).split(path.sep)
+  const nextIndex = parts.lastIndexOf('.next')
+  return nextIndex !== -1 && (parts[nextIndex + 1] === 'dev' || parts[nextIndex + 1] === 'cache')
+}
+
 rmSync(STAGE, { recursive: true, force: true })
 mkdirSync(path.dirname(STAGE), { recursive: true })
-cpSync(STANDALONE, STAGE, { recursive: true })
+cpSync(STANDALONE, STAGE, { recursive: true, filter: (source) => !isNextDevCache(source) })
 
 // Next documents these two as the host's responsibility for standalone output.
 cpSync(path.join(CORE, '.next', 'static'), path.join(STAGE, 'apps', 'core', '.next', 'static'), { recursive: true })

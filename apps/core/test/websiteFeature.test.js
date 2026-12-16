@@ -4,9 +4,11 @@ import assert from 'node:assert/strict'
 import {
     WEBSITE_FEATURE_FLAG_KEY,
     getDefaultDomainFeatureFlags,
+    getDefaultDomainFeatureSettings,
     getDefaultWebsiteFeatureFlag,
     isWebsiteFeatureEnabled,
     normalizeDomainFeatureFlags,
+    resolveDomainFeatureSettings,
 } from '../src/lib/domainFeatureFlags.js'
 
 const CLOUD = { PRACTICE_MANAGER_EDITION: 'cloud' }
@@ -38,4 +40,21 @@ test('isWebsiteFeatureEnabled reads the flag off the stored record', () => {
     assert.equal(isWebsiteFeatureEnabled({ websiteEnabled: false }, 'default', CLOUD), false)
     assert.equal(isWebsiteFeatureEnabled({}, 'default', SOLO), false)
     assert.equal(isWebsiteFeatureEnabled({}, 'default', CLOUD), true)
+})
+
+test('default domain feature settings follow the edition too', () => {
+    assert.equal(getDefaultDomainFeatureSettings(CLOUD)[WEBSITE_FEATURE_FLAG_KEY], true)
+    assert.equal(getDefaultDomainFeatureSettings(SOLO)[WEBSITE_FEATURE_FLAG_KEY], false)
+})
+
+test('client domain settings take the server-reported website default', () => {
+    const soloDefaults = resolveDomainFeatureSettings({}, { websiteEnabledDefault: false })
+    assert.equal(soloDefaults[WEBSITE_FEATURE_FLAG_KEY], false)
+    assert.equal(soloDefaults.patientsEnabled, true)
+
+    const stored = resolveDomainFeatureSettings({ websiteEnabled: true }, { websiteEnabledDefault: false })
+    assert.equal(stored[WEBSITE_FEATURE_FLAG_KEY], true)
+
+    const cloudDefaults = resolveDomainFeatureSettings({}, { websiteEnabledDefault: true })
+    assert.equal(cloudDefaults[WEBSITE_FEATURE_FLAG_KEY], true)
 })

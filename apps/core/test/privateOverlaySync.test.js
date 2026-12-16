@@ -153,6 +153,30 @@ test('--clean removes the mounted overlay and regenerates empty stubs', () => {
     assert.equal(runScript(root, ['--check']).status, 0)
 })
 
+test('PRIVATE_OVERLAY_EXCLUDE strips a mounted overlay and ignores PRIVATE_OVERLAY_DIR', () => {
+    const root = createProject()
+    writeOverlayTree(path.join(root, 'src/private/overlay'))
+    const suppliedOverlay = path.join(root, 'supplied-overlay')
+    writeOverlayTree(suppliedOverlay)
+    assert.equal(runScript(root).status, 0)
+
+    const { status, stdout } = runScript(root, [], {
+        PRIVATE_OVERLAY_EXCLUDE: '1',
+        PRIVATE_OVERLAY_DIR: suppliedOverlay,
+        PRIVATE_OVERLAY_REQUIRED: '1',
+    })
+
+    assert.equal(status, 0, stdout)
+    assert.match(stdout, /private overlay excluded/)
+    assert.equal(fs.existsSync(path.join(root, 'src/app/acme/page.jsx')), false)
+    assert.equal(fs.existsSync(path.join(root, 'public/acme/logo.png')), false)
+    assert.equal(fs.existsSync(path.join(root, 'src/lib/privateDomains.data.js')), false)
+    assert.equal(fs.existsSync(path.join(root, '.private-overlay.json')), false)
+    assert.match(fs.readFileSync(path.join(root, 'src/lib/privateDomains.js'), 'utf8'), /export const PRIVATE_DOMAINS = \[\]/)
+    assert.doesNotMatch(fs.readFileSync(path.join(root, '.git/info/exclude'), 'utf8'), /# >>> private overlay/)
+    assert.equal(fs.existsSync(path.join(suppliedOverlay, 'app/acme/page.jsx')), true)
+})
+
 test('keeps unrelated exclude entries while rewriting the managed block', () => {
     const root = createProject()
     const excludePath = path.join(root, '.git/info/exclude')
