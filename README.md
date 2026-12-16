@@ -1,7 +1,6 @@
 # Practice Manager
 
-Practice Manager is an open-source project for managing the day-to-day work of
-health and allied-health practices.
+Practice Manager is an open-source project for managing allied-health practices.
 
 ![Practice Manager admin dashboard](docs/images/admin-dashboard.png)
 

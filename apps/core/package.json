@@ -8,14 +8,15 @@
     "node": ">=22.13.0 <23 || >=24"
   },
   "scripts": {
-    "predev": "node scripts/check-node-version.mjs && node --env-file-if-exists=.env.local scripts/sync-private-overlay.mjs",
+    "predev": "node scripts/check-node-version.mjs && node --env-file-if-exists=.env.local scripts/sync-private-overlay.mjs && node scripts/generate-code-snapshot.mjs",
     "dev": "npm run dev:free-port && next dev -p 3000",
     "dev:free-port": "node scripts/free-port.mjs 3000",
-    "prebuild": "node scripts/check-node-version.mjs && node --env-file-if-exists=.env.local scripts/sync-private-overlay.mjs",
+    "prebuild": "node scripts/check-node-version.mjs && node --env-file-if-exists=.env.local scripts/sync-private-overlay.mjs && node scripts/generate-code-snapshot.mjs",
     "build": "next build --webpack",
     "postbuild": "node -e \"const fs=require('fs');fs.mkdirSync('.next',{recursive:true});fs.closeSync(fs.openSync('.next/lock','a'));\"",
     "start": "next start",
     "lint": "eslint .",
+    "code:snapshot": "node scripts/generate-code-snapshot.mjs",
     "private:sync": "node --env-file-if-exists=.env.local scripts/sync-private-overlay.mjs",
     "private:clean": "node --env-file-if-exists=.env.local scripts/sync-private-overlay.mjs --clean",
     "private:check": "node --env-file-if-exists=.env.local scripts/sync-private-overlay.mjs --check",
@@ -50,7 +51,6 @@
     "pretest": "node --env-file-if-exists=.env.local scripts/sync-private-overlay.mjs"
   },
   "dependencies": {
-    "@practice-manager/jobs": "*",
     "@ai-sdk/anthropic": "^4.0.49",
     "@ai-sdk/google": "^4.0.64",
     "@ai-sdk/google-vertex": "^5.0.76",
@@ -58,6 +58,7 @@
     "@ai-sdk/openai-compatible": "^3.0.44",
     "@assistant-ui/ai-sdk": "^0.0.4",
     "@assistant-ui/react": "^0.15.18",
+    "@practice-manager/jobs": "*",
     "@vercel/blob": "^2.3.3",
     "ai": "^7.0.93",
     "gray-matter": "^4.0.3",
@@ -77,6 +78,7 @@
     "remark": "^15.0.1",
     "remark-gfm": "^4.0.1",
     "remark-html": "^16.0.1",
+    "shiki": "^4.6.1",
     "unpdf": "^2.1.0",
     "zod": "^4.5.4"
   },
