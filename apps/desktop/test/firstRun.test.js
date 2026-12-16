@@ -3,41 +3,40 @@ import assert from 'node:assert/strict'
 
 import {
     buildConfig,
-    MIN_ADMIN_PASSWORD_LENGTH,
+    DEFAULT_ADMIN_USERNAME,
+    generateAdminCredentials,
     prepareExternalDatabase,
     testDatabaseConnection,
-    validateAdminCredentials,
 } from '../src/firstRun.js'
 
 const VALID_URL = 'postgresql://practice:secret@db.example.com:5432/practice_manager'
 
-test('validates administrator credentials', () => {
-    assert.deepEqual(validateAdminCredentials({ username: ' admin ', password: 'long-enough' }), {
-        username: 'admin',
-        password: 'long-enough',
-    })
-    assert.throws(() => validateAdminCredentials({ username: '', password: 'long-enough' }), /username/i)
-    assert.throws(
-        () => validateAdminCredentials({ username: 'admin', password: 'a'.repeat(MIN_ADMIN_PASSWORD_LENGTH - 1) }),
-        /at least 8 characters/i
-    )
+test('generates random administrator credentials for the desktop install', () => {
+    const first = generateAdminCredentials()
+    const second = generateAdminCredentials()
+
+    assert.equal(first.username, DEFAULT_ADMIN_USERNAME)
+    assert.ok(first.password.length >= 32)
+    assert.notEqual(first.password, second.password)
 })
 
-test('builds a settings object with a generated JWT secret', () => {
+test('builds a settings object with generated admin credentials and JWT secret', () => {
     const config = buildConfig({
         database: { mode: 'external', connectionString: VALID_URL },
-        admin: { username: 'admin', password: 'long-enough' },
+    })
+    const other = buildConfig({
+        database: { mode: 'external', connectionString: VALID_URL },
     })
 
     assert.equal(config.version, 1)
     assert.equal(config.database.connectionString, VALID_URL)
+    assert.equal(config.admin.username, 'admin')
+    assert.ok(config.admin.password.length >= 32)
     assert.ok(config.jwtSecret.length >= 32)
-    assert.notEqual(config.jwtSecret, buildConfig({
-        database: { mode: 'external', connectionString: VALID_URL },
-        admin: { username: 'admin', password: 'long-enough' },
-    }).jwtSecret)
+    assert.notEqual(config.admin.password, other.admin.password)
+    assert.notEqual(config.jwtSecret, other.jwtSecret)
 
-    assert.throws(() => buildConfig({ database: {}, admin: { username: 'admin', password: 'x' } }), /connection string/i)
+    assert.throws(() => buildConfig({ database: {} }), /connection string/i)
 })
 
 test('tests a healthy connection and reports the database', async () => {

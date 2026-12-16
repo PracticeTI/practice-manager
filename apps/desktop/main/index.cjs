@@ -2,8 +2,8 @@
  * Electron main process.
  *
  * Thin on purpose: it decides *whether* the app may start, then hands the work to the
- * launch plan. The server runs on the operator's installed Node.js (a stated prerequisite),
- * not on Electron's embedded runtime, so the preflight check measures the system binary.
+ * launch plan. The core server runs on Electron's embedded Node 24 runtime (spawned with
+ * `ELECTRON_RUN_AS_NODE=1`), so no system Node.js is required.
  *
  * CommonJS because Electron's ESM main-process support still has rough edges; the shared
  * modules are ESM and are loaded with dynamic `import()`.
@@ -13,7 +13,7 @@ const path = require('node:path')
 
 const { app, BrowserWindow, dialog, ipcMain, shell } = require('electron')
 
-const launched = { child: null, baseUrl: null, localPostgres: null }
+const launched = { child: null, baseUrl: null, localPostgres: null, adminToken: '', adminUsername: '' }
 let mainWindow = null
 let setupWindow = null
 let closingSetupForBoot = false
@@ -96,8 +96,6 @@ async function createWindow(baseUrl) {
     },
   })
 
-  ipcMain.handle('pm:info', () => ({ baseUrl, version: app.getVersion() }))
-
   mainWindow.once('ready-to-show', () => mainWindow.show())
   mainWindow.on('closed', () => {
     mainWindow = null
@@ -108,6 +106,20 @@ async function createWindow(baseUrl) {
     if (!url.startsWith(baseUrl)) shell.openExternal(url)
     return { action: 'deny' }
   })
+
+  if (launched.adminToken) {
+    try {
+      await mainWindow.webContents.session.cookies.set({
+        url: baseUrl,
+        name: 'admin_presence_v1',
+        value: '1',
+        path: '/',
+        sameSite: 'lax',
+      })
+    } catch (error) {
+      console.error(`[shell] could not set admin presence cookie: ${error?.message || error}`)
+    }
+  }
 
   await mainWindow.loadURL(baseUrl)
   console.log(`[shell] window loaded ${baseUrl}`)
@@ -151,8 +163,8 @@ async function ensureLocalDatabase(config) {
 
 async function boot() {
   const { configToEnv, readConfig } = await import('../src/config.js')
-  const { probeSystemNode, runPreflight } = await import('../src/preflight.js')
-  const { resolveStandaloneDir, startCoreServer } = await import('./launchPlan.js')
+  const { runPreflight } = await import('../src/preflight.js')
+  const { embeddedNodeEnv, resolveStandaloneDir, startCoreServer } = await import('./launchPlan.js')
 
   let config
   try {
@@ -192,16 +204,7 @@ async function boot() {
     return
   }
 
-  const node = await probeSystemNode()
-  if (!node.ok) {
-    await stopWithError(
-      'Node.js is required',
-      `Practice Manager runs its server with your installed Node.js.\n\n${node.error}\n\nInstall Node.js 22 or 24, then reopen the app.`
-    )
-    return
-  }
-
-  const preflight = await runPreflight({ nodeVersion: node.version, env: { ...process.env, ...envOverrides } })
+  const preflight = await runPreflight({ nodeVersion: process.versions.node, env: { ...process.env, ...envOverrides } })
   if (!preflight.ok) {
     await stopWithError('Setup is incomplete', formatChecks(preflight.checks))
     return
@@ -223,9 +226,9 @@ async function boot() {
 
   const started = await startCoreServer({
     standaloneDir: appStandaloneDir,
-    // Use the same binary the checks just validated, not whatever `node` resolves to later.
-    nodePath: node.path,
-    env: { ...process.env, ...envOverrides },
+    // Run the core server on Electron's embedded Node 24 runtime instead of a system node.
+    nodePath: process.execPath,
+    env: embeddedNodeEnv({ ...process.env, ...envOverrides }),
     onOutput: (line) => console.log(`[core] ${line}`),
   })
   if (!started.ok) {
@@ -235,8 +238,45 @@ async function boot() {
 
   launched.child = started.child
   launched.baseUrl = started.baseUrl
+  launched.adminToken = ''
+  launched.adminUsername = ''
+
+  if (config.admin?.username && config.admin?.password) {
+    try {
+      launched.adminToken = await signInForDesktop(started.baseUrl, config.admin)
+      launched.adminUsername = config.admin.username
+      console.log('[shell] automatic sign-in ready')
+    } catch (error) {
+      console.error(`[shell] automatic sign-in failed: ${error?.message || error}`)
+    }
+  }
 
   await createWindow(started.baseUrl)
+}
+
+async function signInForDesktop(baseUrl, admin, { attempts = 20, delayMs = 500 } = {}) {
+  let lastError = null
+
+  for (let attempt = 0; attempt < attempts; attempt += 1) {
+    try {
+      const response = await fetch(`${baseUrl}/api/auth/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username: admin.username, password: admin.password }),
+      })
+      if (!response.ok) throw new Error(`login returned HTTP ${response.status}`)
+      const payload = await response.json()
+      if (!payload?.token) throw new Error('login response did not include a token')
+      return payload.token
+    } catch (error) {
+      lastError = error
+      if (attempt < attempts - 1) {
+        await new Promise((resolve) => setTimeout(resolve, delayMs))
+      }
+    }
+  }
+
+  throw lastError || new Error('login failed')
 }
 
 function sendSetupProgress(message) {
@@ -293,9 +333,8 @@ async function handleLocalSetup(payload) {
   try {
     const { readLocalSettings, writeConfig, writeLocalSettings } = await import('../src/config.js')
     const { createLocalSettings, startLocalPostgres, stopLocalPostgres } = await import('../src/localPostgres.js')
-    const { buildConfig, validateAdminCredentials } = await import('../src/firstRun.js')
+    const { buildConfig } = await import('../src/firstRun.js')
 
-    const admin = validateAdminCredentials(payload?.admin)
     const dir = configDir()
 
     let settings = await readLocalSettings({ configDir: dir })
@@ -322,7 +361,6 @@ async function handleLocalSetup(payload) {
     sendSetupProgress('Saving settings…')
     const config = buildConfig({
       database: { mode: 'local', connectionString: started.connectionString, local: settings },
-      admin,
     })
     await writeConfig({ configDir: dir, config })
     sendSetupProgress('Setup complete')
@@ -341,10 +379,9 @@ async function handleAdvancedSetup(payload) {
   try {
     const { writeConfig } = await import('../src/config.js')
     const { stopLocalPostgres } = await import('../src/localPostgres.js')
-    const { buildConfig, prepareExternalDatabase, validateAdminCredentials } = await import('../src/firstRun.js')
+    const { buildConfig, prepareExternalDatabase } = await import('../src/firstRun.js')
 
     const mode = payload?.mode === 'supabase' ? 'supabase' : 'external'
-    const admin = validateAdminCredentials(payload?.admin)
     const connectionString = String(payload?.connectionString || '').trim()
     if (!connectionString) throw new Error('Paste a database connection string.')
 
@@ -365,7 +402,7 @@ async function handleAdvancedSetup(payload) {
     }
 
     sendSetupProgress('Saving settings…')
-    const config = buildConfig({ database: { mode, connectionString }, admin })
+    const config = buildConfig({ database: { mode, connectionString } })
     await writeConfig({ configDir: configDir(), config })
     sendSetupProgress('Setup complete')
     return { ok: true }
@@ -375,6 +412,17 @@ async function handleAdvancedSetup(payload) {
 }
 
 function registerSetupIpc() {
+  ipcMain.handle('pm:info', () => ({ baseUrl: launched.baseUrl, version: app.getVersion() }))
+
+  ipcMain.on('pm:info-sync', (event) => {
+    event.returnValue = {
+      baseUrl: launched.baseUrl || '',
+      version: app.getVersion(),
+      adminToken: launched.adminToken || '',
+      adminUsername: launched.adminUsername || '',
+    }
+  })
+
   ipcMain.handle('pm-setup:get-state', async () => {
     const { localDataDir } = await import('../src/localPostgres.js')
     return {

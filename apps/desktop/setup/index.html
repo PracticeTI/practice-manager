@@ -78,29 +78,17 @@
       </div>
     </section>
 
-    <section id="view-admin" class="view hidden" aria-labelledby="admin-heading">
-      <button class="link-button back" id="btn-admin-back" type="button">&larr; Back</button>
-      <h1 id="admin-heading">Create your administrator account</h1>
-      <p class="lede" id="admin-lede"></p>
-      <div class="summary" id="admin-summary"></div>
-      <form id="admin-form" novalidate>
-        <label class="field">
-          <span>Username</span>
-          <input id="admin-username" value="admin" autocomplete="username" />
-        </label>
-        <label class="field">
-          <span>Password</span>
-          <input id="admin-password" type="password" autocomplete="new-password" minlength="8" />
-        </label>
-        <label class="field">
-          <span>Confirm password</span>
-          <input id="admin-confirm" type="password" autocomplete="new-password" minlength="8" />
-        </label>
-        <p class="status" id="admin-status" role="alert"></p>
+    <section id="view-confirm" class="view hidden" aria-labelledby="confirm-heading">
+      <button class="link-button back" id="btn-confirm-back" type="button">&larr; Back</button>
+      <h1 id="confirm-heading">Confirm</h1>
+      <p class="lede" id="confirm-lede"></p>
+      <div class="summary" id="confirm-summary"></div>
+      <div class="confirm-panel">
+        <p class="status" id="confirm-status" role="alert"></p>
         <div class="actions">
-          <button class="button" id="btn-admin-submit" type="submit">Continue</button>
+          <button class="button" id="btn-confirm-submit" type="button">Continue</button>
         </div>
-      </form>
+      </div>
     </section>
 
     <section id="view-progress" class="view hidden" aria-live="polite">

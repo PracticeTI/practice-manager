@@ -49,12 +49,12 @@ function appendProgress(message) {
   log.scrollIntoView({ block: 'end' })
 }
 
-function configureAdminView({ flow, title, lede, summaryLines, submitLabel }) {
+function configureConfirmView({ flow, title, lede, summaryLines, submitLabel }) {
   state.flow = flow
-  $('admin-heading').textContent = title
-  $('admin-lede').textContent = lede
+  $('confirm-heading').textContent = title
+  $('confirm-lede').textContent = lede
 
-  const summary = $('admin-summary')
+  const summary = $('confirm-summary')
   summary.textContent = ''
   for (const [label, value] of summaryLines) {
     const row = document.createElement('div')
@@ -65,12 +65,10 @@ function configureAdminView({ flow, title, lede, summaryLines, submitLabel }) {
     summary.appendChild(row)
   }
 
-  $('btn-admin-submit').textContent = submitLabel
-  setStatus($('admin-status'), '')
-  $('admin-password').value = ''
-  $('admin-confirm').value = ''
-  show('view-admin')
-  $('admin-username').focus()
+  $('btn-confirm-submit').textContent = submitLabel
+  setStatus($('confirm-status'), '')
+  show('view-confirm')
+  $('btn-confirm-submit').focus()
 }
 
 async function testConnection(inputId, statusId) {
@@ -120,10 +118,10 @@ async function continueWithAdvanced(flow) {
   state.connectionString = connectionString
   state.createDatabase = flow === 'external' && $('external-create').checked
 
-  configureAdminView({
+  configureConfirmView({
     flow,
-    title: 'Create your administrator account',
-    lede: 'These credentials sign you in to the admin portal on this installation.',
+    title: isSupabase ? 'Confirm Supabase database' : 'Confirm existing database',
+    lede: 'Practice Manager will apply its database schema to this database.',
     summaryLines: [
       ['Database', isSupabase ? 'Supabase (free plan)' : 'Existing database'],
       ['Server', redactConnection(connectionString)],
@@ -134,7 +132,7 @@ async function continueWithAdvanced(flow) {
 
 function bindEvents() {
   $('btn-local-intro').addEventListener('click', () => {
-    configureAdminView({
+    configureConfirmView({
       flow: 'local',
       title: 'Confirm local database',
       lede: 'Practice Manager will create a private PostgreSQL database on this computer. Your data stays on this device.',
@@ -159,38 +157,20 @@ function bindEvents() {
   $('btn-external-continue').addEventListener('click', () => continueWithAdvanced('external'))
   $('btn-supabase-continue').addEventListener('click', () => continueWithAdvanced('supabase'))
 
-  $('btn-admin-back').addEventListener('click', () => {
+  $('btn-confirm-back').addEventListener('click', () => {
     const flow = state.flow
     state.flow = null
     show(flow === 'local' ? 'view-database' : 'view-advanced')
   })
 
-  $('admin-form').addEventListener('submit', handleAdminSubmit)
+  $('btn-confirm-submit').addEventListener('click', handleConfirmSubmit)
   $('btn-finish').addEventListener('click', handleFinish)
   $('btn-quit').addEventListener('click', () => api.quit())
 }
 
-async function handleAdminSubmit(event) {
-  event.preventDefault()
-
-  const status = $('admin-status')
-  const submit = $('btn-admin-submit')
-  const username = $('admin-username').value.trim()
-  const password = $('admin-password').value
-  const confirm = $('admin-confirm').value
-
-  if (!username) {
-    setStatus(status, 'Enter an administrator username.', 'error')
-    return
-  }
-  if (password.length < 8) {
-    setStatus(status, 'Choose a password of at least 8 characters.', 'error')
-    return
-  }
-  if (password !== confirm) {
-    setStatus(status, 'The passwords do not match.', 'error')
-    return
-  }
+async function handleConfirmSubmit() {
+  const status = $('confirm-status')
+  const submit = $('btn-confirm-submit')
 
   setStatus(status, '')
   submit.disabled = true
@@ -198,13 +178,11 @@ async function handleAdminSubmit(event) {
   $('progress-title').textContent = state.flow === 'local' ? 'Setting up your local database…' : 'Applying your database schema…'
   show('view-progress')
 
-  const payload = { admin: { username, password } }
   let result
   if (state.flow === 'local') {
-    result = await api.setupLocal(payload)
+    result = await api.setupLocal()
   } else {
     result = await api.setupAdvanced({
-      ...payload,
       mode: state.flow,
       connectionString: state.connectionString,
       createDatabase: state.createDatabase,
@@ -215,7 +193,7 @@ async function handleAdminSubmit(event) {
 
   if (!result?.ok) {
     setStatus(status, result?.error || 'Setup failed. Please try again.', 'error')
-    show('view-admin')
+    show('view-confirm')
     return
   }
 

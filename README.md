@@ -155,18 +155,18 @@ Windows** only. On first launch the app opens a setup wizard:
   region cannot be changed after the project is created. Use the session pooler connection
   string (port 5432), not the transaction pooler (6543), for migrations.
 
-The wizard also collects the administrator username/password, generates a JWT secret, and
-applies `packages/db/supabase/migrations` from the bundled copy. Settings live under the
-app's userData directory (`settings.json`, owner-only permissions; local cluster settings in
-`local-postgres.json`).
+The wizard generates a random administrator password and JWT secret (there is no account form
+to fill in), and applies `packages/db/supabase/migrations` from the bundled copy. The desktop
+window signs itself in automatically with the generated account; the login page still guards
+direct browser access to the loopback server. Settings live under the app's userData directory
+(`settings.json`, owner-only permissions; local cluster settings in `local-postgres.json`).
 
-The operator still supplies:
+No Node.js or PostgreSQL installation is required: the core server runs on **Electron's
+embedded Node 24 runtime** (spawned with `ELECTRON_RUN_AS_NODE=1`), and the default database
+option manages its own PostgreSQL cluster. **Redis** is only needed if the operator enables
+queue-backed workers instead of inline jobs.
 
-- **Node.js** matching `engines` in the relevant `package.json` (currently
-  `>=22.13.0 <23 || >=24`) — the core server runs on the system runtime.
-- **Redis** only if the operator enables queue-backed workers instead of inline jobs.
-
-`apps/desktop/preflight` probes these prerequisites on launch and reports actionable
+`apps/desktop/preflight` checks the runtime and database on launch and reports actionable
 failures. The CLI helpers run without Electron, so they can be used over a support call:
 
 ```bash
@@ -179,12 +179,13 @@ npm run setup --workspace @practice-manager/desktop              # create the da
 (`apps/core/src/lib/migrations.js`), so `preflight` afterwards passes end to end.
 
 The Electron shell (`npm start --workspace @practice-manager/desktop`) runs the same
-preflight before it opens a window: an unsupported Node, an unreachable database or an
+preflight before it opens a window: an unsupported runtime, an unreachable database or an
 unbuilt app each produce a dialog naming the fix instead of a blank window. When the checks
 pass it starts the self-contained server on a free loopback port with
-`INLINE_WORKERS=true`, waits for `/api/health`, then loads it. `npm run serve --workspace
-@practice-manager/desktop` does the same without a window (`-- --once` exits as soon as
-health answers), which is how the automated check exercises the launch path.
+`INLINE_WORKERS=true` (using Electron's embedded Node 24 runtime), waits for `/api/health`,
+then loads it. `npm run serve --workspace @practice-manager/desktop` does the same without a
+window (`-- --once` exits as soon as health answers), which is how the automated check
+exercises the launch path.
 
 ### Packaging
 
@@ -199,14 +200,14 @@ npm run package --workspace @practice-manager/desktop        # dmg / zip / nsis
 static assets, `public/`, report templates) plus the migration SQL and runner under
 `deploy/desktop/.stage/standalone`, which `electron-builder` ships as
 `resources/app/standalone`. The Electron bundle contains the shell, the setup wizard and the
-portable PostgreSQL binaries for the local-database option (unpacked from the asar); Node.js
-stays operator-supplied.
+portable PostgreSQL binaries for the local-database option; the core server runs on
+Electron's embedded Node 24 runtime, so no system Node.js is required.
 
-The packaged app resolves its server from `Contents/Resources/app/standalone`, and finds
-`node` through `PATH` or the usual package-manager locations (`/opt/homebrew/bin`,
-`/usr/local/bin`, `/usr/bin`), because a Finder launch does not inherit a shell's `PATH`.
-Releases still need an application icon and macOS signing/notarisation; local builds are
-unsigned.
+The packaged app resolves its server from `Contents/Resources/app/standalone` and spawns it
+with its own executable (`ELECTRON_RUN_AS_NODE=1`), so a Finder/Start Menu launch needs
+nothing on `PATH`. Releases still need an application icon and paid signing/notarisation;
+local builds are ad-hoc signed on macOS and trigger the usual Gatekeeper/SmartScreen
+warnings.
 
 ## Inline workers
 

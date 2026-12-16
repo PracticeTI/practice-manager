@@ -8,8 +8,8 @@
 # Mac and PC only. The application code ships as `resources/app/standalone` (a Next.js
 # standalone server); the Electron bundle contains the shell and the first-run wizard.
 # The default setup path uses the bundled portable PostgreSQL binaries from
-# `embedded-postgres`; advanced setup can point at an existing database. Node.js remains
-# operator-supplied for running the core server.
+# `embedded-postgres`; advanced setup can point at an existing database. The core server
+# runs on Electron's embedded Node 24 runtime, so no system Node.js is required.
 
 appId: app.practicemanager.desktop
 productName: Practice Manager
@@ -29,6 +29,10 @@ files:
 extraResources:
   - from: ../../deploy/desktop/.stage/standalone
     to: app/standalone
+  # electron-builder skips a source directory's own root `node_modules` for extraResources,
+  # but the standalone server needs its traced dependencies (`next`, `pg`, sharp, …).
+  - from: ../../deploy/desktop/.stage/standalone/node_modules
+    to: app/standalone/node_modules
 
 # The managed local database spawns Postgres binaries resolved from node_modules; keeping the
 # app unpacked gives those binaries real filesystem paths instead of app.asar paths.

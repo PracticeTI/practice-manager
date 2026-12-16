@@ -13,26 +13,26 @@ import { describeConnectionString } from './preflight.js'
 import { applySchema } from './schema.js'
 import { withDatabaseName } from './setup.js'
 
-export const MIN_ADMIN_PASSWORD_LENGTH = 8
+export const DEFAULT_ADMIN_USERNAME = 'admin'
 
 export function generateJwtSecret() {
   return crypto.randomBytes(48).toString('base64url')
 }
 
-export function validateAdminCredentials(admin) {
-  const username = String(admin?.username || '').trim()
-  const password = String(admin?.password || '')
-
-  if (!username) throw new Error('Enter an administrator username.')
-  if (username.length > 128) throw new Error('The administrator username is too long.')
-  if (password.length < MIN_ADMIN_PASSWORD_LENGTH) {
-    throw new Error(`Choose an administrator password of at least ${MIN_ADMIN_PASSWORD_LENGTH} characters.`)
+/** Random superadmin password for the desktop install; the shell signs itself in. */
+export function generateAdminCredentials() {
+  return {
+    username: DEFAULT_ADMIN_USERNAME,
+    password: crypto.randomBytes(24).toString('base64url'),
   }
-
-  return { username, password }
 }
 
-export function buildConfig({ database, admin, jwtSecret = generateJwtSecret(), now = new Date() } = {}) {
+export function buildConfig({
+  database,
+  admin = generateAdminCredentials(),
+  jwtSecret = generateJwtSecret(),
+  now = new Date(),
+} = {}) {
   if (!database?.connectionString) throw new Error('A database connection string is required')
   return {
     version: 1,
