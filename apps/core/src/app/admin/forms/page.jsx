@@ -354,15 +354,14 @@ function FormsPageContent() {
 
             <main className="mx-auto max-w-7xl px-4 py-8 space-y-6">
                 <section className="rounded-lg border border-gray-200 bg-white p-6 shadow-sm">
-                    <div className="flex flex-wrap items-start justify-between gap-4">
-                        <div>
+                    <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+                        <div className="min-w-0 sm:flex-1">
                             <h1 className="text-2xl font-bold text-gray-900">Forms</h1>
                             <p className="mt-1 text-sm text-gray-600">
-                                Submitted intake forms, whether filled in through the native intake form or imported from the
-                                practice management system.
+                                Submitted intake forms from the site intake form or imported from an external system.
                             </p>
                         </div>
-                        <div className="flex items-center gap-2">
+                        <div className="flex flex-wrap items-center gap-2 sm:shrink-0">
                             <button
                                 type="button"
                                 onClick={() => router.push('/admin')}
@@ -385,10 +384,11 @@ function FormsPageContent() {
                             >
                                 {loadingForms ? 'Refreshing...' : 'Refresh'}
                             </button>
+                        </div>
 
-                            {/* Import lives behind this menu: it is an occasional,
-                                advanced tool rather than part of the daily list view. */}
-                            <div className="relative" ref={importMenuRef}>
+                        {/* Import lives behind this menu: it is an occasional,
+                            advanced tool rather than part of the daily list view. */}
+                        <div className="relative ml-auto sm:ml-0 sm:shrink-0" ref={importMenuRef}>
                                 <button
                                     type="button"
                                     onClick={() => setImportMenuOpen((open) => !open)}
@@ -512,7 +512,6 @@ function FormsPageContent() {
                                         )}
                                     </div>
                                 )}
-                            </div>
                         </div>
                     </div>
 
