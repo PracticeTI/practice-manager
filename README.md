@@ -139,21 +139,35 @@ and practice-level files that belong to no patient — and is opt-in per domain
 serverless filesystem is ephemeral. Details, key layout and the full variable list:
 [docs/file-storage.md](docs/file-storage.md).
 
-## Desktop prerequisites
+## Desktop setup
 
-Solo (Desktop) does not bundle or require Docker. The desktop app expects the operator
-to have installed:
+Solo (Desktop) does not bundle or require Docker, and the installer targets **macOS and
+Windows** only. On first launch the app opens a setup wizard:
+
+- **Local database (default, recommended)** — Practice Manager runs a private PostgreSQL
+  cluster with the bundled portable binaries (`embedded-postgres`), stored under the app's
+  userData directory and listening on loopback only. No separate PostgreSQL install is
+  needed; the shell starts and stops the cluster with the app and applies pending migrations
+  on every launch.
+- **Advanced options** — connect to an existing PostgreSQL server by connection string
+  (optionally creating the database), or follow the Supabase free-plan guide. The guide
+  recommends the **Australia (Sydney) — `ap-southeast-2`** region for data residency; the
+  region cannot be changed after the project is created. Use the session pooler connection
+  string (port 5432), not the transaction pooler (6543), for migrations.
+
+The wizard also collects the administrator username/password, generates a JWT secret, and
+applies `packages/db/supabase/migrations` from the bundled copy. Settings live under the
+app's userData directory (`settings.json`, owner-only permissions; local cluster settings in
+`local-postgres.json`).
+
+The operator still supplies:
 
 - **Node.js** matching `engines` in the relevant `package.json` (currently
-  `>=22.13.0 <23 || >=24`).
-- **PostgreSQL**, running locally and reachable over a normal connection URL.
+  `>=22.13.0 <23 || >=24`) — the core server runs on the system runtime.
 - **Redis** only if the operator enables queue-backed workers instead of inline jobs.
 
-`apps/desktop/preflight` probes both prerequisites on launch and reports actionable
-failures; `apps/desktop/setup` guides the first run through creating the database,
-applying migrations from `packages/db/supabase/migrations`, and saving the connection string.
-
-Both run without Electron, so they can be used over a support call:
+`apps/desktop/preflight` probes these prerequisites on launch and reports actionable
+failures. The CLI helpers run without Electron, so they can be used over a support call:
 
 ```bash
 npm run preflight --workspace @practice-manager/desktop          # checklist, exit 1 on failure
@@ -161,9 +175,8 @@ npm run preflight --workspace @practice-manager/desktop -- --json # same, for th
 npm run setup --workspace @practice-manager/desktop              # create the database, apply the schema
 ```
 
-`setup` creates the database when it is missing and then runs the core app's
-`db:init` (which applies `packages/db/supabase/migrations`), so `preflight` afterwards passes
-end to end.
+`setup` creates the database when it is missing and then runs the shared migration runner
+(`apps/core/src/lib/migrations.js`), so `preflight` afterwards passes end to end.
 
 The Electron shell (`npm start --workspace @practice-manager/desktop`) runs the same
 preflight before it opens a window: an unsupported Node, an unreachable database or an
@@ -179,13 +192,15 @@ health answers), which is how the automated check exercises the launch path.
 npm run build
 npm run prepare:standalone --workspace @practice-manager/desktop
 npm run package:dir --workspace @practice-manager/desktop    # unpacked app, for testing
-npm run package --workspace @practice-manager/desktop        # dmg / zip / nsis / AppImage
+npm run package --workspace @practice-manager/desktop        # dmg / zip / nsis
 ```
 
 `prepare:standalone` stages the Next.js standalone server (app code, traced `node_modules`,
-static assets, `public/`, report templates) under `deploy/desktop/.stage/standalone`, which
-`electron-builder` ships as `resources/app/standalone`. The Electron bundle contains only
-the shell — Node.js and PostgreSQL stay operator-supplied and are never bundled.
+static assets, `public/`, report templates) plus the migration SQL and runner under
+`deploy/desktop/.stage/standalone`, which `electron-builder` ships as
+`resources/app/standalone`. The Electron bundle contains the shell, the setup wizard and the
+portable PostgreSQL binaries for the local-database option (unpacked from the asar); Node.js
+stays operator-supplied.
 
 The packaged app resolves its server from `Contents/Resources/app/standalone`, and finds
 `node` through `PATH` or the usual package-manager locations (`/opt/homebrew/bin`,

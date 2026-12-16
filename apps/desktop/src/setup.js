@@ -2,32 +2,19 @@
  * First-run setup: make a database usable.
  *
  * Two steps, in the order the operator experiences them: create the database if it is
- * missing, then hand the schema to the core app's bootstrap (`npm run db:init`). The
- * desktop shell calls the same functions the CLI does, so there is one path to test.
+ * missing, then apply the schema migrations. The desktop setup wizard runs the same
+ * schema runner from `schema.js`, and this module remains the CLI path.
  */
 
-import { execFile } from 'node:child_process'
-import path from 'node:path'
-import { fileURLToPath } from 'node:url'
-import { promisify } from 'node:util'
-
+import { quoteIdentifier } from './db.js'
 import { buildClientOptions, describeConnectionString } from './preflight.js'
-
-const execFileAsync = promisify(execFile)
-const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..')
+import { applySchema } from './schema.js'
 
 /** Point a connection string at another database on the same server. */
 export function withDatabaseName(connectionString, databaseName) {
   const url = new URL(connectionString)
   url.pathname = `/${databaseName}`
   return url.toString()
-}
-
-function quoteIdentifer(name) {
-  if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) {
-    throw new Error(`"${name}" is not a safe PostgreSQL identifier`)
-  }
-  return `"${name}"`
 }
 
 async function connect(connectionString) {
@@ -39,17 +26,10 @@ async function connect(connectionString) {
 
 async function defaultRunBootstrap(connectionString, log) {
   log('applying schema…')
-  try {
-    const { stdout } = await execFileAsync(
-      process.platform === 'win32' ? 'npm.cmd' : 'npm',
-      ['run', 'db:init', '--workspace', '@practice-manager/core'],
-      { cwd: REPO_ROOT, env: { ...process.env, DATABASE_URL: connectionString }, maxBuffer: 10 * 1024 * 1024 }
-    )
-    for (const line of String(stdout).split('\n').filter(Boolean)) log(line)
-  } catch (error) {
-    const output = `${error?.stdout || ''}${error?.stderr || ''}`.trim()
-    throw new Error(`schema bootstrap failed${output ? `:\n${output}` : `: ${error?.message || error}`}`)
-  }
+  const result = await applySchema({ connectionString, log })
+  const applied = result?.applied?.length || 0
+  const adopted = result?.adopted?.length || 0
+  log(`schema up to date (${applied} applied, ${adopted} adopted)`)
 }
 
 /**
@@ -85,7 +65,7 @@ export async function provisionDatabase(options = {}) {
 
     if (existing.rowCount === 0) {
       log(`creating database ${database}`)
-      await admin.query(`CREATE DATABASE ${quoteIdentifer(database)}`)
+      await admin.query(`CREATE DATABASE ${quoteIdentifier(database)}`)
       createdDatabase = true
     } else {
       log(`database ${database} already exists`)

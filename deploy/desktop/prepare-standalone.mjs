@@ -49,10 +49,19 @@ if (existsSync(path.join(CORE, 'content'))) {
   cpSync(path.join(CORE, 'content'), path.join(STAGE, 'apps', 'core', 'content'), { recursive: true })
 }
 
-// The schema comes from these files (`npm run db:init` applies them), so they ship with the
-// app even though nothing imports them and tracing cannot see them.
+// The schema comes from these files, so they ship with the app even though nothing imports
+// them and tracing cannot see them. The desktop shell applies them itself with the core
+// migration runner, copied alongside because it is only imported by the db:init script.
 if (existsSync(MIGRATIONS)) {
   cpSync(MIGRATIONS, path.join(STAGE, 'apps', 'core', 'db-migrations'), { recursive: true })
+}
+
+const MIGRATION_RUNNER = path.join(REPO_ROOT, 'apps', 'core', 'src', 'lib')
+const MIGRATION_RUNNER_FILES = ['migrations.js', 'pgClientConfig.js']
+const MIGRATION_RUNNER_STAGE = path.join(STAGE, 'apps', 'core', 'migrations-runner')
+mkdirSync(MIGRATION_RUNNER_STAGE, { recursive: true })
+for (const file of MIGRATION_RUNNER_FILES) {
+  cpSync(path.join(MIGRATION_RUNNER, file), path.join(MIGRATION_RUNNER_STAGE, file))
 }
 
 console.log(`[prepare] staged ${path.relative(REPO_ROOT, STAGE)}`)

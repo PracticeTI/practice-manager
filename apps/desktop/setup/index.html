@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Practice Manager — Setup</title>
+  <link rel="stylesheet" href="setup.css" />
+  <script src="setup.js" defer></script>
+</head>
+<body>
+  <main class="shell">
+    <header class="brand">
+      <div class="mark" aria-hidden="true">PM</div>
+      <div>
+        <div class="brand-name">Practice Manager</div>
+        <div class="brand-sub">First-time setup</div>
+      </div>
+    </header>
+
+    <section id="view-database" class="view hidden" aria-labelledby="database-heading">
+      <h1 id="database-heading">Set up your database</h1>
+      <p class="lede">Practice Manager needs a PostgreSQL database to store your practice's records.</p>
+
+      <button class="choice" id="btn-local-intro" type="button">
+        <span class="badge">Recommended</span>
+        <span class="choice-title">Set up a local database</span>
+        <span class="choice-text">Install a private PostgreSQL database on this computer. Your data stays on this device and keeps working without an internet connection.</span>
+        <span class="choice-cta">Continue &rarr;</span>
+      </button>
+
+      <div class="discreet-row">
+        <button class="link-button discreet" id="btn-advanced" type="button">Advanced options</button>
+      </div>
+    </section>
+
+    <section id="view-advanced" class="view hidden" aria-labelledby="advanced-heading">
+      <button class="link-button back" id="btn-advanced-back" type="button">&larr; Back</button>
+      <h1 id="advanced-heading">Advanced options</h1>
+      <p class="lede">Connect to a database you manage yourself. Most practices should use the local database instead.</p>
+
+      <div class="panel">
+        <h2>Use an existing database</h2>
+        <p class="panel-text">Connect to a PostgreSQL server you already run, or another provider.</p>
+        <label class="field">
+          <span>Connection string</span>
+          <input id="external-url" type="password" placeholder="postgresql://user:password@host:5432/database" autocomplete="off" spellcheck="false" />
+        </label>
+        <label class="check">
+          <input id="external-create" type="checkbox" checked />
+          <span>Create the database if it does not exist</span>
+        </label>
+        <div class="actions">
+          <button class="button secondary" id="btn-external-test" type="button">Test connection</button>
+          <button class="button" id="btn-external-continue" type="button">Continue</button>
+        </div>
+        <p class="status" id="external-status" role="status"></p>
+      </div>
+
+      <div class="panel">
+        <h2>Supabase (free plan)</h2>
+        <p class="panel-text">Supabase hosts PostgreSQL for you. The free plan is suitable for trying Practice Manager out.</p>
+        <ol class="steps">
+          <li>Create a free account and a new project in the <button class="link-button inline" id="link-supabase" type="button">Supabase dashboard</button>.</li>
+          <li>Choose region <strong>Australia (Sydney) &mdash; ap-southeast-2</strong>. The region cannot be changed after the project is created, and Sydney keeps the database in Australia.</li>
+          <li>Open <em>Project Settings &rarr; Database &rarr; Connection string</em> and copy the <strong>session pooler</strong> string (port 5432), not the transaction pooler (port 6543).</li>
+        </ol>
+        <p class="fineprint">Free-plan projects pause after a period of inactivity and have usage limits and no SLA. For real patient records, check Supabase's current terms and your practice's privacy obligations first.</p>
+        <label class="field">
+          <span>Connection string</span>
+          <input id="supabase-url" type="password" placeholder="postgresql://postgres.[project-ref]:[password]@[region].pooler.supabase.com:5432/postgres" autocomplete="off" spellcheck="false" />
+        </label>
+        <div class="actions">
+          <button class="button secondary" id="btn-supabase-test" type="button">Test connection</button>
+          <button class="button" id="btn-supabase-continue" type="button">Continue</button>
+        </div>
+        <p class="status" id="supabase-status" role="status"></p>
+      </div>
+    </section>
+
+    <section id="view-admin" class="view hidden" aria-labelledby="admin-heading">
+      <button class="link-button back" id="btn-admin-back" type="button">&larr; Back</button>
+      <h1 id="admin-heading">Create your administrator account</h1>
+      <p class="lede" id="admin-lede"></p>
+      <div class="summary" id="admin-summary"></div>
+      <form id="admin-form" novalidate>
+        <label class="field">
+          <span>Username</span>
+          <input id="admin-username" value="admin" autocomplete="username" />
+        </label>
+        <label class="field">
+          <span>Password</span>
+          <input id="admin-password" type="password" autocomplete="new-password" minlength="8" />
+        </label>
+        <label class="field">
+          <span>Confirm password</span>
+          <input id="admin-confirm" type="password" autocomplete="new-password" minlength="8" />
+        </label>
+        <p class="status" id="admin-status" role="alert"></p>
+        <div class="actions">
+          <button class="button" id="btn-admin-submit" type="submit">Continue</button>
+        </div>
+      </form>
+    </section>
+
+    <section id="view-progress" class="view hidden" aria-live="polite">
+      <div class="spinner" aria-hidden="true"></div>
+      <h1 id="progress-title">Setting up&hellip;</h1>
+      <ul class="progress-log" id="progress-log"></ul>
+    </section>
+
+    <section id="view-done" class="view hidden" aria-labelledby="done-heading">
+      <div class="done-mark" aria-hidden="true">&#10003;</div>
+      <h1 id="done-heading">You're all set</h1>
+      <p class="lede" id="done-text">Your database is ready and Practice Manager is configured.</p>
+      <p class="status error hidden" id="done-error" role="alert"></p>
+      <div class="actions">
+        <button class="button" id="btn-finish" type="button">Open Practice Manager</button>
+      </div>
+    </section>
+
+    <section id="view-unsupported" class="view hidden" aria-labelledby="unsupported-heading">
+      <h1 id="unsupported-heading">Not supported on this system</h1>
+      <p class="lede">The Practice Manager desktop installer supports macOS and Windows.</p>
+      <div class="actions">
+        <button class="button" id="btn-quit" type="button">Quit</button>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

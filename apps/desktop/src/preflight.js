@@ -145,7 +145,7 @@ export async function runPreflight(options = {}) {
         ? `database "${connection.database}" does not exist yet`
         : `not reachable at ${connection.url.host}: ${error?.message || 'connection failed'}`,
       fix: missingDatabase
-        ? 'Run `npm run setup --workspace @practice-manager/desktop` to create it.'
+        ? 'Reopen Practice Manager and finish setup to create it, or use Advanced options to point at another database.'
         : 'Start PostgreSQL, or correct DATABASE_URL.',
     })
   }
@@ -170,7 +170,7 @@ export async function runPreflight(options = {}) {
         ok: present,
         required: true,
         detail: present ? 'patients table present' : 'database is empty — setup has not run',
-        fix: present ? undefined : 'Run `npm run setup --workspace @practice-manager/desktop`.',
+        fix: present ? undefined : 'Reopen Practice Manager and finish the setup wizard, or use Advanced options to connect an existing database.',
       })
     } catch (error) {
       checks.push({

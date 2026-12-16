@@ -67,7 +67,7 @@ test('fails with an actionable fix when the schema is missing', async () => {
     const schema = result.checks.find((check) => check.name === 'Schema')
     assert.equal(result.ok, false)
     assert.equal(schema.ok, false)
-    assert.match(schema.fix, /npm run setup/)
+    assert.match(schema.fix, /setup wizard|Advanced options/)
 })
 
 test('reports an unreachable database without throwing', async () => {
