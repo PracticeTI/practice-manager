@@ -1,21 +1,14 @@
 'use client'
 
 import { useEffect, useState } from 'react'
+import { getAiProviderDefaultModel, getAiProviderMeta } from '@/lib/ai/providers'
 
-const FALLBACK_MODEL_OPTIONS = [
-    'gpt-5.5',
-    'gpt-5',
-    'gpt-5-mini',
-    'gpt-5-nano',
-    'gpt-4.1',
-    'gpt-4.1-mini',
-    'gpt-4o',
-    'gpt-4o-mini'
-]
+const DEFAULT_OPENAI_MODEL = getAiProviderDefaultModel('openai')
+const FALLBACK_MODEL_OPTIONS = getAiProviderMeta('openai').modelOptions
 
 export default function OpenAiSetupModal({ isOpen, onClose, onSetup, openAiStatus, onTestOpenAi, testingOpenAi }) {
     const [apiKey, setApiKey] = useState('')
-    const [selectedModel, setSelectedModel] = useState(openAiStatus?.model || 'gpt-5.5')
+    const [selectedModel, setSelectedModel] = useState(openAiStatus?.model || DEFAULT_OPENAI_MODEL)
     const [modelOptions, setModelOptions] = useState(FALLBACK_MODEL_OPTIONS)
     const [saving, setSaving] = useState(false)
     const [saveError, setSaveError] = useState(null)
@@ -25,7 +18,7 @@ export default function OpenAiSetupModal({ isOpen, onClose, onSetup, openAiStatu
 
         const statusModel = typeof openAiStatus?.model === 'string' && openAiStatus.model.trim()
             ? openAiStatus.model.trim()
-            : 'gpt-5.5'
+            : DEFAULT_OPENAI_MODEL
         const modelTimeoutId = window.setTimeout(() => {
             setSelectedModel(statusModel)
         }, 0)

@@ -23,6 +23,7 @@ import {
   resolveSimulationUsername,
 } from '@/lib/adminSimulationTargets'
 import { DEFAULT_REPORT_AI_PROVIDER_MODELS, normalizeReportAiProviderModels } from '@/lib/reportAiProviders'
+import { getAiProviderMeta } from '@/lib/ai/providers'
 import {
   AI_SERVICE_KEYS,
   AI_SERVICE_META,
@@ -40,36 +41,10 @@ const SUPERADMIN_TOKEN_BACKUP_STORAGE_KEY = 'admin_superadmin_token_backup_v1'
 const SUPERADMIN_USERNAME_BACKUP_STORAGE_KEY = 'admin_superadmin_username_backup_v1'
 const ADMIN_TOOLS_VISIBLE_STORAGE_KEY = 'admin_tools_visible_v1'
 
-const OPENAI_MODEL_OPTIONS = [
-  'gpt-5.5',
-  'gpt-5',
-  'gpt-5-mini',
-  'gpt-5-nano',
-  'gpt-4.1',
-  'gpt-4.1-mini',
-  'gpt-4o',
-  'gpt-4o-mini'
-]
-
-const CLAUDE_MODEL_OPTIONS = [
-  'claude-opus-5-5',
-  'claude-sonnet-5-5',
-  'claude-haiku-5-5',
-  'claude-fable-5-1',
-  'claude-opus-5',
-  'claude-sonnet-5'
-]
-
-const GEMINI_MODEL_OPTIONS = [
-  'gemini-2.5-pro',
-  'gemini-2.5-flash',
-  'gemini-2.0-flash'
-]
-
-const DEEPSEEK_MODEL_OPTIONS = [
-  'deepseek-chat',
-  'deepseek-reasoner'
-]
+const OPENAI_MODEL_OPTIONS = getAiProviderMeta('openai').modelOptions
+const CLAUDE_MODEL_OPTIONS = getAiProviderMeta('claude').modelOptions
+const GEMINI_MODEL_OPTIONS = getAiProviderMeta('gemini').modelOptions
+const DEEPSEEK_MODEL_OPTIONS = getAiProviderMeta('deepseek').modelOptions
 
 const MODEL_TIER_OPTIONS = [
   { key: 'flagship', label: 'Flagship' },

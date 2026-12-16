@@ -193,6 +193,8 @@ test('getScribeConfig forces action items off for assessment styles', () => {
 test('reasoning models do not receive a custom temperature', () => {
     assert.equal(__testOnly.supportsCustomTemperature('gpt-5.5'), false)
     assert.equal(__testOnly.supportsCustomTemperature('gpt-5-mini'), false)
+    assert.equal(__testOnly.supportsCustomTemperature('gpt-6.2-sol'), false)
+    assert.equal(__testOnly.supportsCustomTemperature('gpt-6.3-astra'), false)
     assert.equal(__testOnly.supportsCustomTemperature('o3'), false)
     assert.equal(__testOnly.supportsCustomTemperature('gpt-4.1-mini'), true)
 })

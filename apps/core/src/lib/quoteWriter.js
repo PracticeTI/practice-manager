@@ -17,6 +17,7 @@
 //     which runs a single patient synchronously.
 
 import { detectDatabaseType, getDatabaseConnection } from '@/lib/database'
+import { getAiProviderDefaultModel } from '@/lib/ai/providers'
 import { resolveDomainAiConfig } from '@/lib/domainAiConfig'
 import { DOMAIN_AI_FEATURE_QUOTE_WRITER } from '@/lib/domainAiFeatures'
 import { requestAiChatCompletion } from '@/lib/openaiClient'
@@ -67,7 +68,7 @@ const DEFAULT_MAX_ATTEMPTS = 3
 const DEFAULT_STALE_PROCESSING_MINUTES = 10
 const RETRY_DELAY_SECONDS = 120
 
-const DEFAULT_MODEL = 'gpt-4.1-mini'
+const DEFAULT_MODEL = getAiProviderDefaultModel('openai')
 
 function isTrue(value) {
     return String(value).toLowerCase() === 'true'
@@ -336,7 +337,7 @@ export async function collectQuoteWriterContext(connection, { domain, patientId,
 // ---------------------------------------------------------------------------
 
 function supportsCustomTemperature(model) {
-    return !/^(gpt-5|o[13-9])/i.test(cleanText(model))
+    return !/^(gpt-5|gpt-6|o[13-9])/i.test(cleanText(model))
 }
 
 /** Domain AI selection: vendor key, model and endpoint, from AI & Defaults. */

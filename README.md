@@ -304,11 +304,11 @@ dispatches to whichever vendor is configured instead of hardcoding an endpoint.
 
 | Provider | Key env vars | Default model |
 |----------|--------------|---------------|
-| OpenAI | `OPENAI_API_KEY` | `gpt-4.1-mini` |
-| Claude (Anthropic) | `CLAUDE_API_KEY` or `ANTHROPIC_API_KEY` | `claude-sonnet-4-20250514` |
-| Gemini (Google) | `GEMINI_API_KEY` or `GOOGLE_GENERATIVE_AI_API_KEY` | `gemini-2.5-flash` |
-| DeepSeek | `DEEPSEEK_API_KEY` | `deepseek-chat` |
-| OpenRouter | `OPENROUTER_API_KEY` | `minimax/minimax-m3.1-flash` |
+| OpenAI | `OPENAI_API_KEY` | `gpt-6.2-sol` |
+| Claude (Anthropic) | `CLAUDE_API_KEY` or `ANTHROPIC_API_KEY` | `claude-sonnet-5-5` |
+| Gemini (Google) | `GEMINI_API_KEY` or `GOOGLE_GENERATIVE_AI_API_KEY` | `gemini-4-hydrogen` |
+| DeepSeek | `DEEPSEEK_API_KEY` | `deepseek-flash` |
+| OpenRouter | `OPENROUTER_API_KEY` | `minimax/minimax-m4` |
 
 Selection order is per-domain setting -> `AI_PROVIDER` -> OpenAI. Model selection is
 per-domain -> provider `*_MODEL` -> `AI_MODEL` -> provider default.

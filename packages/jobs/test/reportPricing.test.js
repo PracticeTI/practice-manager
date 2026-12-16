@@ -12,6 +12,8 @@ function costFor(model) {
 }
 
 test('prices Claude models at their published rates instead of the OpenAI fallback', () => {
+    // Claude Fable 5.2: $8 in / $40 out per million -> $0.008 + $0.040
+    assert.equal(costFor('claude-fable-5-2').toFixed(4), '0.0480')
     // Claude Opus 5.5: $4 in / $20 out per million -> $0.004 + $0.020
     assert.equal(costFor('claude-opus-5-5').toFixed(4), '0.0240')
     // Claude Sonnet 5.5: $2 / $10
@@ -20,11 +22,23 @@ test('prices Claude models at their published rates instead of the OpenAI fallba
     assert.equal(costFor('claude-haiku-5-5').toFixed(4), '0.0006')
 })
 
-test('prices the OpenAI flagship the worker actually queues', () => {
-    // gpt-5.6-sol: $4 / $20
-    assert.equal(costFor('gpt-5.6-sol').toFixed(4), '0.0240')
-    // gpt-5.4-mini: $0.75 / $4.50
-    assert.equal(costFor('gpt-5.4-mini').toFixed(4), '0.0053')
+test('prices the OpenAI defaults the worker actually queues', () => {
+    // gpt-6.3-astra: $8 / $40
+    assert.equal(costFor('gpt-6.3-astra').toFixed(4), '0.0480')
+    // gpt-6.2-sol: $2 / $10
+    assert.equal(costFor('gpt-6.2-sol').toFixed(4), '0.0120')
+    // gpt-6.1-terra: $1 / $5
+    assert.equal(costFor('gpt-6.1-terra').toFixed(4), '0.0060')
+    // gpt-6-luna: $0.10 / $0.50
+    assert.equal(costFor('gpt-6-luna').toFixed(4), '0.0006')
+})
+
+test('prices the Gemini and DeepSeek defaults', () => {
+    assert.equal(costFor('gemini-4-carbon').toFixed(4), '0.0240')
+    assert.equal(costFor('gemini-4-hydrogen').toFixed(4), '0.0090')
+    assert.equal(costFor('gemini-3.5-flash-lite').toFixed(4), '0.0028')
+    assert.equal(costFor('deepseek-v4-pro').toFixed(5), '0.00528')
+    assert.equal(costFor('deepseek-flash').toFixed(4), '0.0015')
 })
 
 test('treats a dated model alias as the model it dates', () => {
@@ -39,18 +53,18 @@ test('an unknown model still resolves to a number rather than NaN', () => {
 })
 
 test('prices every configured OpenRouter tier at the rates OpenRouter publishes', () => {
-    // kimi-k3 (flagship): $0.20 / $16.00 per million
-    assert.equal(costFor('moonshotai/kimi-k3').toFixed(6), '0.016200')
-    // qwen3.8-2.4t-a95b (balanced): $2.00 / $6.00
-    assert.equal(costFor('qwen/qwen3.8-2.4t-a95b').toFixed(6), '0.008000')
+    // kimi-k3.1-pro (flagship): $0.21 / $8.10 per million
+    assert.equal(costFor('moonshotai/kimi-k3.1-pro').toFixed(6), '0.008310')
+    // qwen4-max (balanced): $1.43 / $4.28
+    assert.equal(costFor('qwen/qwen4-max').toFixed(6), '0.005710')
     // minimax-m3.1-flash (value): $0.15 / $0.60
     assert.equal(costFor('minimax/minimax-m3.1-flash').toFixed(6), '0.000750')
 })
 
 test('the OpenRouter ladder costs more as the tier gets stronger', () => {
     const value = costFor('minimax/minimax-m3.1-flash')
-    const balanced = costFor('qwen/qwen3.8-2.4t-a95b')
-    const flagship = costFor('moonshotai/kimi-k3')
+    const balanced = costFor('qwen/qwen4-max')
+    const flagship = costFor('moonshotai/kimi-k3.1-pro')
     assert.ok(value < balanced, 'value must be cheaper than balanced')
     assert.ok(balanced < flagship, 'balanced must be cheaper than flagship')
 })
@@ -80,11 +94,11 @@ test('prices provider tokens locally when the host reports no charge', () => {
     const usage = __testOnly.buildReportUsage({
         sourceNotes: SOURCE_NOTES,
         reportMarkdown: REPORT,
-        model: 'gpt-5.6-sol',
+        model: 'gpt-6.2-sol',
         providerUsage: { inputTokens: 1000, outputTokens: 1000, totalTokens: 2000, costUsd: null },
     })
 
     assert.equal(usage.source, 'provider-usage')
-    // gpt-5.6-sol: $4 in / $20 out per million.
-    assert.equal(usage.estimatedCostUsd.toFixed(4), '0.0240')
+    // gpt-6.2-sol: $2 in / $10 out per million.
+    assert.equal(usage.estimatedCostUsd.toFixed(4), '0.0120')
 })

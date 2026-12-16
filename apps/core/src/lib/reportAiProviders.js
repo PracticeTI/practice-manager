@@ -42,38 +42,38 @@ export const REPORT_AI_PROVIDER_META = Object.fromEntries(
     ])
 )
 
-// Verified against GET /v1/models and exercised with the FCA analyst's JSON-mode request on
-// 2026-09-29. Two traps worth remembering:
-//   * The `-pro` ids the API lists are NOT chat models - `gpt-5.5-pro` answers 404 on
-//     `/v1/chat/completions`, so a `-pro` model must never be set here.
-//   * The previous `balanced` value, `gpt-5.5-mini`, does not exist at all. It only went unnoticed
-//     because the stored catalog in system_settings overrides this table.
-// Claude was verified against GET /v1/models (14 chat models) on 2026-10-21. The Gemini and
-// DeepSeek rows are unverified: no matching API key is set in this environment.
+// Verified against the providers' official model and pricing pages on 2026-12-16:
+//   * OpenAI: gpt-6.3-astra (flagship), gpt-6.2-sol (balanced), gpt-6-luna (value).
+//   * Claude: claude-fable-5-2 (flagship), claude-sonnet-5-5 (balanced), claude-haiku-5-5 (value).
+//   * Gemini: gemini-4-carbon (flagship), gemini-4-hydrogen (balanced), gemini-3.5-flash-lite (value).
+//   * DeepSeek: deepseek-v4-pro (flagship), deepseek-flash (balanced/value).
+//   * OpenRouter: moonshotai/kimi-k3.1-pro, qwen/qwen4-max, minimax/minimax-m3.1-flash.
+// The `-pro` ids OpenAI lists (for example `gpt-5.5-pro`) are NOT chat models - they answer 404
+// on `/v1/chat/completions`, so a `-pro` model must never be set here.
 export const DEFAULT_REPORT_AI_PROVIDER_MODELS = {
     [REPORT_AI_PROVIDER_OPENAI]: {
-        [REPORT_AI_TIER_FLAGSHIP]: 'gpt-5.6-sol',
-        [REPORT_AI_TIER_BALANCED]: 'gpt-5.4-mini',
-        [REPORT_AI_TIER_VALUE]: 'gpt-5.4-nano',
+        [REPORT_AI_TIER_FLAGSHIP]: 'gpt-6.3-astra',
+        [REPORT_AI_TIER_BALANCED]: 'gpt-6.2-sol',
+        [REPORT_AI_TIER_VALUE]: 'gpt-6-luna',
     },
     [REPORT_AI_PROVIDER_CLAUDE]: {
-        [REPORT_AI_TIER_FLAGSHIP]: 'claude-opus-5-5',
+        [REPORT_AI_TIER_FLAGSHIP]: 'claude-fable-5-2',
         [REPORT_AI_TIER_BALANCED]: 'claude-sonnet-5-5',
         [REPORT_AI_TIER_VALUE]: 'claude-haiku-5-5',
     },
     [REPORT_AI_PROVIDER_GEMINI]: {
-        [REPORT_AI_TIER_FLAGSHIP]: 'gemini-2.5-pro',
-        [REPORT_AI_TIER_BALANCED]: 'gemini-2.5-flash',
-        [REPORT_AI_TIER_VALUE]: 'gemini-2.0-flash-lite',
+        [REPORT_AI_TIER_FLAGSHIP]: 'gemini-4-carbon',
+        [REPORT_AI_TIER_BALANCED]: 'gemini-4-hydrogen',
+        [REPORT_AI_TIER_VALUE]: 'gemini-3.5-flash-lite',
     },
     [REPORT_AI_PROVIDER_DEEPSEEK]: {
-        [REPORT_AI_TIER_FLAGSHIP]: 'deepseek-reasoner',
-        [REPORT_AI_TIER_BALANCED]: 'deepseek-chat',
-        [REPORT_AI_TIER_VALUE]: 'deepseek-chat',
+        [REPORT_AI_TIER_FLAGSHIP]: 'deepseek-v4-pro',
+        [REPORT_AI_TIER_BALANCED]: 'deepseek-flash',
+        [REPORT_AI_TIER_VALUE]: 'deepseek-flash',
     },
     [REPORT_AI_PROVIDER_OPENROUTER]: {
-        [REPORT_AI_TIER_FLAGSHIP]: 'moonshotai/kimi-k3',
-        [REPORT_AI_TIER_BALANCED]: 'qwen/qwen3.8-2.4t-a95b',
+        [REPORT_AI_TIER_FLAGSHIP]: 'moonshotai/kimi-k3.1-pro',
+        [REPORT_AI_TIER_BALANCED]: 'qwen/qwen4-max',
         [REPORT_AI_TIER_VALUE]: 'minimax/minimax-m3.1-flash',
     },
 }

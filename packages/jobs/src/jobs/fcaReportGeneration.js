@@ -1693,7 +1693,7 @@ async function generateSectionWithModel({
 
     const result = await requestChatCompletion({
         provider,
-        model: model || process.env.REPORT_WORKER_AI_MODEL || 'gpt-5-mini',
+        model: model || process.env.REPORT_WORKER_AI_MODEL || 'gpt-6.2-sol',
         baseUrl,
         apiKey,
         system: systemPrompt,

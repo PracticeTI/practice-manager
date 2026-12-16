@@ -220,7 +220,7 @@ function makeDefaultSettings(domainKey, overrides = {}) {
         billingCurrency: 'AUD',
         searchProvider: 'brave',
         aiVendor: 'openai',
-        aiModel: 'gpt-4.1-mini',
+        aiModel: getAiProviderDefaultModel('openai'),
         aiFeaturePresets: normalizeDomainAiFeaturePresets(DEFAULT_DOMAIN_AI_FEATURE_PRESETS),
         aiApiKey: '',
         aiApiKeyMasked: '',
@@ -2367,7 +2367,7 @@ export default function DomainSettingsPage() {
                                                 <span className="text-xs font-medium text-gray-700">AI Model</span>
                                                 <span className="block text-xs text-gray-500">Custom model for every AI feature</span>
                                                 <input type="text" value={activeSettings.aiModel} onChange={(e) => updateField('aiModel', e.target.value)}
-                                                    className="mt-1 w-full px-3 py-2 text-sm border border-gray-300 rounded-md" placeholder="gpt-4.1-mini" />
+                                                    className="mt-1 w-full px-3 py-2 text-sm border border-gray-300 rounded-md" placeholder={getAiProviderDefaultModel('openai')} />
                                             </label>
                                         </>
                                     )}

@@ -9,7 +9,7 @@ import { transcribeAudio } from '@/lib/ai/transcribe'
 import { AI_SERVICE_TRANSCRIPTION } from '@/lib/ai/services'
 import { readAiServiceSelection } from '@/lib/ai/serviceSettings'
 
-const DEFAULT_TRANSCRIPTION_MODEL = process.env.OPENAI_TRANSCRIPTION_MODEL || 'gpt-4o-mini-transcribe'
+const DEFAULT_TRANSCRIPTION_MODEL = process.env.OPENAI_TRANSCRIPTION_MODEL || 'gpt-transcribe'
 
 function parseInteger(rawValue) {
     const parsed = Number.parseInt(String(rawValue || ''), 10)

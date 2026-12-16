@@ -70,6 +70,16 @@ test('models default per service', () => {
     assert.match(settings.transcription.model, /transcribe|whisper/)
 })
 
+test('unconfigured services default to the current provider model', () => {
+    const settings = normalizeAiServiceSettings({})
+    const openaiOption = getServiceProviderOptions(AI_SERVICE_CHAT).find((option) => option.id === 'openai')
+
+    assert.equal(settings.chat.provider, 'openai')
+    assert.equal(settings.chat.model, openaiOption.defaultModel)
+    assert.equal(settings.chat.model, 'gpt-6.2-sol')
+    assert.equal(settings.transcription.model, 'gpt-transcribe')
+})
+
 test('an explicit model is kept', () => {
     const settings = normalizeAiServiceSettings({
         transcription: { provider: 'openai', model: 'whisper-1' },
@@ -88,6 +98,6 @@ test('provider options expose only capable providers with models', () => {
     }
 
     const openRouter = getServiceProviderOptions(AI_SERVICE_CHAT).find((option) => option.id === 'openrouter')
-    assert.equal(openRouter.defaultModel, 'minimax/minimax-m3.1-flash')
+    assert.equal(openRouter.defaultModel, 'minimax/minimax-m4')
     assert.deepEqual(openRouter.models, [])
 })

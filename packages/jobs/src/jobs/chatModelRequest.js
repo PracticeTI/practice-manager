@@ -20,7 +20,7 @@ const DEFAULT_REQUEST_TIMEOUT_MS = 300000
 
 /**
  * OpenRouter normalises per-vendor reasoning controls behind one `reasoning` object. Its models
- * default to their strongest setting - `moonshotai/kimi-k3` reports `default_effort: "max"` - which
+ * default to their strongest setting - `moonshotai/kimi-k3.1-pro` reports `default_effort: "max"` - which
  * is far more thinking than drafting a report section needs.
  */
 const DEFAULT_OPENROUTER_REASONING_EFFORT = 'low'
@@ -103,7 +103,7 @@ export function resolveChatBaseUrl({ provider, model, baseUrl } = {}) {
 }
 
 export function supportsCustomTemperature(model) {
-    return !/^(gpt-5|o[13-9])/i.test(String(model || '').trim())
+    return !/^(gpt-5|gpt-6|o[13-9])/i.test(String(model || '').trim())
 }
 
 /**

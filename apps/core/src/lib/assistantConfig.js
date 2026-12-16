@@ -12,6 +12,7 @@
 
 import { DEFAULT_DOMAIN_DEFINITIONS } from '@/lib/domainSettings'
 import { normalizePracticeType } from '@/lib/practiceTypes'
+import { getAiProviderDefaultModel } from '@/lib/ai/providers'
 
 export const ASSISTANT_PROVIDER_OPTIONS = [
     { id: 'google-vertex', label: 'Google Vertex AI (Gemini)' },
@@ -24,23 +25,23 @@ export const ASSISTANT_PROVIDER_OPTIONS = [
 
 export const ASSISTANT_PROVIDER_DEFAULTS = {
     'google-vertex': {
-        model: 'gemini-2.5-flash',
+        model: getAiProviderDefaultModel('gemini'),
         location: 'us-central1',
     },
     google: {
-        model: 'gemini-2.5-flash',
+        model: getAiProviderDefaultModel('gemini'),
     },
     openai: {
-        model: 'gpt-4.1-mini',
+        model: getAiProviderDefaultModel('openai'),
     },
     claude: {
-        model: 'claude-sonnet-5-5',
+        model: getAiProviderDefaultModel('claude'),
     },
     deepseek: {
-        model: 'deepseek-chat',
+        model: getAiProviderDefaultModel('deepseek'),
     },
     openrouter: {
-        model: 'openai/gpt-4o-mini',
+        model: getAiProviderDefaultModel('openrouter'),
     },
 }
 

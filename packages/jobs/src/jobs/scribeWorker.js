@@ -518,7 +518,7 @@ function buildEvidenceUserInstructions(style) {
 }
 
 function supportsCustomTemperature(model) {
-    return !/^(gpt-5|o[13-9])/i.test(String(model || '').trim())
+    return !/^(gpt-5|gpt-6|o[13-9])/i.test(String(model || '').trim())
 }
 
 function normalizeLlmEvidenceFacts(parsed) {
@@ -597,7 +597,7 @@ async function generateTranscriptEvidenceWithOpenAi({
         return null
     }
 
-    const resolvedModel = String(model || '').trim() || process.env.REPORT_WORKER_AI_MODEL || 'gpt-4.1-mini'
+    const resolvedModel = String(model || '').trim() || process.env.REPORT_WORKER_AI_MODEL || 'gpt-6.2-sol'
     const systemPrompt = [
         EVIDENCE_SYSTEM_PROMPT_BASE,
         style === OTF10_SCRIBE_SUMMARY_STYLE ? OTF10_SYSTEM_PROMPT_FOCUS : null,
@@ -1640,7 +1640,7 @@ async function generateAssessmentDraft({
     const resolvedApiKey = resolveChatApiKey({ provider: normalizedProvider, model, apiKey })
     if (!resolvedApiKey || isUnsupportedChatProvider(normalizedProvider)) return ''
 
-    const resolvedModel = String(model || '').trim() || process.env.REPORT_WORKER_AI_MODEL || 'gpt-4.1-mini'
+    const resolvedModel = String(model || '').trim() || process.env.REPORT_WORKER_AI_MODEL || 'gpt-6.2-sol'
     const systemPrompt = [
         'You are an occupational therapist preparing a draft standardised assessment for clinician review.',
         'Use only explicit evidence from the transcript. Never invent scores, observations, diagnoses, or assistance levels.',

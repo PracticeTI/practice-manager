@@ -1,14 +1,22 @@
 import { getSystemStateValue } from '@/lib/systemState'
 import { isModelCompatibleWithProvider } from '@/lib/ai/providers'
 
-export const FALLBACK_OPENAI_MODEL = 'gpt-5.6-sol'
+export const FALLBACK_OPENAI_MODEL = 'gpt-6.2-sol'
 
 // Display order for the live `/v1/models` list. Newest first.
 //
-// Every id here was confirmed chat-capable via `/v1/chat/completions` on 2026-09-29. The `-pro`
-// ids the API returns (`gpt-5.5-pro`, `gpt-5.4-pro`, `gpt-5.2-pro`, `gpt-5-pro`, `o1-pro`) are
-// deliberately absent: they are not chat models and 404 on that endpoint.
+// Verified against the OpenAI models and pricing pages on 2026-12-16. The `-pro` ids the API
+// returns (`gpt-5.5-pro`, `gpt-5.4-pro`, `gpt-5.2-pro`, `gpt-5-pro`, `o1-pro`) are deliberately
+// absent: they are not chat models and 404 on `/v1/chat/completions`.
 export const PREFERRED_OPENAI_MODELS = [
+    'gpt-6.3-astra',
+    'gpt-6.2-sol',
+    'gpt-6.1-terra',
+    'gpt-6-luna',
+    'gpt-6.2-astra',
+    'gpt-6.1-sol',
+    'gpt-6-astra',
+    'gpt-6-sol',
     'gpt-5.6-sol',
     'gpt-5.6-terra',
     'gpt-5.6-luna',
