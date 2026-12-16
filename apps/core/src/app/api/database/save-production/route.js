@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server'
 import { getDatabaseConnection } from '@/lib/database'
-import { upsertContent, createRelationship, findContentBySlug, slugify } from '@/lib/contentRelationships'
+import { upsertContent, slugify } from '@/lib/contentRelationships'
 
 /**
  * Detect database type from environment variables
@@ -21,7 +21,7 @@ function detectDatabaseType() {
 export async function POST(request) {
   try {
     const body = await request.json()
-    const { title, name, description, sources, date, neighborhood, search_query, actor1, actor2, actor3, company } = body
+    const { title, name, description, sources, date, neighborhood, search_query } = body
 
     const productionName = name || title
     if (!productionName) {
@@ -76,43 +76,6 @@ export async function POST(request) {
     })
 
     console.log('Production saved with ID:', productionId)
-
-    // Handle actors if provided (create relationships)
-    const actors = [actor1, actor2, actor3].filter(Boolean)
-    for (let i = 0; i < actors.length; i++) {
-      const actorName = actors[i]
-
-      // Check if actor exists, if not create
-      let actor = await findContentBySlug(connection, normalizedDbType, 'actor', actorName)
-      if (!actor) {
-        const actorId = await upsertContent(connection, normalizedDbType, {
-          type: 'actor',
-          name: actorName,
-          status: 'draft',
-          metadata: { imported_at: new Date().toISOString() }
-        })
-        actor = { id: actorId }
-      }
-
-      // Create relationship
-      await createRelationship(connection, normalizedDbType, productionId, actor.id, 'cast', { position: i + 1, role: actorName })
-    }
-
-    // Handle company if provided
-    if (company) {
-      let companyObj = await findContentBySlug(connection, normalizedDbType, 'company', company)
-      if (!companyObj) {
-        const companyId = await upsertContent(connection, normalizedDbType, {
-          type: 'company',
-          name: company,
-          status: 'draft',
-          metadata: { imported_at: new Date().toISOString() }
-        })
-        companyObj = { id: companyId }
-      }
-
-      await createRelationship(connection, normalizedDbType, productionId, companyObj.id, 'production_company', { position: 1 })
-    }
 
     // Close connection
     await connection.end()

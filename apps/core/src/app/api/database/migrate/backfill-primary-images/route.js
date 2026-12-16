@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server'
 import { detectDatabaseType, getDatabaseConnection } from '@/lib/database'
-import { createRelationship, slugify } from '@/lib/contentRelationships'
+import { slugify } from '@/lib/contentRelationships'
 import { normalizeMetadata, safeJsonParse } from '@/lib/contentNode'
 import { requireOperatorAuth } from '@/lib/operatorRouteAuth'
 
@@ -16,10 +16,10 @@ function buildImageSlug(imageUrl, fallback) {
   }
 }
 
-async function relationshipExists(conn, sourceId) {
+async function imageNodeExists(conn, slug) {
   const result = await conn.query(
-    'SELECT 1 FROM content_relationships WHERE source_id = $1 AND relationship_type = $2 LIMIT 1',
-    [sourceId, 'primary_image']
+    "SELECT 1 FROM content WHERE type = 'image' AND slug = $1 LIMIT 1",
+    [slug]
   )
   return result.rows.length > 0
 }
@@ -60,7 +60,7 @@ async function createImageNode(conn, payload) {
 
 /**
  * POST /api/database/migrate/backfill-primary-images
- * Backfill image nodes and primary_image relationships from legacy image_url
+ * Backfill image nodes from legacy image_url
  */
 export async function POST(request) {
     const auth = await requireOperatorAuth(request)
@@ -89,19 +89,17 @@ export async function POST(request) {
     const rows = result.rows
 
     let created = 0
-    let linked = 0
     const skipped = []
 
     for (const row of rows || []) {
-      const hasRel = await relationshipExists(connection, row.id)
-      if (hasRel) {
-        skipped.push(row.id)
-        continue
-      }
-
       const baseTitle = row.title || row.name || 'Image'
       const slugBase = buildImageSlug(row.image_url, baseTitle)
       const slug = `${slugBase}-${row.id}`
+
+      if (await imageNodeExists(connection, slug)) {
+        skipped.push(row.id)
+        continue
+      }
 
       const legacyMetadata = safeJsonParse(row.metadata, {})
       const imageMetadata = normalizeMetadata({
@@ -123,7 +121,7 @@ export async function POST(request) {
       }
 
       if (!dryRun) {
-        const imageId = await createImageNode(connection, {
+        await createImageNode(connection, {
           type: 'image',
           subtype: 'photo',
           slug,
@@ -134,19 +132,15 @@ export async function POST(request) {
           metadata: imageMetadata,
           attributes: imageAttributes
         })
-
-        await createRelationship(connection, dbType, row.id, imageId, 'primary_image', { position: 1 })
       }
 
       created += 1
-      linked += 1
     }
 
     return NextResponse.json({
       success: true,
       dryRun,
       created,
-      linked,
       skipped
     })
   } catch (error) {

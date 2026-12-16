@@ -25,8 +25,6 @@
     "snapshot:weekly:install": "./scripts/install-weekly-snapshot-launchd.sh",
     "snapshot:weekly:status": "./scripts/weekly-snapshot-status.sh",
     "snapshot:weekly:uninstall": "./scripts/uninstall-weekly-snapshot-launchd.sh",
-    "backfill:company-logos:dry": "node scripts/backfill-company-logo-image-id.mjs",
-    "backfill:company-logos": "node scripts/backfill-company-logo-image-id.mjs --apply",
     "migrate:hero-thumbnails:dry": "node scripts/migrate-hero-thumbnail-storage.mjs",
     "migrate:hero-thumbnails": "node scripts/migrate-hero-thumbnail-storage.mjs --apply",
     "migrate:billing-schema": "node scripts/migrate-billing-table-schema.mjs",

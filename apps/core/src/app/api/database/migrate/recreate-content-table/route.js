@@ -6,7 +6,7 @@ import { DEFAULT_CONTENT_DOMAIN } from '@/lib/domainMode'
 /**
  * POST /api/database/migrate/recreate-content-table
  * Recreate content table with subtype column placed after type.
- * Preserves data and content_relationships.
+ * Preserves data.
  */
 export async function POST(request) {
     const auth = await requireOperatorAuth(request)
@@ -42,14 +42,6 @@ export async function POST(request) {
       ['public', tableName]
     )
     return result.rows.map(row => row.column_name)
-  }
-
-  const tableExists = async (tableName) => {
-    const result = await conn.query(
-      'SELECT 1 FROM information_schema.tables WHERE table_schema = $1 AND table_name = $2',
-      ['public', tableName]
-    )
-    return result.rows.length > 0
   }
 
   const buildSlugExpression = (existingColumns) => {
@@ -145,33 +137,8 @@ export async function POST(request) {
       await conn.query(`INSERT INTO content_new (${columns.map(quoteColumn).join(', ')}) SELECT ${selects.join(', ')} FROM content`)
     }
 
-    const relationshipsExist = await tableExists('content_relationships')
-    if (relationshipsExist) {
-      await conn.query(`CREATE TABLE content_relationships_new (
-        id SERIAL PRIMARY KEY,
-        source_id INTEGER NOT NULL REFERENCES content_new(id) ON DELETE CASCADE,
-        target_id INTEGER NOT NULL REFERENCES content_new(id) ON DELETE CASCADE,
-        relationship_type VARCHAR(50) NOT NULL,
-        role VARCHAR(255),
-        position INTEGER,
-        created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
-        UNIQUE(source_id, target_id, relationship_type)
-      )`)
-
-      await conn.query(`INSERT INTO content_relationships_new (
-        id, source_id, target_id, relationship_type, role, position, created_at
-      )
-      SELECT id, source_id, target_id, relationship_type, role, position, created_at
-      FROM content_relationships`)
-
-      await conn.query('DROP TABLE content_relationships')
-    }
-
     await conn.query('DROP TABLE content')
     await conn.query('ALTER TABLE content_new RENAME TO content')
-    if (relationshipsExist) {
-      await conn.query('ALTER TABLE content_relationships_new RENAME TO content_relationships')
-    }
 
     await conn.query('CREATE INDEX IF NOT EXISTS content_subtype_idx ON content(subtype)')
     await conn.query('CREATE INDEX IF NOT EXISTS content_type_idx ON content(type)')
@@ -183,20 +150,9 @@ export async function POST(request) {
     await conn.query('CREATE INDEX IF NOT EXISTS content_verified_idx ON content(verified)')
     await conn.query('CREATE INDEX IF NOT EXISTS content_published_at_idx ON content(published_at)')
 
-    if (relationshipsExist) {
-      await conn.query('CREATE INDEX IF NOT EXISTS content_rel_source_idx ON content_relationships(source_id)')
-      await conn.query('CREATE INDEX IF NOT EXISTS content_rel_target_idx ON content_relationships(target_id)')
-      await conn.query('CREATE INDEX IF NOT EXISTS content_rel_type_idx ON content_relationships(relationship_type)')
-    }
-
     await conn.query(
       "SELECT setval(pg_get_serial_sequence('content','id'), COALESCE((SELECT MAX(id) FROM content), 1))"
     )
-    if (relationshipsExist) {
-      await conn.query(
-        "SELECT setval(pg_get_serial_sequence('content_relationships','id'), COALESCE((SELECT MAX(id) FROM content_relationships), 1))"
-      )
-    }
 
     await conn.query('COMMIT')
 

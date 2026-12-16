@@ -19,7 +19,7 @@ export async function POST(request) {
 
     const results = {
       dryRun,
-      productions: { migrated: 0, relationships: 0 },
+      productions: { migrated: 0 },
       actors: { migrated: 0 },
       companies: { migrated: 0 },
       posts: { migrated: 0 },
@@ -27,16 +27,6 @@ export async function POST(request) {
     }
 
     console.log(`Starting migration (dry run: ${dryRun})...`)
-
-    // Helper function to slugify
-    function slugify(str) {
-      return str
-        .toLowerCase()
-        .trim()
-        .replace(/[^\w\s-]/g, '')
-        .replace(/[\s_-]+/g, '-')
-        .replace(/^-+|-+$/g, '')
-    }
 
     // 1. Migrate actors
     console.log('Migrating actors...')
@@ -193,7 +183,7 @@ export async function POST(request) {
       results.errors.push(`Posts: ${error.message}`)
     }
 
-    // 4. Migrate productions and create relationships
+    // 4. Migrate productions
     console.log('Migrating productions...')
     try {
       const productionRows = (await conn.query('SELECT * FROM content_productions')).rows
@@ -226,10 +216,8 @@ export async function POST(request) {
           updated_at: production.updated_at
         }
 
-        let productionId = null
-
         if (!dryRun) {
-          const result = await conn.query(`
+          await conn.query(`
             INSERT INTO content (type, slug, title, summary, body, status, published_at, image_url,
               external_id, language, country, date_primary, runtime_minutes, rating, borough, neighborhood, area,
               tags, attributes, metadata, verified, test, created_at, updated_at)
@@ -240,7 +228,6 @@ export async function POST(request) {
               body = EXCLUDED.body,
               status = EXCLUDED.status,
               updated_at = EXCLUDED.updated_at
-            RETURNING id
           `, [
             insertData.type, insertData.slug, insertData.title, insertData.summary,
             insertData.body, insertData.status, insertData.published_at, insertData.image_url,
@@ -249,52 +236,11 @@ export async function POST(request) {
             insertData.area, insertData.tags, insertData.attributes, insertData.metadata,
             insertData.verified, insertData.test, insertData.created_at, insertData.updated_at
           ])
-          productionId = result.rows[0].id
-
-          // Create actor relationships
-          const actors = [production.actor1, production.actor2, production.actor3].filter(Boolean)
-          for (let i = 0; i < actors.length; i++) {
-            const actorName = actors[i]
-            const actorSlug = slugify(actorName)
-
-            // Find actor ID
-            const actorQuery = await conn.query('SELECT id FROM content WHERE type = $1 AND slug = $2', ['actor', actorSlug])
-
-            const actorId = actorQuery.rows[0]?.id
-
-            if (actorId) {
-              // Create relationship
-              await conn.query(`
-                INSERT INTO content_relationships (source_id, target_id, relationship_type, position)
-                VALUES ($1, $2, $3, $4)
-                ON CONFLICT (source_id, target_id, relationship_type) DO NOTHING
-              `, [productionId, actorId, 'cast', i + 1])
-              results.productions.relationships++
-            }
-          }
-
-          // Create company relationship
-          if (production.company) {
-            const companySlug = slugify(production.company)
-
-            const companyQuery = await conn.query('SELECT id FROM content WHERE type = $1 AND slug = $2', ['company', companySlug])
-
-            const companyId = companyQuery.rows[0]?.id
-
-            if (companyId) {
-              await conn.query(`
-                INSERT INTO content_relationships (source_id, target_id, relationship_type)
-                VALUES ($1, $2, $3)
-                ON CONFLICT (source_id, target_id, relationship_type) DO NOTHING
-              `, [productionId, companyId, 'production_company'])
-              results.productions.relationships++
-            }
-          }
         }
 
         results.productions.migrated++
       }
-      console.log(`Migrated ${results.productions.migrated} productions with ${results.productions.relationships} relationships`)
+      console.log(`Migrated ${results.productions.migrated} productions`)
     } catch (error) {
       console.error('Error migrating productions:', error)
       results.errors.push(`Productions: ${error.message}`)
