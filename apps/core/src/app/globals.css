@@ -58,6 +58,23 @@ select:focus {
   @apply outline-none border-gray-400 ring-1 ring-gray-400;
 }
 
+/* /code source browser: the base input rule above is unlayered and would override
+   the filter's utility padding, leaving the caret on top of the leading icon. */
+input.code-tree-filter {
+  padding: 0.375rem 0.5rem 0.375rem 2.25rem;
+  border-color: #d1d9e0;
+  border-radius: 0.375rem;
+  background-color: #fff;
+  color: #1f2328;
+  font-size: 13px;
+}
+
+input.code-tree-filter:focus {
+  border-color: #0969da;
+  outline: none;
+  box-shadow: 0 0 0 2px rgb(9 105 218 / 0.2);
+}
+
 /* Minimal cards and containers */
 .card {
   @apply border border-gray-200 rounded bg-white;

@@ -203,7 +203,7 @@ export default function CodeTree({ files, activePath = '' }) {
             type="search"
             value={query}
             onChange={(event) => setQuery(event.target.value)}
-            className="w-full rounded-md border border-[#d1d9e0] bg-white py-1.5 pl-9 pr-2 text-[13px] text-[#1f2328] focus:border-[#0969da] focus:outline-none focus:ring-2 focus:ring-[#0969da]/20"
+            className="code-tree-filter w-full"
           />
         </label>
       </div>

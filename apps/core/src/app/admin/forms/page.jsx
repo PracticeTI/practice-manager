@@ -359,8 +359,7 @@ function FormsPageContent() {
                             <h1 className="text-2xl font-bold text-gray-900">Forms</h1>
                             <p className="mt-1 text-sm text-gray-600">
                                 Submitted intake forms, whether filled in through the native intake form or imported from the
-                                practice management system. Either way the matching patient&apos;s Intake Data is filled with
-                                any answers it does not already have.
+                                practice management system.
                             </p>
                         </div>
                         <div className="flex items-center gap-2">
