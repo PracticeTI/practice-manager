@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 
-import { normalizeAudioInput } from '../src/lib/ai/transcribe.js'
+import { normalizeAudioInput, transcribeAudio } from '../src/lib/ai/transcribe.js'
 
 test('audio already in an SDK-accepted shape is passed through', async () => {
     const bytes = new Uint8Array([1, 2, 3])
@@ -28,4 +28,61 @@ test('an uploaded File or Blob becomes raw bytes', async () => {
 test('missing audio is left for the caller to reject', async () => {
     assert.equal(await normalizeAudioInput(null), null)
     assert.equal(await normalizeAudioInput(undefined), undefined)
+})
+
+test('OpenRouter transcription sends multipart audio to its STT endpoint', async () => {
+    const savedEnv = {
+        OPENROUTER_API_KEY: process.env.OPENROUTER_API_KEY,
+        OPENROUTER_BASE_URL: process.env.OPENROUTER_BASE_URL,
+        OPENROUTER_MODEL: process.env.OPENROUTER_MODEL,
+    }
+    const originalFetch = globalThis.fetch
+    const requests = []
+
+    process.env.OPENROUTER_API_KEY = 'or-test-key'
+    delete process.env.OPENROUTER_BASE_URL
+    delete process.env.OPENROUTER_MODEL
+
+    globalThis.fetch = async (url, init) => {
+        requests.push({ url: String(url), init })
+        return new Response(JSON.stringify({ text: '  hello there  ' }), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+        })
+    }
+
+    try {
+        const result = await transcribeAudio({
+            audio: new Uint8Array([1, 2, 3, 4]),
+            mimeType: 'audio/wav',
+            language: 'en',
+            provider: 'openrouter',
+            model: 'openai/whisper-large-v3',
+        })
+
+        assert.equal(result.ok, true)
+        assert.equal(result.text, 'hello there')
+        assert.equal(result.provider, 'openrouter')
+        assert.equal(result.model, 'openai/whisper-large-v3')
+        assert.equal(requests.length, 1)
+
+        const [{ url, init }] = requests
+        assert.equal(url, 'https://openrouter.ai/api/v1/audio/transcriptions')
+        assert.equal(init.method, 'POST')
+        assert.ok(init.body instanceof FormData)
+        assert.equal(init.body.get('model'), 'openai/whisper-large-v3')
+        assert.equal(init.body.get('language'), 'en')
+        assert.ok(init.body.get('file'), 'audio file was not attached')
+
+        const authorization = typeof init.headers?.get === 'function'
+            ? init.headers.get('authorization')
+            : (init.headers?.Authorization || init.headers?.authorization)
+        assert.equal(authorization, 'Bearer or-test-key')
+    } finally {
+        globalThis.fetch = originalFetch
+        for (const [key, value] of Object.entries(savedEnv)) {
+            if (value === undefined) delete process.env[key]
+            else process.env[key] = value
+        }
+    }
 })

@@ -2060,7 +2060,7 @@ export default function BackendPage() {
                                 <option key={option.id} value={option.id}>{option.label}</option>
                               ))}
                             </select>
-                            {selected === 'openrouter' ? (
+                            {selected === 'openrouter' && !(selectedOption?.models?.length > 0) ? (
                               <input
                                 list="openrouter-model-options"
                                 value={openRouterModelDrafts[modelDraftKey] ?? selectedModel}

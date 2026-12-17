@@ -147,7 +147,8 @@ test('OpenRouter resolves its key, model and OpenAI-compatible endpoint', () => 
         assert.equal(config.baseUrl, 'https://openrouter.ai/api/v1')
         assert.equal(config.model, 'anthropic/claude-sonnet-4')
         assert.equal(config.modelProviderMismatch, false)
-        assert.equal(config.capabilities.webSearch, false)
+        assert.equal(config.capabilities.webSearch, true)
+        assert.equal(config.capabilities.transcription, true)
     })
 })
 

@@ -310,6 +310,13 @@ dispatches to whichever vendor is configured instead of hardcoding an endpoint.
 | DeepSeek | `DEEPSEEK_API_KEY` | `deepseek-flash` |
 | OpenRouter | `OPENROUTER_API_KEY` | `minimax/minimax-m4` |
 
+OpenAI, Gemini and OpenRouter can cover chat, web search and transcription from one key.
+OpenRouter's transcription catalogue includes hosted and open-weight speech models (for example
+`openai/gpt-transcribe`, `elevenlabs/scribe-v2-medical`, `nvidia/nemotron-3.5-transcribe`,
+`qwen/qwen3-asr-1.7b`). Claude has no transcription, and DeepSeek has neither web search nor
+transcription. Per-service choices live in Admin → Settings → AI services, seeded from
+`AI_WEB_SEARCH_PROVIDER` and `AI_TRANSCRIPTION_PROVIDER`.
+
 Selection order is per-domain setting -> `AI_PROVIDER` -> OpenAI. Model selection is
 per-domain -> provider `*_MODEL` -> `AI_MODEL` -> provider default.
 `GET /api/ai/providers/status` reports which providers have keys, and `?validate=true` probes

@@ -4,6 +4,8 @@ import { detectDatabaseType } from '@/lib/database'
 import { getDomainBoundConnection } from '@/lib/domainScopedConnection'
 import { buildNodeResponse } from '@/lib/contentNode'
 import { generateWebSearch } from '@/lib/ai/webSearch'
+import { AI_SERVICE_WEB_SEARCH } from '@/lib/ai/services'
+import { readAiServiceSelection } from '@/lib/ai/serviceSettings'
 
 export const maxDuration = 60
 
@@ -115,9 +117,12 @@ async function generateIndustryNews(topic) {
     const timeout = setTimeout(() => controller.abort(), 45000)
 
     try {
+        const selection = await readAiServiceSelection(AI_SERVICE_WEB_SEARCH).catch(() => null)
         const result = await generateWebSearch({
             query: prompt,
             system: 'You write concise, practical business-news summaries for a small-business CMS. Use the web search tool and base claims on real current sources.',
+            provider: selection?.provider,
+            model: selection?.model,
             signal: controller.signal,
         })
 

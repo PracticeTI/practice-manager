@@ -1,13 +1,18 @@
 // Audio transcription across providers.
 //
 // The AI SDK exposes a single `transcribe()` call over a provider transcription
-// model, so switching vendors is a factory swap. OpenAI and Gemini offer
-// speech-to-text; Claude and DeepSeek do not, and say so explicitly.
+// model, so switching vendors is a factory swap. OpenAI, Gemini and OpenRouter
+// offer speech-to-text; Claude and DeepSeek do not, and say so explicitly.
 
 import { transcribe } from 'ai'
 import { createOpenAI } from '@ai-sdk/openai'
 import { createGoogleGenerativeAI } from '@ai-sdk/google'
-import { AI_PROVIDER_GEMINI, AI_PROVIDER_OPENAI, getAiProviderMeta } from './providers.js'
+import {
+    AI_PROVIDER_GEMINI,
+    AI_PROVIDER_OPENAI,
+    AI_PROVIDER_OPENROUTER,
+    getAiProviderMeta,
+} from './providers.js'
 import { resolveAiConfig } from './credentials.js'
 import { AI_SERVICE_TRANSCRIPTION, resolveServiceProvider } from './services.js'
 import { recordNonRedactableEgress } from '../privacy/index.js'
@@ -15,7 +20,9 @@ import { recordNonRedactableEgress } from '../privacy/index.js'
 function createTranscriptionModel(config) {
     const { apiKey, baseUrl, model, provider } = config
 
-    if (provider === AI_PROVIDER_OPENAI) {
+    // OpenRouter serves an OpenAI-shaped multipart /audio/transcriptions endpoint,
+    // so the OpenAI transcription adapter can talk to it with its base URL.
+    if (provider === AI_PROVIDER_OPENAI || provider === AI_PROVIDER_OPENROUTER) {
         return createOpenAI({ apiKey, baseURL: baseUrl }).transcription(model)
     }
     if (provider === AI_PROVIDER_GEMINI) {
@@ -114,8 +121,8 @@ export async function transcribeAudio({
         const result = await transcribe({
             model: transcriptionModel,
             audio: await normalizeAudioInput(audio),
-            // Only OpenAI accepts a language hint today; other providers ignore it.
-            ...(language && config.provider === AI_PROVIDER_OPENAI
+            // OpenAI and OpenRouter accept a language hint today; other providers ignore it.
+            ...(language && (config.provider === AI_PROVIDER_OPENAI || config.provider === AI_PROVIDER_OPENROUTER)
                 ? { providerOptions: { openai: { language } } }
                 : {}),
             ...(signal ? { abortSignal: signal } : {}),

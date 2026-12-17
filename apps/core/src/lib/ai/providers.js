@@ -150,12 +150,32 @@ export const AI_PROVIDER_META = {
         baseUrl: 'https://openrouter.ai/api/v1',
         defaultModel: 'minimax/minimax-m4',
         modelOptions: [],
+        transcriptionDefaultModel: 'openai/gpt-transcribe',
+        // A mix of hosted and open-weight speech models so a single OpenRouter
+        // key can cover transcription as well as chat and web search.
+        transcriptionModels: [
+            'openai/gpt-transcribe',
+            'openai/gpt-4o-transcribe',
+            'openai/gpt-4o-mini-transcribe',
+            'x-ai/grok-stt-2.0',
+            'google/gemini-3.5-transcribe',
+            'elevenlabs/scribe-v2-medical',
+            'deepgram/nova-3',
+            // Open source / open weight models
+            'openai/whisper-large-v3',
+            'openai/whisper-large-v3-turbo',
+            'nvidia/nemotron-3.5-transcribe',
+            'nvidia/parakeet-tdt-0.6b-v3',
+            'qwen/qwen3-asr-1.7b',
+            'qwen/qwen3-asr-0.6b',
+            'mistralai/voxtral-mini-transcribe',
+        ],
         capabilities: {
             chat: true,
             streaming: true,
             json: true,
-            webSearch: false,
-            transcription: false,
+            webSearch: true,
+            transcription: true,
         },
     },
 }

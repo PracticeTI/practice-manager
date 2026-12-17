@@ -19,13 +19,14 @@ test('each service only offers providers that support it', () => {
     assert.deepEqual(listServiceProviders(AI_SERVICE_CHAT), AI_PROVIDER_IDS)
 
     // Claude cannot transcribe; DeepSeek can neither search nor transcribe.
-    assert.deepEqual(listServiceProviders(AI_SERVICE_WEB_SEARCH), ['openai', 'claude', 'gemini'])
-    assert.deepEqual(listServiceProviders(AI_SERVICE_TRANSCRIPTION), ['openai', 'gemini'])
+    assert.deepEqual(listServiceProviders(AI_SERVICE_WEB_SEARCH), ['openai', 'claude', 'gemini', 'openrouter'])
+    assert.deepEqual(listServiceProviders(AI_SERVICE_TRANSCRIPTION), ['openai', 'gemini', 'openrouter'])
 
     assert.equal(serviceSupportsProvider(AI_SERVICE_TRANSCRIPTION, 'claude'), false)
     assert.equal(serviceSupportsProvider(AI_SERVICE_WEB_SEARCH, 'deepseek'), false)
     assert.equal(serviceSupportsProvider(AI_SERVICE_CHAT, 'openrouter'), true)
-    assert.equal(serviceSupportsProvider(AI_SERVICE_WEB_SEARCH, 'openrouter'), false)
+    assert.equal(serviceSupportsProvider(AI_SERVICE_WEB_SEARCH, 'openrouter'), true)
+    assert.equal(serviceSupportsProvider(AI_SERVICE_TRANSCRIPTION, 'openrouter'), true)
 })
 
 test('every service has a default provider that can serve it', () => {
@@ -92,7 +93,7 @@ test('an explicit model is kept', () => {
 
 test('provider options expose only capable providers with models', () => {
     const transcriptionOptions = getServiceProviderOptions(AI_SERVICE_TRANSCRIPTION)
-    assert.deepEqual(transcriptionOptions.map((option) => option.id), ['openai', 'gemini'])
+    assert.deepEqual(transcriptionOptions.map((option) => option.id), ['openai', 'gemini', 'openrouter'])
     for (const option of transcriptionOptions) {
         assert.ok(option.models.length > 0, `${option.id} has no transcription models`)
     }
@@ -100,4 +101,31 @@ test('provider options expose only capable providers with models', () => {
     const openRouter = getServiceProviderOptions(AI_SERVICE_CHAT).find((option) => option.id === 'openrouter')
     assert.equal(openRouter.defaultModel, 'minimax/minimax-m4')
     assert.deepEqual(openRouter.models, [])
+})
+
+test('OpenRouter transcription offers hosted and open-weight speech models', () => {
+    const option = getServiceProviderOptions(AI_SERVICE_TRANSCRIPTION)
+        .find((item) => item.id === 'openrouter')
+
+    assert.ok(option, 'OpenRouter is not selectable for transcription')
+    assert.ok(option.models.includes(option.defaultModel), 'default model is missing from the catalogue')
+    // Hosted: OpenAI, ElevenLabs, xAI, Google
+    assert.ok(option.models.includes('openai/gpt-4o-transcribe'))
+    assert.ok(option.models.includes('elevenlabs/scribe-v2-medical'))
+    assert.ok(option.models.includes('google/gemini-3.5-transcribe'))
+    // Open weights: Whisper, NVIDIA, Qwen, Mistral
+    assert.ok(option.models.includes('openai/whisper-large-v3'))
+    assert.ok(option.models.includes('nvidia/nemotron-3.5-transcribe'))
+    assert.ok(option.models.includes('qwen/qwen3-asr-1.7b'))
+    assert.ok(option.models.includes('mistralai/voxtral-mini-transcribe'))
+
+    const settings = normalizeAiServiceSettings({
+        webSearch: { provider: 'openrouter' },
+        transcription: { provider: 'openrouter' },
+    })
+    assert.equal(settings.webSearch.provider, 'openrouter')
+    assert.equal(settings.transcription.provider, 'openrouter')
+    assert.equal(settings.transcription.model, option.defaultModel)
+    assert.equal(resolveServiceProvider(AI_SERVICE_WEB_SEARCH, 'openrouter'), 'openrouter')
+    assert.equal(resolveServiceProvider(AI_SERVICE_TRANSCRIPTION, 'openrouter'), 'openrouter')
 })

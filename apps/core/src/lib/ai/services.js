@@ -1,9 +1,9 @@
 // Per-service provider selection.
 //
 // "Provider-agnostic" for chat is one question; web search and transcription
-// are separate capabilities that no single vendor covers completely. Each has
-// its own configured provider so an installation can, for example, chat on
-// DeepSeek while searching the web with Claude and transcribing with OpenAI.
+// are separate capabilities with differing vendor support. Each has its own
+// configured provider so an installation can, for example, chat on DeepSeek
+// while searching the web with Claude and transcribing with OpenAI.
 //
 // Client-safe: no process.env access, so the admin UI shares this logic.
 

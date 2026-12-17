@@ -11,7 +11,7 @@ const SEARCH_SYSTEM_PROMPT = 'You are a research assistant. Use the web search t
  *
  * Body: { query, provider?, model? }
  * The provider defaults to the configured "Web search" service provider
- * (OpenAI, Claude or Gemini), not necessarily the chat provider.
+ * (OpenAI, Claude, Gemini or OpenRouter), not necessarily the chat provider.
  */
 export async function POST(request) {
   try {
