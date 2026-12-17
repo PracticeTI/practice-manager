@@ -67,6 +67,8 @@ function domainProviderMatches(provider, domainSettings) {
 
 export function resolveAiProviderApiKey(provider, { domainSettings } = {}) {
     const resolved = normalizeAiProvider(provider)
+    const providerKey = normalizeString(domainSettings?.aiProviderApiKeys?.[resolved])
+    if (providerKey) return providerKey
     if (domainProviderMatches(resolved, domainSettings)) {
         const domainKey = normalizeString(domainSettings?.aiApiKey)
         if (domainKey) return domainKey

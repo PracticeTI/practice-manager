@@ -189,6 +189,23 @@ test('a domain key never leaks to a different provider', () => {
     })
 })
 
+test('per-provider domain keys resolve independently of the domain vendor', () => {
+    withCleanEnv(() => {
+        const domainSettings = {
+            aiVendor: 'openai',
+            aiApiKey: 'legacy-openai-key',
+            aiProviderApiKeys: {
+                openai: 'map-openai-key',
+                openrouter: 'map-openrouter-key',
+            },
+        }
+
+        assert.equal(resolveAiProviderApiKey('openai', { domainSettings }), 'map-openai-key')
+        assert.equal(resolveAiProviderApiKey('openrouter', { domainSettings }), 'map-openrouter-key')
+        assert.equal(resolveAiProviderApiKey('claude', { domainSettings }), '')
+    })
+})
+
 test('provider key aliases are accepted', () => {
     withCleanEnv(() => {
         process.env.ANTHROPIC_API_KEY = 'anthropic-key'

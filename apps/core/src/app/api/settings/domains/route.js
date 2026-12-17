@@ -8,8 +8,10 @@ import { normalizeDomainSeoSettings } from '@/lib/domainSettings'
 import { maskApiKey, normalizeAiBaseUrl, normalizeAiModel, normalizeAiVendor } from '@/lib/domainAiConfig'
 import {
     mergeDomainAiFeatureConfigs,
+    mergeDomainAiProviderApiKeys,
     normalizeDomainAiFeaturePresets,
     sanitizeDomainAiFeatureConfigs,
+    sanitizeDomainAiProviderApiKeys,
 } from '@/lib/domainAiFeatures'
 import { normalizeUsageValueSettings } from '@/lib/usageValue'
 import { getAllDomainSettings, getDomainSetting, setDomainSetting } from '@/lib/appSettings'
@@ -36,8 +38,10 @@ function sanitizeDomainForResponse(domainSettings) {
         hasAiApiKey: apiKey.length > 0,
         aiApiKeyMasked: apiKey ? maskApiKey(apiKey) : '',
         aiApiKey: '',
+        aiProviderApiKeyStatus: sanitizeDomainAiProviderApiKeys(source.aiProviderApiKeys),
         aiFeatureConfigs: sanitizeDomainAiFeatureConfigs(source.aiFeatureConfigs),
     }
+    delete response.aiProviderApiKeys
     delete response[LEGACY_WORKER_VISIBILITY_KEY]
     return response
 }
@@ -219,6 +223,10 @@ export async function PATCH(request) {
             aiModel: normalizeAiModel(settings.aiModel, normalizedAiVendor),
             aiFeaturePresets: normalizeDomainAiFeaturePresets(settings.aiFeaturePresets),
             aiFeatureConfigs: nextAiFeatureConfigs,
+            aiProviderApiKeys: mergeDomainAiProviderApiKeys(
+                existingDomainSettings?.aiProviderApiKeys,
+                settings.aiProviderApiKeys
+            ),
             aiBaseUrl: normalizeAiBaseUrl(settings.aiBaseUrl),
             aiApiKey: nextAiApiKey,
             chatEnabled: settings.chatEnabled === true,

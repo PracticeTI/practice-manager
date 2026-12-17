@@ -13,15 +13,18 @@ import {
     resolveAiProviderApiKey,
     resolveAiProviderBaseUrl,
 } from './credentials.js'
+import { listDomainAiFeatureKeyProviders } from '../domainAiFeatures.js'
 
 export function getAiProviderStatuses({ domainSettings } = {}) {
+    const featureKeyProviders = listDomainAiFeatureKeyProviders(domainSettings)
+
     return AI_PROVIDER_IDS.map((provider) => {
         const config = resolveAiConfig({ provider, domainSettings })
         return {
             provider,
             label: config.providerLabel,
             kind: config.kind,
-            configured: config.hasApiKey,
+            configured: config.hasApiKey || featureKeyProviders.includes(provider),
             model: config.model,
             baseUrl: config.baseUrl,
             capabilities: config.capabilities,

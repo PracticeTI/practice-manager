@@ -10,6 +10,7 @@
 // Client-safe: no process.env reads and no server-only imports.
 
 import {
+    AI_PROVIDER_IDS,
     getAiProviderLabel,
     normalizeAiProvider,
 } from './ai/providers.js'
@@ -185,6 +186,75 @@ export function mergeDomainAiFeatureConfigs(incoming, existing) {
 export function isDomainAiFeatureConfigEmpty(config) {
     if (!config || typeof config !== 'object') return true
     return !config.provider && !config.model && !config.baseUrl && !config.apiKey
+}
+
+/**
+ * Domain-level API keys keyed by provider. This lets a domain configure more
+ * than one vendor (for example, OpenAI for chat and OpenRouter for
+ * transcription) without a key being sent to the wrong provider.
+ */
+export function normalizeDomainAiProviderApiKeys(input) {
+    const source = input && typeof input === 'object' ? input : {}
+    const result = {}
+
+    for (const provider of AI_PROVIDER_IDS) {
+        const key = normalizeString(source[provider])
+        if (key) result[provider] = key
+    }
+
+    return result
+}
+
+/** Keep stored provider keys and apply non-empty replacements from `incoming`. */
+export function mergeDomainAiProviderApiKeys(existing, incoming) {
+    const next = { ...normalizeDomainAiProviderApiKeys(existing) }
+    const source = incoming && typeof incoming === 'object' ? incoming : {}
+
+    for (const provider of AI_PROVIDER_IDS) {
+        const key = normalizeString(source[provider])
+        if (key) next[provider] = key
+    }
+
+    return normalizeDomainAiProviderApiKeys(next)
+}
+
+export function sanitizeDomainAiProviderApiKeys(input) {
+    const normalized = normalizeDomainAiProviderApiKeys(input)
+    const result = {}
+
+    for (const provider of AI_PROVIDER_IDS) {
+        result[provider] = {
+            hasApiKey: Boolean(normalized[provider]),
+            apiKeyMasked: maskFeatureApiKey(normalized[provider]),
+        }
+    }
+
+    return result
+}
+
+export function getDomainAiProviderApiKey(domainSettings, provider) {
+    const key = normalizeAiProvider(provider, '')
+    if (!key) return ''
+    return normalizeDomainAiProviderApiKeys(domainSettings?.aiProviderApiKeys)[key] || ''
+}
+
+/**
+ * Providers that have a per-feature API key saved. Used by status checks so a
+ * feature configured from its own menu counts as a configured provider.
+ */
+export function listDomainAiFeatureKeyProviders(domainSettings) {
+    const configs = normalizeDomainAiFeatureConfigs(domainSettings?.aiFeatureConfigs)
+    const fallbackVendor = normalizeAiProvider(domainSettings?.aiVendor, '')
+    const providers = new Set()
+
+    for (const feature of DOMAIN_AI_FEATURE_KEYS) {
+        const config = configs[feature]
+        if (!config.apiKey) continue
+        const provider = config.provider || fallbackVendor
+        if (provider) providers.add(provider)
+    }
+
+    return [...providers]
 }
 
 export function getDomainAiFeatureConfig(domainSettings, feature) {

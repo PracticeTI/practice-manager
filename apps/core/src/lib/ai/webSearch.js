@@ -190,6 +190,7 @@ export async function generateWebSearch({
     system,
     provider,
     model,
+    domainSettings,
     signal,
     maxSteps = DEFAULT_MAX_STEPS,
 } = {}) {
@@ -208,7 +209,7 @@ export async function generateWebSearch({
         }
     }
 
-    const config = resolveAiConfig({ provider: resolvedProvider, model })
+    const config = resolveAiConfig({ provider: resolvedProvider, model, domainSettings })
 
     if (!config.hasApiKey) {
         return {

@@ -8,7 +8,8 @@
 import { getDomainSetting } from '@/lib/appSettings'
 import { readReportConfigForDomain } from '@/lib/reportSettingsStore'
 import { readAiProviderModelCatalog } from '@/lib/aiProviderModelCatalog'
-import { getAiProviderBaseUrl, getAiProviderDefaultModel, getAiProviderLabel } from '@/lib/ai/providers'
+import { getAiProviderBaseUrl, getAiProviderDefaultModel, getAiProviderLabel, normalizeAiProvider } from '@/lib/ai/providers'
+import { getDomainAiProviderApiKey } from '@/lib/domainAiFeatures'
 import {
     DEFAULT_REPORT_AI_PROVIDER_MODELS,
     getReportAiProviderApiKeyAvailability,
@@ -50,6 +51,23 @@ export async function buildReportAiUsagePayload(domain, { feature = DOMAIN_AI_FE
     let model = selected.model
     let baseUrl = selected.baseUrl
     let featureApiKey = ''
+    let domainFallback = false
+
+    // A fresh domain has no reporting settings row, so the domain's guided AI
+    // setup (or AI & Defaults) is the default until reporting settings pick a
+    // provider of their own.
+    const domainProvider = normalizeAiProvider(domainSettings?.aiVendor, '')
+    const hasExplicitReportProvider = Boolean(String(config?.aiProvider || '').trim())
+    if (!hasExplicitReportProvider && domainProvider) {
+        provider = domainProvider
+        modelTier = ''
+        model = String(domainSettings?.aiModel || '').trim()
+            || catalog?.models?.[provider]?.balanced
+            || DEFAULT_REPORT_AI_PROVIDER_MODELS?.[provider]?.balanced
+            || getAiProviderDefaultModel(provider)
+        baseUrl = String(domainSettings?.aiBaseUrl || '').trim() || getAiProviderBaseUrl(provider)
+        domainFallback = true
+    }
 
     const featureConfig = getDomainAiFeatureConfig(domainSettings, feature)
     if (!isDomainAiFeatureConfigEmpty(featureConfig)) {
@@ -68,7 +86,14 @@ export async function buildReportAiUsagePayload(domain, { feature = DOMAIN_AI_FE
         if (featureConfig.apiKey) featureApiKey = featureConfig.apiKey
     }
 
-    const providerLabel = featureConfig.provider ? getAiProviderLabel(provider) : selected.providerLabel
+    const storedDomainKey = getDomainAiProviderApiKey(domainSettings, provider)
+        || (normalizeAiProvider(domainSettings?.aiVendor, '') === provider
+            ? String(domainSettings?.aiApiKey || '').trim()
+            : '')
+    const apiKey = featureApiKey || storedDomainKey
+    const providerLabel = (featureConfig.provider || domainFallback)
+        ? getAiProviderLabel(provider)
+        : selected.providerLabel
 
     return {
         gateway: provider === 'openai' ? 'openai' : 'direct',
@@ -77,7 +102,7 @@ export async function buildReportAiUsagePayload(domain, { feature = DOMAIN_AI_FE
         modelTier,
         model,
         baseUrl,
-        hasApiKey: Boolean(featureApiKey) || providerApiKeyStatus[provider] === true,
-        ...(featureApiKey ? { apiKey: featureApiKey } : {}),
+        hasApiKey: Boolean(apiKey) || providerApiKeyStatus[provider] === true,
+        ...(apiKey ? { apiKey } : {}),
     }
 }

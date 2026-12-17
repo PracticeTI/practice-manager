@@ -6,6 +6,7 @@ import { buildNodeResponse } from '@/lib/contentNode'
 import { generateWebSearch } from '@/lib/ai/webSearch'
 import { AI_SERVICE_WEB_SEARCH } from '@/lib/ai/services'
 import { readAiServiceSelection } from '@/lib/ai/serviceSettings'
+import { getDomainSetting } from '@/lib/appSettings'
 
 export const maxDuration = 60
 
@@ -93,7 +94,7 @@ async function fetchMostRecentIndustryNews(connection, domain, topic) {
     return result.rows[0] || null
 }
 
-async function generateIndustryNews(topic) {
+async function generateIndustryNews(topic, domain) {
     const normalizedTopic = normalizeTopic(topic)
 
     const prompt = [
@@ -118,11 +119,15 @@ async function generateIndustryNews(topic) {
 
     try {
         const selection = await readAiServiceSelection(AI_SERVICE_WEB_SEARCH).catch(() => null)
+        const domainSettings = domain
+            ? await getDomainSetting(domain, 'management').catch(() => null)
+            : null
         const result = await generateWebSearch({
             query: prompt,
             system: 'You write concise, practical business-news summaries for a small-business CMS. Use the web search tool and base claims on real current sources.',
             provider: selection?.provider,
             model: selection?.model,
+            domainSettings,
             signal: controller.signal,
         })
 
@@ -367,7 +372,7 @@ export async function GET(request) {
 
         let generated = null
         if (stale) {
-            generated = await generateIndustryNews(requestedTopic)
+            generated = await generateIndustryNews(requestedTopic, requestedDomain)
         }
 
         if (generated) {

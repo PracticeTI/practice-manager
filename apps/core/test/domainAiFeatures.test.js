@@ -18,14 +18,18 @@ import {
     findDomainAiPresetValue,
     getDomainAiFeatureConfig,
     getDomainAiPresetValue,
+    getDomainAiProviderApiKey,
     isDomainAiFeatureConfigEmpty,
     mergeDomainAiFeatureConfigs,
+    mergeDomainAiProviderApiKeys,
     normalizeDomainAiFeatureConfigs,
     normalizeDomainAiFeaturePresets,
+    normalizeDomainAiProviderApiKeys,
     parseDomainAiPresetValue,
     resolveDomainAiFeaturePreset,
     resolveDomainAiFeatureSelection,
     sanitizeDomainAiFeatureConfigs,
+    sanitizeDomainAiProviderApiKeys,
 } from '../src/lib/domainAiFeatures.js'
 import { DEFAULT_REPORT_AI_PROVIDER_MODELS } from '../src/lib/reportAiProviders.js'
 
@@ -221,4 +225,31 @@ test('assistant providers map onto the catalog provider ids', () => {
     assert.equal(aiProviderToAssistantProvider('gemini'), 'google')
     assert.equal(aiProviderToAssistantProvider('openrouter'), 'openrouter')
     assert.equal(aiProviderToAssistantProvider('mystery'), '')
+})
+
+test('per-provider domain keys normalize, mask and merge without leaking keys', () => {
+    const normalized = normalizeDomainAiProviderApiKeys({
+        openai: ' sk-openai ',
+        openrouter: 'sk-or-openrouter',
+        claude: '',
+        unknown: 'ignored',
+    })
+    assert.deepEqual(normalized, { openai: 'sk-openai', openrouter: 'sk-or-openrouter' })
+    assert.equal(getDomainAiProviderApiKey({ aiProviderApiKeys: normalized }, 'openrouter'), 'sk-or-openrouter')
+    assert.equal(getDomainAiProviderApiKey({ aiProviderApiKeys: normalized }, 'claude'), '')
+
+    const merged = mergeDomainAiProviderApiKeys(
+        { openai: 'existing-openai', deepseek: 'keep-deepseek' },
+        { openrouter: 'new-openrouter', openai: '' }
+    )
+    assert.deepEqual(merged, {
+        openai: 'existing-openai',
+        deepseek: 'keep-deepseek',
+        openrouter: 'new-openrouter',
+    })
+
+    const sanitized = sanitizeDomainAiProviderApiKeys(normalized)
+    assert.deepEqual(sanitized.openai, { hasApiKey: true, apiKeyMasked: 'sk-o****ai' })
+    assert.deepEqual(sanitized.claude, { hasApiKey: false, apiKeyMasked: '' })
+    assert.equal('apiKey' in sanitized.openai, false)
 })

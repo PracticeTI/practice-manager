@@ -310,12 +310,22 @@ dispatches to whichever vendor is configured instead of hardcoding an endpoint.
 | DeepSeek | `DEEPSEEK_API_KEY` | `deepseek-flash` |
 | OpenRouter | `OPENROUTER_API_KEY` | `minimax/minimax-m4` |
 
-OpenAI, Gemini and OpenRouter can cover chat, web search and transcription from one key.
-OpenRouter's transcription catalogue includes hosted and open-weight speech models (for example
-`openai/gpt-transcribe`, `elevenlabs/scribe-v2-medical`, `nvidia/nemotron-3.5-transcribe`,
-`qwen/qwen3-asr-1.7b`). Claude has no transcription, and DeepSeek has neither web search nor
-transcription. Per-service choices live in Admin → Settings → AI services, seeded from
-`AI_WEB_SEARCH_PROVIDER` and `AI_TRANSCRIPTION_PROVIDER`.
+OpenAI and OpenRouter can cover the Assistant, reporting/analysis/scribe jobs, web search and
+transcription from one key. Gemini supports those three services on paper, but the jobs worker has
+no Gemini chat transport yet. OpenRouter's transcription catalogue includes hosted and open-weight
+speech models (for example `openai/gpt-transcribe`, `elevenlabs/scribe-v2-medical`,
+`nvidia/nemotron-3.5-transcribe`, `qwen/qwen3-asr-1.7b`). Claude has no transcription, and DeepSeek
+has neither web search nor transcription. Per-service choices live in Admin → Settings → AI
+services, seeded from `AI_WEB_SEARCH_PROVIDER` and `AI_TRANSCRIPTION_PROVIDER`.
+
+The dashboard setup prompt also offers a guided AI setup that saves to the database without editing
+environment variables or restarting: pick OpenAI or OpenRouter as one provider for every feature,
+or use the advanced option to choose a provider/model per service (chat, web search, transcription)
+with a key for each provider used. `/api/ai/setup` writes the domain vendor/model/assistant settings,
+clears stale per-feature overrides so the setup applies everywhere, stores provider keys in
+`domain_settings.aiProviderApiKeys` (masked on read), and saves the service selections. Keys saved
+in the domain are resolved for web search, live transcription and queued report/analysis/scribe
+jobs as well as direct chat calls.
 
 Selection order is per-domain setting -> `AI_PROVIDER` -> OpenAI. Model selection is
 per-domain -> provider `*_MODEL` -> `AI_MODEL` -> provider default.

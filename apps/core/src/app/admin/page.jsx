@@ -122,13 +122,16 @@ const DASHBOARD_FILES_PREVIEW_LIMIT = 4
 // still-warm cache would hide the card.
 // Bumped to v13 with the environment setup prompt: a v12 payload has no
 // `databaseConfigured`, so a warm cache would skip the missing-database check.
+// Bumped to v17 with DB-backed AI setup: a v16 payload carries openAiStatus
+// computed from env vars only, so a warm cache would keep reporting the AI
+// provider unconfigured after a key is saved in the setup flow.
 // Bumped to v16 with Patient billing enabled by default: a v15 payload could
 // carry `patientBillingEnabled: false` from the old opt-in default and hide the
 // Billing card for a still-warm cache.
 // Bumped to v12 with the per-admin dashboard layout: the card order is no longer
 // a domain-wide setting, so the cache key now includes the admin's username and
 // a v11 entry could otherwise show another admin's order.
-const ADMIN_DASHBOARD_CACHE_KEY = 'admin_dashboard_cache_v16'
+const ADMIN_DASHBOARD_CACHE_KEY = 'admin_dashboard_cache_v17'
 const ADMIN_DASHBOARD_SNAPSHOT_KEY = 'admin_dashboard_snapshot_v1'
 const ADMIN_TOOLS_VISIBLE_STORAGE_KEY = 'admin_tools_visible_v1'
 const ADMIN_DASHBOARD_CACHE_TTL_MS = 2 * 60 * 1000
@@ -2190,8 +2193,10 @@ export default function AdminDashboard() {
     try {
       const controller = new AbortController()
       const timeoutId = setTimeout(() => controller.abort(), 5000)
+      const domainKey = getDashboardDomainKey()
+      const query = domainKey ? `?domainKey=${encodeURIComponent(domainKey)}` : ''
 
-      const response = await fetch('/api/openai/check', {
+      const response = await fetch(`/api/openai/check${query}`, {
         signal: controller.signal,
         mode: 'cors',
         cache: 'no-cache',
@@ -3890,6 +3895,9 @@ export default function AdminDashboard() {
       <SetupRequiredModal
         isOpen={!setupDismissed && (databaseConfigured === false || aiProviderConfigured === false)}
         onClose={() => setSetupDismissed(true)}
+        databaseConfigured={databaseConfigured}
+        domainKey={getDashboardDomainKey()}
+        onConfigured={() => checkOpenAiStatus()}
       />
 
       {showAuthTestModal && (

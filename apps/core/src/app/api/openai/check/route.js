@@ -3,6 +3,27 @@ import { normalizeOpenAiModels } from '@/lib/openaiModel'
 import { normalizeAiProvider } from '@/lib/ai/providers'
 import { resolveAiConfig, resolveAiProviderApiKey } from '@/lib/ai/credentials'
 import { getAiProviderStatuses, probeAiProvider } from '@/lib/ai/status'
+import { verifyAdminToken } from '@/lib/auth'
+import { getDomainSetting } from '@/lib/appSettings'
+import { DEFAULT_DOMAIN_KEY, resolveDomainModeFromHeaders } from '@/lib/domainMode'
+import { listDomainAiFeatureKeyProviders } from '@/lib/domainAiFeatures'
+
+function normalizeDomainKey(value) {
+    return String(value || '').trim().toLowerCase()
+}
+
+async function resolveStatusDomainKey(request, searchParams) {
+    const authHeader = request.headers.get('authorization') || ''
+    const token = authHeader.startsWith('Bearer ') ? authHeader.slice('Bearer '.length).trim() : ''
+    const adminUser = token ? await verifyAdminToken(token).catch(() => null) : null
+    const assignedDomain = normalizeDomainKey(adminUser?.domain)
+    if (assignedDomain) return assignedDomain
+
+    const requestedDomain = normalizeDomainKey(searchParams?.get('domainKey'))
+    if (requestedDomain && adminUser?.role === 'superadmin') return requestedDomain
+
+    return normalizeDomainKey(resolveDomainModeFromHeaders(request.headers)) || DEFAULT_DOMAIN_KEY
+}
 
 /**
  * Validate a provider API key by performing a minimal `/models` call.
@@ -15,11 +36,14 @@ export async function GET(request) {
     const shouldValidate = searchParams.get('validate') === 'true'
     const testKeyParam = String(searchParams.get('key') || '').trim()
     const provider = normalizeAiProvider(searchParams.get('provider') || 'openai')
+    const domainKey = await resolveStatusDomainKey(request, searchParams)
+    const domainSettings = await getDomainSetting(domainKey, 'management').catch(() => null)
 
-    const config = resolveAiConfig({ provider })
-    const envApiKey = String(resolveAiProviderApiKey(provider) || '').trim()
+    const config = resolveAiConfig({ provider, domainSettings })
+    const envApiKey = String(resolveAiProviderApiKey(provider, { domainSettings }) || '').trim()
     const apiKey = testKeyParam || envApiKey
     const configured = envApiKey.length > 0
+        || listDomainAiFeatureKeyProviders(domainSettings).includes(provider)
     const isTesting = testKeyParam.length > 0
 
     const maskedApiKey = configured && !isTesting ? maskKey(envApiKey) : null
@@ -34,7 +58,7 @@ export async function GET(request) {
         apiKeyLength: configured ? envApiKey.length : 0,
         maskedApiKey,
         model: config.model,
-        providers: getAiProviderStatuses(),
+        providers: getAiProviderStatuses({ domainSettings }),
       })
     }
 
@@ -50,7 +74,7 @@ export async function GET(request) {
     }
 
     // A test key may belong to a provider other than the configured one.
-    const probe = await probeAiProvider(provider, { apiKey })
+    const probe = await probeAiProvider(provider, { apiKey, domainSettings })
     const availableModels = provider === 'openai' && Array.isArray(probe.models)
       ? normalizeOpenAiModels(probe.models.map((id) => ({ id })))
       : (probe.models || [])
