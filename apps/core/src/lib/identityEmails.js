@@ -312,6 +312,18 @@ async function ensureLegacyPrimaryEmail(connection, userId, admin) {
     )
 }
 
+async function loadLegacyPasswordHash(connection, legacyId, username) {
+    const result = await connection.query(
+        `SELECT password_hash
+         FROM admin_users
+         WHERE id = $1 OR lower(username) = lower($2)
+         ORDER BY (id = $1) DESC
+         LIMIT 1`,
+        [legacyId, username]
+    )
+    return result.rows?.[0]?.password_hash || null
+}
+
 /**
  * Ensure an `admin_users` row has a `users` identity row (plus a credential and
  * any legacy address) before an email change touches it. New admins and
@@ -353,12 +365,14 @@ export async function ensureAdminIdentity(connection, admin) {
         )
     }
 
-    if (admin.password_hash) {
+    const passwordHash = admin.password_hash
+        || await loadLegacyPasswordHash(connection, legacyId, username)
+    if (passwordHash) {
         await connection.query(
             `INSERT INTO user_credentials (user_id, password_hash)
              VALUES ($1, $2)
              ON CONFLICT (user_id) DO NOTHING`,
-            [user.id, admin.password_hash]
+            [user.id, passwordHash]
         )
     }
 
@@ -706,6 +720,14 @@ export async function verifyAdminEmailChange(token) {
             await connection.query(
                 'UPDATE users SET updated_at = NOW() WHERE id = $1',
                 [claim.user_id]
+            )
+
+            // The single-use token authorises this change, so bind the identity's
+            // username to satisfy admin_users' self-update RLS policy; without it
+            // the legacy column sync matches zero rows on a constrained role.
+            await connection.query(
+                `SELECT set_config('app.current_username', $1, true)`,
+                [claim.username]
             )
 
             if (claim.legacy_admin_user_id !== null && claim.legacy_admin_user_id !== undefined) {

@@ -8,6 +8,7 @@ import {
     buildEmailChangeNoticeMessage,
     buildEmailChangeVerificationMessage,
     classifyEmailRow,
+    ensureAdminIdentity,
     generateEmailToken,
     hashEmailToken,
     isValidEmailAddress,
@@ -122,4 +123,31 @@ test('verification and notice messages carry the right links', () => {
     assert.equal(notice.payload.kind, 'revert')
     assert.match(notice.text, /new@example\.com/)
     assert.match(notice.text, /action=revert&token=xyz/)
+})
+
+test('backfilling a legacy admin without a password hash still creates its credential', async () => {
+    const queries = []
+    const connection = {
+        async query(sql, params = []) {
+            queries.push({ sql, params })
+            if (/FROM users\s+WHERE legacy_admin_user_id/.test(sql)) return { rows: [] }
+            if (/INSERT INTO users/.test(sql)) return { rows: [{ id: 'user-1', username: 'traff' }] }
+            if (/SELECT password_hash\s+FROM admin_users/.test(sql)) {
+                return { rows: [{ password_hash: 'salt:hash' }] }
+            }
+            return { rows: [] }
+        },
+    }
+
+    const user = await ensureAdminIdentity(connection, {
+        id: 1,
+        username: 'traff',
+        role: 'domain_admin',
+        domain: 'trafford',
+        email: null,
+    })
+
+    assert.equal(user.id, 'user-1')
+    const credential = queries.find(({ sql }) => /INSERT INTO user_credentials/.test(sql))
+    assert.deepEqual(credential.params, ['user-1', 'salt:hash'])
 })

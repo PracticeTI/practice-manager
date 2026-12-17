@@ -410,6 +410,7 @@ overlay sync, so their wiring has to happen in that repository.
 | RLS Check: "N tables have no policies" | A table was created by the app; `lib/supabaseRls.js` enables RLS but installs no policy (only the Tasks ledger installs its own as it creates the table) | `npm run db:prepare` |
 | `must be owner of table <queue table>` on a job request | Lazy DDL on a queue table owned by the worker, run through a constrained role | Was a bug; the upgrade is now skipped. Run `db:prepare` to apply the schema |
 | `must be owner of table service_agreement_items`, `case_usage`, `quote_items`, `patients`, `patient_files`, `activities` or a `patient_*_jobs` queue | `CREATE INDEX` / `ALTER TABLE` issued unconditionally by a table initialiser, run as the runtime role | Was a bug; those initialisers now probe the table and treat the index DDL as optional. Run `db:prepare` so the indexes exist |
+| `permission denied for schema public` from an email change or other rate-limited route | `ensureRateLimitTable` issued `CREATE TABLE IF NOT EXISTS api_rate_limits` unconditionally, run as the runtime role | Was a bug; it now probes first and only creates a missing table |
 
 The runtime still creates the settings tables when they are missing, so a freshly provisioned
 database degrades to defaults instead of throwing. That is a fallback, not the migration path: it
