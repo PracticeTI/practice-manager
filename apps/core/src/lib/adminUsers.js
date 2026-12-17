@@ -12,6 +12,7 @@
  */
 import { runOptionalDdl, whenTablesMissing } from './pgOptionalDdl.js'
 import { ADMIN_ROLE_DOMAIN_ADMIN, ADMIN_ROLE_LEGACY_ADMIN, DEFAULT_ADMIN_ROLE } from './adminRoles.js'
+import { ensureAdminIdentity } from './identityEmails.js'
 
 import { scrypt, randomBytes, timingSafeEqual } from 'crypto'
 import { promisify } from 'util'
@@ -253,7 +254,13 @@ export async function createAdminUser({
              RETURNING ${ADMIN_USER_COLUMNS}`,
             [username, passwordHash, role, domain, email, timezone]
         )
-        return result.rows[0]
+        const created = result.rows[0]
+        try {
+            await ensureAdminIdentity(client, { ...created, password_hash: passwordHash })
+        } catch (error) {
+            console.warn('[admin-users] failed to create identity row:', error?.message || error)
+        }
+        return created
     } finally {
         await releaseClient(client, dbType)
     }
@@ -276,7 +283,9 @@ export async function updateAdminUser(id, fields = {}) {
     const assignments = []
     const values = []
 
-    for (const column of ['role', 'domain', 'email', 'timezone']) {
+    // Email is deliberately excluded: it is an identity attribute and only the
+    // verified email-change flow in identityEmails.js may move it.
+    for (const column of ['role', 'domain', 'timezone']) {
         if (Object.prototype.hasOwnProperty.call(fields, column)) {
             values.push(fields[column])
             assignments.push(`${column} = $${values.length}`)
@@ -311,7 +320,13 @@ export async function deleteAdminUser(id) {
             'DELETE FROM admin_users WHERE id = $1 RETURNING id',
             [id]
         )
-        return (result.rowCount ?? 0) > 0
+        if ((result.rowCount ?? 0) === 0) return false
+        try {
+            await client.query('DELETE FROM users WHERE legacy_admin_user_id = $1', [id])
+        } catch (error) {
+            console.warn('[admin-users] failed to remove identity row:', error?.message || error)
+        }
+        return true
     } finally {
         await releaseClient(client, dbType)
     }

@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server'
 import { verifyAdminToken, isSuperAdmin, unauthorizedResponse } from '@/lib/auth.js'
 import { listAdminUsers, createAdminUser, normalizeAdminUserProfile } from '@/lib/adminUsers.js'
 import { resolveAdminRoleAssignment } from '@/lib/adminRoles.js'
+import { decorateAdminUsersWithEmailStates } from '@/lib/identityEmails.js'
 
 export async function GET(request) {
     const auth = request.headers.get('Authorization')
@@ -12,7 +13,7 @@ export async function GET(request) {
 
     try {
         const users = await listAdminUsers()
-        return NextResponse.json({ users })
+        return NextResponse.json({ users: await decorateAdminUsersWithEmailStates(users) })
     } catch (error) {
         console.error('List admin users error:', error)
         return NextResponse.json({ error: error.message }, { status: 500 })
@@ -54,7 +55,8 @@ export async function POST(request) {
             email: profile.email,
             timezone: profile.timezone,
         })
-        return NextResponse.json({ user: newUser }, { status: 201 })
+        const [user] = await decorateAdminUsersWithEmailStates([newUser])
+        return NextResponse.json({ user }, { status: 201 })
     } catch (error) {
         console.error('Create admin user error:', error)
         // PostgreSQL unique violation = 23505

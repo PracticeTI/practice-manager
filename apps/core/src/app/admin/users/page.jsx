@@ -38,6 +38,7 @@ export default function AdminUsersPage() {
     const [editEmail, setEditEmail] = useState('')
     const [editTimezone, setEditTimezone] = useState('')
     const [editError, setEditError] = useState('')
+    const [editSuccess, setEditSuccess] = useState('')
     const [savingId, setSavingId] = useState(null)
 
     // Delete confirmation
@@ -158,6 +159,7 @@ export default function AdminUsersPage() {
         setEditEmail(user.email || '')
         setEditTimezone(user.timezone || '')
         setEditError('')
+        setEditSuccess('')
     }
 
     function cancelEdit() {
@@ -172,8 +174,18 @@ export default function AdminUsersPage() {
     async function handleSaveProfile(id) {
         setSavingId(id)
         setEditError('')
+        setEditSuccess('')
 
         const token = window.localStorage.getItem('adminToken')
+        const current = users.find(user => user.id === id)
+        const payload = {
+            role: editRole,
+            domain: editNeedsDomain ? editDomain.trim() : '',
+            timezone: editTimezone.trim(),
+        }
+        if (editEmail.trim().toLowerCase() !== String(current?.email || '').trim().toLowerCase()) {
+            payload.email = editEmail.trim()
+        }
 
         try {
             const res = await fetch(`/api/auth/users/${id}`, {
@@ -182,12 +194,7 @@ export default function AdminUsersPage() {
                     'Content-Type': 'application/json',
                     Authorization: `Bearer ${token}`,
                 },
-                body: JSON.stringify({
-                    role: editRole,
-                    domain: editNeedsDomain ? editDomain.trim() : '',
-                    email: editEmail.trim(),
-                    timezone: editTimezone.trim(),
-                }),
+                body: JSON.stringify(payload),
             })
 
             const data = await res.json().catch(() => ({}))
@@ -198,6 +205,7 @@ export default function AdminUsersPage() {
             }
 
             setUsers(prev => prev.map(u => (u.id === id ? data.user : u)))
+            setEditSuccess(data.emailChange?.pending ? data.emailChange.message : 'Profile updated.')
             cancelEdit()
         } catch (err) {
             setEditError(err.message)
@@ -394,6 +402,10 @@ export default function AdminUsersPage() {
                         <p className="text-xs text-red-600 mb-4">{editError}</p>
                     )}
 
+                    {editSuccess && (
+                        <p className="text-xs text-green-700 bg-green-50 border border-green-200 rounded px-3 py-2 mb-4">{editSuccess}</p>
+                    )}
+
                     {users.length === 0 && !fetchError ? (
                         <p className="text-sm text-gray-400">No domain-scoped admin users yet.</p>
                     ) : (
@@ -477,7 +489,25 @@ export default function AdminUsersPage() {
                                                 </>
                                             ) : (
                                                 <>
-                                                    <td className="py-2.5 pr-4 text-gray-600">{u.email || '—'}</td>
+                                                    <td className="py-2.5 pr-4 text-gray-600">
+                                                        {Array.isArray(u.emails) && u.emails.length > 0 ? (
+                                                            <div className="space-y-1">
+                                                                {u.emails.map(emailRow => (
+                                                                    <div key={emailRow.id || `${emailRow.address}:${emailRow.status}`} className="flex flex-wrap items-center gap-1.5">
+                                                                        <span>{emailRow.address}</span>
+                                                                        <span className={`inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium ${emailRow.status === 'verified'
+                                                                            ? 'bg-green-50 text-green-700 border border-green-200'
+                                                                            : emailRow.status === 'pending'
+                                                                                ? 'bg-amber-50 text-amber-700 border border-amber-200'
+                                                                                : 'bg-gray-100 text-gray-600 border border-gray-200'
+                                                                            }`}>
+                                                                            {emailRow.status}
+                                                                        </span>
+                                                                    </div>
+                                                                ))}
+                                                            </div>
+                                                        ) : (u.email || '—')}
+                                                    </td>
                                                     <td className="py-2.5 pr-4 text-gray-600 font-mono">{u.timezone || '—'}</td>
                                                 </>
                                             )}

@@ -77,16 +77,18 @@ export default function AdminProfilePage() {
         const token = window.localStorage.getItem('adminToken')
 
         try {
+            const payload = { timezone: timezone.trim() }
+            if (email.trim().toLowerCase() !== String(profile?.email || '').trim().toLowerCase()) {
+                payload.email = email.trim()
+            }
+
             const response = await fetch('/api/admin/profile', {
                 method: 'PATCH',
                 headers: {
                     'Content-Type': 'application/json',
                     Authorization: `Bearer ${token}`,
                 },
-                body: JSON.stringify({
-                    email: email.trim(),
-                    timezone: timezone.trim(),
-                }),
+                body: JSON.stringify(payload),
             })
             const data = await response.json().catch(() => ({}))
 
@@ -98,7 +100,7 @@ export default function AdminProfilePage() {
             setProfile(data.profile || profile)
             setEmail(data.profile?.email || '')
             setTimezone(data.profile?.timezone || '')
-            setSaveSuccess('Your settings were saved.')
+            setSaveSuccess(data.emailChange?.message || 'Your settings were saved.')
         } catch (error) {
             setSaveError(error.message)
         } finally {
@@ -155,6 +157,13 @@ export default function AdminProfilePage() {
                             </div>
                         </dl>
 
+                        {profile?.pendingEmail && (
+                            <p className="mb-4 text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded px-3 py-2">
+                                Pending verification for <span className="font-mono">{profile.pendingEmail}</span>. Your current
+                                address stays active until the new one is verified.
+                            </p>
+                        )}
+
                         <form onSubmit={handleSave} className="space-y-4">
                             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                                 <div>
@@ -168,6 +177,10 @@ export default function AdminProfilePage() {
                                         autoComplete="email"
                                         className="w-full px-3 py-2 text-sm border border-gray-300 rounded focus:outline-none focus:ring-1 focus:ring-gray-400"
                                     />
+                                    <p className="mt-1 text-xs text-gray-500">
+                                        Changing this address sends a verification link to the new address. The current address
+                                        keeps working until verification completes.
+                                    </p>
                                 </div>
                                 <div>
                                     <label htmlFor="admin-profile-timezone" className="block text-xs font-medium text-gray-700 mb-1">Timezone</label>

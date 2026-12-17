@@ -36,6 +36,7 @@ import { deleteUserSetting, getDomainSetting, getUserSetting, setUserSetting } f
 import { getSuperAdminConnection } from '@/lib/domainScopedConnection.js'
 import { enqueueOutboundEmail } from '@/lib/serviceClient.js'
 import { insertOutboundMessageRow } from '@/lib/outboundMessageQueue.js'
+import { getVerifiedPrimaryEmailByUsername, listVerifiedPrimaryEmailsForDomain } from './identityEmails.js'
 import {
     NOTIFICATION_AUDIENCE,
     NOTIFICATION_DELIVERY,
@@ -290,17 +291,7 @@ export async function markAdminNotificationsSeen(username, seenAt = new Date(), 
  * when the account has none (the env-configured superadmin never does).
  */
 export async function getAdminNotificationEmail(username) {
-    const normalizedUsername = normalizeUsername(username)
-    if (!normalizedUsername) return null
-
-    return withConnection(async (connection) => {
-        const result = await connection.query(
-            'SELECT lower(email) AS email FROM admin_users WHERE lower(username) = $1',
-            [normalizedUsername]
-        )
-        const email = String(result.rows[0]?.email || '').trim()
-        return EMAIL_PATTERN.test(email) ? email : null
-    }).catch(() => null)
+    return getVerifiedPrimaryEmailByUsername(username)
 }
 
 function buildNotification({ id, type, title, summary, domain, timestamp, severity = 'info', source = 'activity', emailSuppressed = false }) {
@@ -554,13 +545,17 @@ async function findSuppressedNotificationRecipients(addresses, notificationTypeI
     const connection = await getSuperAdminConnection()
     try {
         const result = await connection.query(
-            `SELECT lower(u.email) AS email, s.value AS preferences
-             FROM admin_users u
+            `SELECT lower(e.address) AS email, s.value AS preferences
+             FROM user_emails e
+             JOIN users u ON u.id = e.user_id
              LEFT JOIN user_settings s
                ON s.username = lower(u.username)
               AND s.domain = $2
               AND s.key = $3
-             WHERE lower(u.email) = ANY($1::text[])`,
+             WHERE e.verified_at IS NOT NULL
+               AND e.is_primary = TRUE
+               AND e.removed_at IS NULL
+               AND lower(e.address) = ANY($1::text[])`,
             [addresses, normalizedDomain, NOTIFICATION_PREFERENCES_KEY]
         )
 
@@ -695,26 +690,11 @@ export async function getDomainContactRecipient(domain) {
 }
 
 /**
- * Every admin inbox for a domain. These are the addresses notification
- * preferences are stored against, so each admin's own opt-out applies and an
- * admin without an email simply cannot be reached.
+ * Every admin verified primary inbox for a domain. Pending or unverified
+ * addresses are never notification destinations.
  */
 async function findDomainAdminEmails(connection, domain) {
-    try {
-        const result = await connection.query(
-            `SELECT lower(email) AS email
-             FROM admin_users
-             WHERE lower(domain) = $1 AND email IS NOT NULL`,
-            [domain]
-        )
-
-        return [...new Set((result?.rows || [])
-            .map((row) => String(row.email || '').trim().toLowerCase())
-            .filter((email) => EMAIL_PATTERN.test(email)))]
-    } catch (error) {
-        console.warn('Failed to load domain admin emails:', error?.message || error)
-        return []
-    }
+    return listVerifiedPrimaryEmailsForDomain(domain, connection)
 }
 
 /**
