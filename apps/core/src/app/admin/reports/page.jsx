@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import AdminHeader from '@/admin-ui/components/AdminHeader'
+import FeatureAiMenu from '@/admin-ui/components/FeatureAiMenu'
 import NDISFCAReportBuilder from '@/admin-ui/components/NDISFCAReportBuilder'
 import { splitAttachmentContextFromBuilderFormData } from '@/lib/fcaAttachments'
 import { resolveFcaReportExportOptions } from '@/lib/fcaReportExportOptions'
@@ -1628,6 +1629,7 @@ export default function ReportsPage() {
                             >
                                 {reportsLoading ? 'Refreshing...' : 'Refresh'}
                             </button>
+                            <FeatureAiMenu feature="reporting" domainKey={activeDomain} />
                         </div>
                     </div>
 

@@ -122,10 +122,13 @@ const DASHBOARD_FILES_PREVIEW_LIMIT = 4
 // still-warm cache would hide the card.
 // Bumped to v13 with the environment setup prompt: a v12 payload has no
 // `databaseConfigured`, so a warm cache would skip the missing-database check.
+// Bumped to v16 with Patient billing enabled by default: a v15 payload could
+// carry `patientBillingEnabled: false` from the old opt-in default and hide the
+// Billing card for a still-warm cache.
 // Bumped to v12 with the per-admin dashboard layout: the card order is no longer
 // a domain-wide setting, so the cache key now includes the admin's username and
 // a v11 entry could otherwise show another admin's order.
-const ADMIN_DASHBOARD_CACHE_KEY = 'admin_dashboard_cache_v15'
+const ADMIN_DASHBOARD_CACHE_KEY = 'admin_dashboard_cache_v16'
 const ADMIN_DASHBOARD_SNAPSHOT_KEY = 'admin_dashboard_snapshot_v1'
 const ADMIN_TOOLS_VISIBLE_STORAGE_KEY = 'admin_tools_visible_v1'
 const ADMIN_DASHBOARD_CACHE_TTL_MS = 2 * 60 * 1000
@@ -617,7 +620,7 @@ export default function AdminDashboard() {
     setNotesCardEnabled(payload.patientsEnabled === true && payload.notesCardEnabled !== false)
     setDocsCardEnabled(payload.patientsEnabled === true && payload.docsCardEnabled !== false)
     setAnalysisCardEnabled(payload.patientsEnabled === true && payload.analysisCardEnabled !== false)
-    setPatientBillingEnabled(payload.patientBillingEnabled === true)
+    setPatientBillingEnabled(payload.patientsEnabled === true && payload.patientBillingEnabled !== false)
     setAiUsageEnabled(payload.aiUsageEnabled === true)
     setAiUsageSummary(payload.aiUsageSummary ?? null)
     setChatsEnabled(payload.chatsEnabled === true)
@@ -1153,7 +1156,7 @@ export default function AdminDashboard() {
       const docsCardEnabledForDomain = patientsEnabledForDomain && domainSettings?.docsCardEnabled !== false
       const analysisCardEnabledForDomain = patientsEnabledForDomain && domainSettings?.analysisCardEnabled !== false
       const directoryFlagsForDomain = normalizeDomainFeatureFlags(domainSettings, settingsDomainKey)
-      const billingEnabledForDomain = patientsEnabledForDomain && domainSettings?.patientBillingEnabled === true
+      const billingEnabledForDomain = patientsEnabledForDomain && domainSettings?.patientBillingEnabled !== false
       const aiUsageEnabledForDomain = domainSettings?.aiUsageEnabled === true
       const chatsEnabledForDomain = domainSettings?.chatEnabled === true
       const assistantEnabledForDomain = domainSettings?.assistantEnabled === true

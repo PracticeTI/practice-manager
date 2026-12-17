@@ -175,7 +175,7 @@ export function buildAssistantFocusAreas(domainSettings = {}) {
     const settings = domainSettings && typeof domainSettings === 'object' ? domainSettings : {}
     const patients = settings.patientsEnabled === true
     const reports = patients && settings.reportsCardEnabled !== false
-    const billing = patients && settings.patientBillingEnabled === true
+    const billing = patients && settings.patientBillingEnabled !== false
     const practiceType = normalizePracticeType(settings.practiceType)
     const isAlliedHealth = patients || practiceType !== 'general'
 
@@ -233,7 +233,7 @@ export function buildAssistantSuggestions(domainSettings = {}) {
     const settings = domainSettings && typeof domainSettings === 'object' ? domainSettings : {}
     const patients = settings.patientsEnabled === true
     const reports = patients && settings.reportsCardEnabled !== false
-    const billing = patients && settings.patientBillingEnabled === true
+    const billing = patients && settings.patientBillingEnabled !== false
     const practiceType = normalizePracticeType(settings.practiceType)
     const isAlliedHealth = patients || practiceType !== 'general'
 

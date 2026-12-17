@@ -68,6 +68,8 @@ export async function transcribeAudio({
     language = '',
     provider,
     model,
+    apiKey,
+    baseUrl,
     signal,
 } = {}) {
     const resolvedProvider = resolveServiceProvider(AI_SERVICE_TRANSCRIPTION, provider)
@@ -76,7 +78,17 @@ export async function transcribeAudio({
     const transcriptionModelId = String(model || '').trim()
         || getAiProviderMeta(resolvedProvider).transcriptionDefaultModel
         || ''
-    const config = resolveAiConfig({ provider: resolvedProvider, model: transcriptionModelId })
+    const config = resolveAiConfig({
+        provider: resolvedProvider,
+        model: transcriptionModelId,
+        ...(baseUrl ? { baseUrl } : {}),
+    })
+
+    const explicitApiKey = String(apiKey || '').trim()
+    if (explicitApiKey) {
+        config.apiKey = explicitApiKey
+        config.hasApiKey = true
+    }
 
     if (!config.hasApiKey) {
         return {

@@ -6,7 +6,11 @@ import { ensureChatsTable, normalizeChatRolesForSettings } from '@/lib/chats'
 import { normalizeCustomerCohortKey } from '@/lib/customerCohorts'
 import { normalizeDomainSeoSettings } from '@/lib/domainSettings'
 import { maskApiKey, normalizeAiBaseUrl, normalizeAiModel, normalizeAiVendor } from '@/lib/domainAiConfig'
-import { normalizeDomainAiFeaturePresets } from '@/lib/domainAiFeatures'
+import {
+    mergeDomainAiFeatureConfigs,
+    normalizeDomainAiFeaturePresets,
+    sanitizeDomainAiFeatureConfigs,
+} from '@/lib/domainAiFeatures'
 import { normalizeUsageValueSettings } from '@/lib/usageValue'
 import { getAllDomainSettings, getDomainSetting, setDomainSetting } from '@/lib/appSettings'
 import { getDomainBoundConnection, getSuperAdminConnection } from '@/lib/domainScopedConnection'
@@ -32,6 +36,7 @@ function sanitizeDomainForResponse(domainSettings) {
         hasAiApiKey: apiKey.length > 0,
         aiApiKeyMasked: apiKey ? maskApiKey(apiKey) : '',
         aiApiKey: '',
+        aiFeatureConfigs: sanitizeDomainAiFeatureConfigs(source.aiFeatureConfigs),
     }
     delete response[LEGACY_WORKER_VISIBILITY_KEY]
     return response
@@ -176,6 +181,13 @@ export async function PATCH(request) {
             ? String(existingDomainSettings?.aiApiKey || '').trim()
             : requestedApiKey
         const normalizedAiVendor = normalizeAiVendor(settings.aiVendor)
+        const incomingAiFeatureConfigs = Object.prototype.hasOwnProperty.call(settings, 'aiFeatureConfigs')
+            ? settings.aiFeatureConfigs
+            : existingDomainSettings?.aiFeatureConfigs
+        const nextAiFeatureConfigs = mergeDomainAiFeatureConfigs(
+            incomingAiFeatureConfigs,
+            existingDomainSettings?.aiFeatureConfigs
+        )
 
         // A PATCH carries the whole record, but the form only sends the patient card
         // flags the user actually touched. Preserving the stored value for the omitted
@@ -187,7 +199,7 @@ export async function PATCH(request) {
             // Normalizing here writes the per-domain default on first save instead
             // of leaving the key undefined for older records.
             ...normalizeDomainFeatureFlags(settings, normalizedDomainKey),
-            patientBillingEnabled: settings.patientsEnabled === true && settings.patientBillingEnabled === true,
+            patientBillingEnabled: settings.patientsEnabled === true && settings.patientBillingEnabled !== false,
             reportsCardEnabled: settings.patientsEnabled === true && settings.reportsCardEnabled !== false,
             casesCardEnabled: settings.patientsEnabled === true && settings.casesCardEnabled !== false,
             appointmentsCardEnabled: settings.patientsEnabled === true && settings.appointmentsCardEnabled !== false,
@@ -206,6 +218,7 @@ export async function PATCH(request) {
             aiVendor: normalizedAiVendor,
             aiModel: normalizeAiModel(settings.aiModel, normalizedAiVendor),
             aiFeaturePresets: normalizeDomainAiFeaturePresets(settings.aiFeaturePresets),
+            aiFeatureConfigs: nextAiFeatureConfigs,
             aiBaseUrl: normalizeAiBaseUrl(settings.aiBaseUrl),
             aiApiKey: nextAiApiKey,
             chatEnabled: settings.chatEnabled === true,

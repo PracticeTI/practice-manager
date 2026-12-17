@@ -86,3 +86,54 @@ test('OpenRouter transcription sends multipart audio to its STT endpoint', async
         }
     }
 })
+
+test('an explicit per-feature API key and base URL override provider env', async () => {
+    const savedEnv = {
+        OPENAI_API_KEY: process.env.OPENAI_API_KEY,
+        OPENAI_BASE_URL: process.env.OPENAI_BASE_URL,
+    }
+    const originalFetch = globalThis.fetch
+    const requests = []
+
+    delete process.env.OPENAI_API_KEY
+    delete process.env.OPENAI_BASE_URL
+
+    globalThis.fetch = async (url, init) => {
+        requests.push({ url: String(url), init })
+        return new Response(JSON.stringify({ text: 'feature key worked' }), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+        })
+    }
+
+    try {
+        const result = await transcribeAudio({
+            audio: new Uint8Array([9, 8, 7]),
+            mimeType: 'audio/wav',
+            language: 'fr',
+            provider: 'openai',
+            model: 'gpt-transcribe',
+            apiKey: 'sk-feature-key',
+            baseUrl: 'https://gateway.example.test/v1',
+        })
+
+        assert.equal(result.ok, true)
+        assert.equal(result.text, 'feature key worked')
+        assert.equal(requests.length, 1)
+
+        const [{ url, init }] = requests
+        assert.equal(url, 'https://gateway.example.test/v1/audio/transcriptions')
+        assert.equal(init.body.get('model'), 'gpt-transcribe')
+        assert.equal(init.body.get('language'), 'fr')
+        const authorization = typeof init.headers?.get === 'function'
+            ? init.headers.get('authorization')
+            : (init.headers?.Authorization || init.headers?.authorization)
+        assert.equal(authorization, 'Bearer sk-feature-key')
+    } finally {
+        globalThis.fetch = originalFetch
+        for (const [key, value] of Object.entries(savedEnv)) {
+            if (value === undefined) delete process.env[key]
+            else process.env[key] = value
+        }
+    }
+})

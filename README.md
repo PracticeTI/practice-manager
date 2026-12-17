@@ -331,6 +331,12 @@ vendor/model; the Admin AI Assistant instead falls back to its own assistant set
 still use Google Vertex AI. The domain API key and base URL are only sent to the vendor they were
 saved for; other providers use their environment key.
 
+Each feature page also has a kebab menu that saves a per-feature provider, model, base URL and API
+key override to `domain_settings.aiFeatureConfigs` via `/api/settings/feature-ai` (assistant,
+reports, analysis, transcript transcription and summarisation). Worker jobs and live transcription
+resolve the override before the domain/report defaults; the stored key is never returned by reads
+and is preserved on a full domain-settings save unless explicitly replaced.
+
 A model id that belongs to another vendor (for example `claude-*` with `openai`) is rejected
 before the request is sent. OpenRouter accepts model ids from its full catalog (for example
 `anthropic/claude-sonnet-4`) and exposes the live model list in Admin -> Settings -> API Integrations.

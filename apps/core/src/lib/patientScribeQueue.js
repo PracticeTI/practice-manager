@@ -3,6 +3,8 @@ import { TEMPLATE_LIBRARY_ID_PREFIX } from '@/lib/templateLibrary'
 import { listTemplateLibraryTemplates } from '@/lib/templateLibraryServer'
 import { resolveAssessmentTemplateId as resolveSharedAssessmentTemplateId } from '@/lib/assessmentTemplates'
 import { readAssessmentTemplatesForDomain } from '@/lib/reportSettingsStore'
+import { buildReportAiUsagePayload } from '@/lib/reportAiUsagePayload'
+import { DOMAIN_AI_FEATURE_SCRIBE } from '@/lib/domainAiFeatures'
 import { missingTables, runOptionalDdl } from './pgOptionalDdl.js'
 
 const DEFAULT_SCRIBE_QUEUE_TABLE = 'patient_transcript_scribe_jobs'
@@ -178,6 +180,7 @@ async function enqueuePatientScribeJobLocalFallback({
     transcriptionId,
     delaySeconds,
     scribeConfig,
+    aiUsage = null,
     forceRedraft = false,
 }) {
     const table = resolveScribeQueueTableName()
@@ -192,6 +195,7 @@ async function enqueuePatientScribeJobLocalFallback({
         transcriptionId: transcriptionId || null,
         scribeConfig: scribeConfig && typeof scribeConfig === 'object' ? scribeConfig : undefined,
         source: String(source || 'one:scribe') + ':local-db-fallback',
+        ...(aiUsage && typeof aiUsage === 'object' ? { aiUsage } : {}),
         ...(forceRedraft ? { forceRedraft: true } : {})
     }
 
@@ -267,6 +271,7 @@ export async function enqueuePatientScribeJob({
     forceRedraft = false,
 }) {
     const queuedScribeConfig = await attachAssessmentTemplateSnapshot(domain, scribeConfig, metadata)
+    const aiUsage = await buildReportAiUsagePayload(domain, { feature: DOMAIN_AI_FEATURE_SCRIBE }).catch(() => null)
     let upstreamResult = null
     try {
         upstreamResult = await enqueueScribeTask({
@@ -285,6 +290,7 @@ export async function enqueuePatientScribeJob({
                 transcriptionId,
                 scribeConfig: queuedScribeConfig,
                 source,
+                ...(aiUsage && typeof aiUsage === 'object' ? { aiUsage } : {}),
                 ...(forceRedraft ? { forceRedraft: true } : {})
             }
         })
@@ -312,6 +318,7 @@ export async function enqueuePatientScribeJob({
         transcriptionId,
         delaySeconds,
         scribeConfig: queuedScribeConfig,
+        aiUsage,
         forceRedraft,
     })
 

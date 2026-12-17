@@ -4,8 +4,19 @@ import { detectDatabaseType } from '@/lib/database'
 import { getDomainBoundConnection } from '@/lib/domainScopedConnection'
 import { enqueueReportTask } from '@/lib/serviceClient'
 import { readReportConfigForDomain, readReportSettingsForDomain } from '@/lib/reportSettingsStore'
-import { getReportAiProviderApiKeyAvailability, resolveReportAiSelection } from '@/lib/reportAiProviders'
+import {
+    DEFAULT_REPORT_AI_PROVIDER_MODELS,
+    getReportAiProviderApiKeyAvailability,
+    resolveReportAiSelection,
+} from '@/lib/reportAiProviders'
 import { resolveAiProviderApiKey } from '@/lib/ai/credentials'
+import { getAiProviderBaseUrl, getAiProviderDefaultModel, getAiProviderLabel } from '@/lib/ai/providers'
+import { getDomainSetting } from '@/lib/appSettings'
+import {
+    DOMAIN_AI_FEATURE_REPORTING,
+    getDomainAiFeatureConfig,
+    isDomainAiFeatureConfigEmpty,
+} from '@/lib/domainAiFeatures'
 import { readAiProviderModelCatalog } from '@/lib/aiProviderModelCatalog'
 import { mergeReportRows } from '@/lib/reportListUtils'
 import { isOtf10ReportType, isNdisFcaReportType, selectHsrReportType } from '@/lib/reportTypeSelection'
@@ -306,9 +317,10 @@ function normalizeAiOverrideOptions(reportTypeOptions) {
 
 async function buildReportAiUsagePayload(domain, reportTypeOptions = {}) {
     const domainKey = normalizeDomainKey(domain)
-    const [config, catalog] = await Promise.all([
+    const [config, catalog, domainSettings] = await Promise.all([
         readReportConfigForDomain(domainKey),
         readAiProviderModelCatalog(),
+        getDomainSetting(domainKey, 'management').catch(() => null),
     ])
     const overrides = normalizeAiOverrideOptions(reportTypeOptions)
     const selected = resolveReportAiSelection({
@@ -318,18 +330,40 @@ async function buildReportAiUsagePayload(domain, reportTypeOptions = {}) {
         providerModels: catalog?.models,
     })
     const providerApiKeyStatus = getReportAiProviderApiKeyAvailability()
-    const model = overrides.model || selected.model
-    const baseUrl = overrides.baseUrl || selected.baseUrl
-    const apiKey = resolveProviderApiKey(selected.provider)
+    let provider = selected.provider
+    let modelTier = selected.tier
+    let model = overrides.model || selected.model
+    let baseUrl = overrides.baseUrl || selected.baseUrl
+    let featureApiKey = ''
+
+    const featureConfig = getDomainAiFeatureConfig(domainSettings, DOMAIN_AI_FEATURE_REPORTING)
+    if (!isDomainAiFeatureConfigEmpty(featureConfig)) {
+        if (featureConfig.provider) {
+            provider = featureConfig.provider
+            modelTier = ''
+            model = featureConfig.model
+                || catalog?.models?.[provider]?.balanced
+                || DEFAULT_REPORT_AI_PROVIDER_MODELS?.[provider]?.balanced
+                || getAiProviderDefaultModel(provider)
+            baseUrl = featureConfig.baseUrl || getAiProviderBaseUrl(provider)
+        } else {
+            if (featureConfig.model) model = featureConfig.model
+            if (featureConfig.baseUrl) baseUrl = featureConfig.baseUrl
+        }
+        if (featureConfig.apiKey) featureApiKey = featureConfig.apiKey
+    }
+
+    const apiKey = featureApiKey || resolveProviderApiKey(provider)
+    const providerLabel = featureConfig.provider ? getAiProviderLabel(provider) : selected.providerLabel
 
     return {
-        gateway: selected.provider === 'openai' ? 'openai' : 'direct',
-        vendor: selected.providerLabel,
-        provider: selected.provider,
-        modelTier: selected.tier,
+        gateway: provider === 'openai' ? 'openai' : 'direct',
+        vendor: providerLabel,
+        provider,
+        modelTier,
         model,
         baseUrl,
-        hasApiKey: providerApiKeyStatus[selected.provider] === true,
+        hasApiKey: Boolean(apiKey) || providerApiKeyStatus[provider] === true,
         apiKey: apiKey || undefined,
     }
 }

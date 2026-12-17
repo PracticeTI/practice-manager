@@ -7,6 +7,7 @@ import ModalCloseButton from '@/components/ModalCloseButton'
 import { getCurrentUser, getOrCreateAdminTokenForLocalhost } from '@/lib/clientAdminAuth'
 import { DEFAULT_DOMAIN_MODE, getEffectiveDomainMode } from '@/lib/domainMode'
 import { BILLING_EVENT_TYPES } from '@/lib/billingMetadata'
+import { resolveDomainFeatureSettings } from '@/lib/domainFeatureFlags'
 import { readStoredDefaultDomain } from '@/lib/defaultDomainPreference'
 
 
@@ -394,9 +395,11 @@ function BillingPageContent() {
                 cache: 'no-store',
             })
             const data = await response.json().catch(() => ({}))
-            const domainSettings = data?.domains?.[domain] || {}
+            const domainSettings = resolveDomainFeatureSettings(data?.domains?.[domain] || {}, {
+                websiteEnabledDefault: data?.websiteEnabledDefault,
+            })
             return {
-                billingEnabled: domainSettings?.patientsEnabled === true && domainSettings?.patientBillingEnabled === true,
+                billingEnabled: domainSettings.patientsEnabled === true && domainSettings.patientBillingEnabled !== false,
                 billingCurrency: String(domainSettings?.billingCurrency || 'AUD').trim().toUpperCase() || 'AUD',
             }
         } catch {

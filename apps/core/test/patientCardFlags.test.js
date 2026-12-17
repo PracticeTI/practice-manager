@@ -10,7 +10,7 @@ import {
 function normalize(values = {}) {
     return {
         ...values,
-        patientBillingEnabled: values.patientsEnabled === true && values.patientBillingEnabled === true,
+        patientBillingEnabled: values.patientsEnabled === true && values.patientBillingEnabled !== false,
         reportsCardEnabled: values.patientsEnabled === true && values.reportsCardEnabled !== false,
         casesCardEnabled: values.patientsEnabled === true && values.casesCardEnabled !== false,
         appointmentsCardEnabled: values.patientsEnabled === true && values.appointmentsCardEnabled !== false,

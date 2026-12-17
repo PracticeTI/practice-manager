@@ -79,10 +79,9 @@ export const DOMAIN_DIRECTORY_FEATURE_FLAG_KEYS = [
 /**
  * Dashboard cards that only exist for a domain with the Patients entity on.
  *
- * The API persists the `...CardEnabled` members as
- * `patientsEnabled === true && value !== false` (an absent key means ON) and
- * `patientBillingEnabled` as opt-in (`=== true`, absent means OFF). Either way an
- * absent key carries a meaning, so a full-record save must not invent a value for
+ * The API persists every member as `patientsEnabled === true && value !== false`:
+ * an absent key means ON, matching `getDefaultDomainFeatureSettings`. An absent
+ * key still carries a meaning, so a full-record save must not invent a value for
  * one: the settings form therefore sends only the flags the user actually touched
  * and the API preserves the stored value for the rest. Without that, a form that
  * had defaulted or gone stale on a flag could silently retire a card on save.

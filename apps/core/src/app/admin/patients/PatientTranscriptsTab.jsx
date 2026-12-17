@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react'
 import { ArrowDown } from 'lucide-react'
 import AssessmentMarkdownPreview from '@/admin-ui/components/AssessmentMarkdownPreview'
+import FeatureAiMenu from '@/admin-ui/components/FeatureAiMenu'
 import ModalCloseButton from '@/components/ModalCloseButton'
 import { formatMicrophonePermissionLabel } from './patientMedia'
 import { describeSummaryStyleLabel } from './patientPageConfig'
@@ -226,6 +227,7 @@ export default function PatientTranscriptsTab({
                                     >
                                         {recorderActive ? 'Stop Recording' : 'Start Recording'}
                                     </button>
+                                    <FeatureAiMenu feature="transcription" />
                                 </div>
                             </div>
 
@@ -343,6 +345,7 @@ export default function PatientTranscriptsTab({
                                             >
                                                 {scribeSummaryLoading || scribeJobLoading ? 'Refreshing...' : 'Refresh'}
                                             </button>
+                                            <FeatureAiMenu feature="scribe" />
                                             <details className="relative inline-block">
                                                 <summary
                                                     className="list-none cursor-pointer rounded-md border border-gray-300 bg-white px-2.5 py-1.5 text-sm font-semibold text-gray-700 hover:bg-gray-50"

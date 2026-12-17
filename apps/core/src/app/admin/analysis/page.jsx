@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import AdminHeader from '@/admin-ui/components/AdminHeader'
+import FeatureAiMenu from '@/admin-ui/components/FeatureAiMenu'
 import { getCurrentUser, getOrCreateAdminTokenForLocalhost } from '@/lib/clientAdminAuth'
 import { getAdminDomainMode } from '@/lib/adminActiveDomain'
 
@@ -198,6 +199,7 @@ export default function AnalysisListPage() {
                         >
                             {refreshing ? 'Refreshing...' : 'Refresh'}
                         </button>
+                        <FeatureAiMenu feature="analysis" domainKey={activeDomain} />
                     </div>
                 </div>
 

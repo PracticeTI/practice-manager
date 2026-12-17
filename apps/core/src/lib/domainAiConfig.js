@@ -1,7 +1,7 @@
 import { resolveDomainModeFromHeaders } from '@/lib/domainMode'
 import { getDomainSetting } from '@/lib/appSettings'
 import { readAiProviderModelCatalog } from '@/lib/aiProviderModelCatalog'
-import { resolveDomainAiFeaturePreset } from '@/lib/domainAiFeatures'
+import { resolveDomainAiFeaturePreset, getDomainAiFeatureConfig, isDomainAiFeatureConfigEmpty } from '@/lib/domainAiFeatures'
 import {
     DEFAULT_AI_PROVIDER,
     AI_PROVIDER_DEEPSEEK,
@@ -76,8 +76,12 @@ export async function resolveDomainAiConfig({ headerStore = null, domainKey = ''
     const inferredDomain = explicitDomain || normalizeDomainKey(resolveDomainModeFromHeaders(headerStore))
     const domainSettings = (await getDomainSetting(inferredDomain, 'management')) || {}
 
-    // A per-feature preset pins the provider and the catalog model. Without one
-    // the feature keeps inheriting the domain's AI vendor/model fields.
+    // A per-feature descriptor saved from a feature page's menu can pin the
+    // provider, model, base URL and API key for that feature. The older
+    // provider/tier presets still apply when no descriptor field is set.
+    const featureConfig = feature ? getDomainAiFeatureConfig(domainSettings, feature) : null
+    const hasFeatureConfig = !isDomainAiFeatureConfigEmpty(featureConfig)
+
     let featureSelection = null
     if (feature) {
         const preset = resolveDomainAiFeaturePreset(feature, domainSettings?.aiFeaturePresets)
@@ -91,11 +95,24 @@ export async function resolveDomainAiConfig({ headerStore = null, domainKey = ''
         }
     }
 
+    const providerOverride = hasFeatureConfig && featureConfig.provider ? featureConfig.provider : ''
+    const modelOverride = hasFeatureConfig && featureConfig.model
+        ? featureConfig.model
+        : (providerOverride ? getAiProviderDefaultModel(providerOverride) : '')
+
     const config = resolveAiConfig({
-        provider: featureSelection?.provider,
-        model: featureSelection?.model,
+        provider: providerOverride || featureSelection?.provider,
+        model: modelOverride || featureSelection?.model,
         domainSettings,
     })
+
+    if (hasFeatureConfig && featureConfig.apiKey) {
+        config.apiKey = featureConfig.apiKey
+        config.hasApiKey = true
+    }
+    if (hasFeatureConfig && featureConfig.baseUrl) {
+        config.baseUrl = featureConfig.baseUrl
+    }
 
     // Chat-completions URLs only exist for OpenAI-shaped APIs; native Anthropic
     // and Gemini are driven through the AI SDK adapters instead.
@@ -114,7 +131,8 @@ export async function resolveDomainAiConfig({ headerStore = null, domainKey = ''
         hasApiKey: config.hasApiKey,
         capabilities: config.capabilities,
         hasDomainApiKey: normalizeString(domainSettings?.aiApiKey).length > 0,
-        feature: featureSelection?.feature || '',
+        hasFeatureApiKey: Boolean(hasFeatureConfig && featureConfig.apiKey),
+        feature: featureSelection?.feature || (feature ? feature : ''),
         modelTier: featureSelection?.tier || '',
         chatCompletionsUrl: supportsChatCompletionsUrl ? joinUrl(config.baseUrl, 'chat/completions') : '',
         modelsUrl: joinUrl(config.baseUrl, 'models'),

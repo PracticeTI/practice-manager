@@ -1260,7 +1260,7 @@ export default function DomainSettingsPage() {
                 enabled: activeContactDelivery.enabled !== false,
                 recipient: String(activeContactDelivery.recipient || '').trim(),
             }
-            settingsToSave.patientBillingEnabled = settingsToSave.patientsEnabled === true && settingsToSave.patientBillingEnabled === true
+            settingsToSave.patientBillingEnabled = settingsToSave.patientsEnabled === true && settingsToSave.patientBillingEnabled !== false
             settingsToSave.reportsCardEnabled = settingsToSave.patientsEnabled === true && settingsToSave.reportsCardEnabled !== false
             settingsToSave.casesCardEnabled = settingsToSave.patientsEnabled === true && settingsToSave.casesCardEnabled !== false
             settingsToSave.appointmentsCardEnabled = settingsToSave.patientsEnabled === true && settingsToSave.appointmentsCardEnabled !== false
@@ -1442,7 +1442,7 @@ export default function DomainSettingsPage() {
     const contactEmailDelivery = activeSettings.contactEmailDelivery || { enabled: true, recipient: activeSettings.emailContact || '' }
     const homepagePalette = normalizeHomepagePaletteSettings(activeSettings.homepagePalette)
     const resolvedContactRecipient = String(contactEmailDelivery.recipient || activeSettings.emailContact || '').trim()
-    const patientBillingEnabled = activeSettings.patientsEnabled === true && activeSettings.patientBillingEnabled === true
+    const patientBillingEnabled = activeSettings.patientsEnabled === true && activeSettings.patientBillingEnabled !== false
     const reportsCardEnabled = activeSettings.patientsEnabled === true && activeSettings.reportsCardEnabled !== false
     const casesCardEnabled = activeSettings.patientsEnabled === true && activeSettings.casesCardEnabled !== false
     const appointmentsCardEnabled = activeSettings.patientsEnabled === true && activeSettings.appointmentsCardEnabled !== false
