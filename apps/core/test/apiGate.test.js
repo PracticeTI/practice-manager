@@ -53,6 +53,22 @@ test('intake autosave is writable but its submission dump is not', () => {
   assert.equal(decideApiAccess({ pathname: '/api/intake/save', method: 'GET' }, {}).action, 'deny')
 })
 
+test('token-authorized self-service auth flows are reachable before sign-in', () => {
+  for (const request of [
+    { pathname: '/api/auth/password/forgot', method: 'POST' },
+    { pathname: '/api/auth/password/reset', method: 'POST' },
+    { pathname: '/api/auth/email/verify', method: 'POST' },
+    { pathname: '/api/auth/email/revert', method: 'POST' },
+  ]) {
+    const decision = decideApiAccess(request, {})
+    assert.equal(decision.action, 'allow', `${request.method} ${request.pathname}`)
+    assert.equal(decision.reason, 'public-allowlist')
+  }
+
+  assert.equal(decideApiAccess({ pathname: '/api/auth/password/reset', method: 'GET' }, {}).action, 'deny')
+  assert.equal(decideApiAccess({ pathname: '/api/auth/password/forgot', method: 'GET' }, {}).action, 'deny')
+})
+
 test('routes that used to be open to anyone are now denied', () => {
   const blocked = [
     { pathname: '/api/openai/models', method: 'GET' },

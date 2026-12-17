@@ -103,12 +103,13 @@ export function withServiceAuth(handler) {
 }
 
 /**
- * Verify an admin bearer token.
+ * Verify an admin token without consulting the database.
  *
- * `context` is only used for the bypass audit line, so call sites that do not
- * have a request to describe can omit it.
+ * Used by the Edge middleware gate, where the database driver is unavailable.
+ * Route handlers still call `verifyAdminToken`, which also enforces the session
+ * version so a password reset revokes outstanding tokens.
  */
-export async function verifyAdminToken(token, context = {}) {
+export async function verifyAdminGateToken(token, context = {}) {
     const normalizedToken = typeof token === 'string' ? token.trim() : ''
     if (!normalizedToken) {
         return null
@@ -120,9 +121,34 @@ export async function verifyAdminToken(token, context = {}) {
         return bypassUser
     }
 
-    const payload = await verifyJwt(normalizedToken)
-    if (!payload) return null
-    return (await isAdminSessionVersionValid(payload)) ? payload : null
+    return verifyJwt(normalizedToken)
+}
+
+/** `verifyAdminGateToken` for the `Authorization: Bearer …` header on a request. */
+export async function verifyAdminGateAuth(request) {
+    const auth = request.headers.get('Authorization')
+    if (!auth || !auth.startsWith('Bearer ')) {
+        return null
+    }
+
+    return verifyAdminGateToken(auth.replace('Bearer ', ''), {
+        path: request.nextUrl?.pathname,
+        method: request.method,
+        host: request.headers.get('x-forwarded-host') || request.headers.get('host'),
+    })
+}
+
+/**
+ * Verify an admin bearer token.
+ *
+ * `context` is only used for the bypass audit line, so call sites that do not
+ * have a request to describe can omit it.
+ */
+export async function verifyAdminToken(token, context = {}) {
+    const candidate = await verifyAdminGateToken(token, context)
+    if (!candidate) return null
+    if (candidate.bypass) return candidate
+    return (await isAdminSessionVersionValid(candidate)) ? candidate : null
 }
 
 function getConfiguredSuperAdminUsername() {

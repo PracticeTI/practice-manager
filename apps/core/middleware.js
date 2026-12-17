@@ -21,7 +21,7 @@ import {
 } from './src/lib/domainExtension.js'
 import { decideApiAccess } from './src/lib/apiGate.js'
 import { checkDatabaseEnvironment } from './src/lib/databaseEnvironmentGuard.js'
-import { verifyAdminAuth, verifyServiceAuth } from './src/lib/auth.js'
+import { verifyAdminGateAuth, verifyServiceAuth } from './src/lib/auth.js'
 
 const PUBLIC_FILE = /\.[^/]+$/
 // The public content domains: their hosts serve the root homepage directly instead of
@@ -62,7 +62,9 @@ async function gateApi(request, pathname) {
   const token = header.startsWith('Bearer ') ? header.slice('Bearer '.length).trim() : ''
 
   const isService = verifyServiceAuth(request)
-  const user = isService || !token ? null : await verifyAdminAuth(request)
+  // Middleware runs in the Edge runtime and cannot reach the database; the
+  // route handler re-verifies the token, including session-version revocation.
+  const user = isService || !token ? null : await verifyAdminGateAuth(request)
 
   const decision = decideApiAccess({
     pathname,
