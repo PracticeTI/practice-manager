@@ -201,9 +201,7 @@ export default function ToolsAdminPage() {
                     </span>
                     <div>
                         <h1 className="text-xl font-bold tracking-tight text-gray-900">Tools</h1>
-                        <p className="text-sm text-gray-600">
-                            Maintenance and content surfaces for {activeDomain}, kept separate from the main Admin dashboard.
-                        </p>
+                       
                     </div>
                 </div>
 
