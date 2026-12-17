@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 
 import {
+    IDENTITY_COLUMN_STATEMENTS,
     IDENTITY_INDEX_STATEMENTS,
     IDENTITY_RLS_STATEMENTS,
     IDENTITY_TABLE_STATEMENTS,
@@ -68,4 +69,19 @@ test('every table explicitly enables RLS', () => {
 
     // Policies are installed separately by rlsPolicies.js and the runtime fallback.
     assert.ok(!IDENTITY_RLS_STATEMENTS.some((sql) => sql.includes('CREATE POLICY')))
+})
+
+test('users carries the admin backfill mapping and profile columns', () => {
+    const sql = tableStatement('users')
+    for (const column of ['username', 'role', 'domain', 'timezone', 'legacy_admin_user_id']) {
+        assert.match(sql, new RegExp(`\\b${column}\\b`), `${column} is on users`)
+    }
+
+    for (const statement of IDENTITY_COLUMN_STATEMENTS) {
+        assert.match(statement, /^ALTER TABLE users ADD COLUMN IF NOT EXISTS /)
+        assert.match(statement, /\b(username|role|domain|timezone|legacy_admin_user_id)\b/)
+    }
+
+    assert.ok(IDENTITY_INDEX_STATEMENTS.some((sql) => /UNIQUE INDEX.*users_legacy_admin_user_id_key/.test(sql)))
+    assert.ok(IDENTITY_INDEX_STATEMENTS.some((sql) => /UNIQUE INDEX.*users_username_key/.test(sql)))
 })

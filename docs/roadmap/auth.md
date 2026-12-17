@@ -21,7 +21,8 @@ was drafted there; `/admin` and its API routes now live in `apps/core`.
 | Dev bypass | `localhost-dev-admin-bypass-token` and `vercel-preview-admin-bypass-token` in [`apps/core/src/lib/clientAdminAuth.js`](../../apps/core/src/lib/clientAdminAuth.js) |
 | Row-level security | `app.current_username` / `app.current_domain`, bound in [`apps/core/src/lib/postgresRlsContext.js`](../../apps/core/src/lib/postgresRlsContext.js) and enforced by the `user_settings` policy in [`apps/core/src/lib/rlsPolicies.js`](../../apps/core/src/lib/rlsPolicies.js) |
 | Per-admin state | `user_settings`, keyed `(domain, username, key)` — dashboard layout, notification preferences, notification read position |
-| Identity model | [`apps/core/src/lib/identitySchema.js`](../../apps/core/src/lib/identitySchema.js) — the five tables below, created by `db:init` and `db:prepare`; nothing reads them yet |
+| Identity model | [`apps/core/src/lib/identitySchema.js`](../../apps/core/src/lib/identitySchema.js) — the five tables below, created by `db:init` and `db:prepare`; the backfill writes to them, auth does not read them yet |
+| Admin identity backfill | [`apps/core/scripts/backfill-admin-users-identity.mjs`](../../apps/core/scripts/backfill-admin-users-identity.mjs) — dry run by default, `--apply` to copy `admin_users` into `users`, `user_emails` and `user_credentials`; `users.legacy_admin_user_id` records the old id and `users.username` keeps the login/RLS key reachable |
 | Identity package | [`packages/identity`](../../packages/identity) — placeholder, intended home for the model below |
 | Migrations | [`packages/db/supabase/migrations`](../../packages/db/supabase/migrations) — empty, intended home for the schema change. Until then the interim `identitySchema.js` is the migration of record |
 
@@ -148,15 +149,20 @@ Sequencing notes:
   is the interim home and is applied by both `db:init` and `db:prepare`. Moving it to
   `packages/identity` and `packages/db/supabase/migrations` is a follow-up, not a prerequisite
   for #3.
+- **Backfilled admins keep their old identity mapping on `users`.** `users.username`, `role`,
+  `domain` and `timezone` preserve the `admin_users` profile, and `users.legacy_admin_user_id`
+  maps each row back to `admin_users.id` so the backfill is re-runnable. A duplicate address
+  gets one verified primary (lowest `admin_users.id` unless `--verify-admin` selects another);
+  the remaining rows are left unverified and non-primary.
 - **Identity tables are protected by RLS policies issued only to the backend runtime role.**
   They hold addresses and password hashes; Supabase `anon`, `authenticated`, and other public
   roles remain denied even if public schema table grants exist.
 
 ## Open questions
 
-- `admin_users.email` is nullable and not unique today. Duplicate addresses will surface in the
-  #3 dry run; each duplicate needs a decision (one verified primary, the other left unverified)
-  before the backfill is applied.
+- `admin_users.email` is nullable and not unique. The #3 dry run reports duplicate addresses
+  and rows without one; each duplicate group still needs a decision on which admin owns the
+  verified primary, which `--verify-admin <admin_users.id>` records when it is not the lowest id.
 - Whether the seeded superadmin in #9 gets an invite token or a password-reset link on first
   deploy.
 - Whether Google Workspace `hd` restriction belongs in #11 or in the per-domain policy (#14).
