@@ -7,9 +7,10 @@
  * row instead, so one admin's drag-and-drop never changes what their colleagues
  * see.
  *
- * The row is keyed by (domain, username, key): a layout belongs to one admin *in
- * one domain*, because the cards available differ per domain. A missing row means
- * "no override" — the caller falls back to the domain default.
+ * The row is keyed by (domain, user_id, key) (with the username kept for the
+ * compatibility window): a layout belongs to one admin *in one domain*, because
+ * the cards available differ per domain. A missing row means "no override" — the
+ * caller falls back to the domain default.
  *
  * Only keys that survive `normalizeAdminDashboardCardOrder` are stored, so a
  * retired card key drops out rather than resurrecting later.
@@ -23,9 +24,12 @@ const DASHBOARD_CARD_ORDER_SETTING_KEY = 'adminDashboardCardOrder'
 /**
  * One admin's saved layout in `domain`, or `null` when they have never
  * personalised it and should follow the domain default.
+ *
+ * @param {string} domain
+ * @param {{ userId?: string, username?: string } | string} user identity, or a username for compatibility
  */
-export async function getAdminDashboardCardOrder(domain, username) {
-    const stored = await getUserSetting(domain, username, DASHBOARD_CARD_ORDER_SETTING_KEY)
+export async function getAdminDashboardCardOrder(domain, user) {
+    const stored = await getUserSetting(domain, user, DASHBOARD_CARD_ORDER_SETTING_KEY)
     return Array.isArray(stored) ? normalizeAdminDashboardCardOrder(stored) : null
 }
 
@@ -34,16 +38,16 @@ export async function getAdminDashboardCardOrder(domain, username) {
  * override so the admin follows the domain default again. Returns the stored
  * order, or null.
  */
-export async function saveAdminDashboardCardOrder(domain, username, order) {
+export async function saveAdminDashboardCardOrder(domain, user, order) {
     const isClearing = order === null || (Array.isArray(order) && order.length === 0)
 
     if (isClearing) {
-        await deleteUserSetting(domain, username, DASHBOARD_CARD_ORDER_SETTING_KEY)
+        await deleteUserSetting(domain, user, DASHBOARD_CARD_ORDER_SETTING_KEY)
         return null
     }
 
     const normalizedOrder = normalizeAdminDashboardCardOrder(order)
-    const saved = await setUserSetting(domain, username, DASHBOARD_CARD_ORDER_SETTING_KEY, normalizedOrder)
+    const saved = await setUserSetting(domain, user, DASHBOARD_CARD_ORDER_SETTING_KEY, normalizedOrder)
     if (!saved) {
         throw new Error('Failed to persist the dashboard layout')
     }

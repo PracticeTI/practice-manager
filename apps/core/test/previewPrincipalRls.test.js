@@ -26,7 +26,7 @@ test('a scoped preview principal binds the domain and never claims superadmin', 
   }
 
   const setConfig = connection.queries.find((entry) => entry.sql.includes('set_config'))
-  assert.deepEqual(setConfig.params, ['preview-domain', 'admin', ''])
+  assert.deepEqual(setConfig.params, ['preview-domain', 'admin', '', ''])
 })
 
 test('any role other than superadmin is coerced to admin, which keeps the domain predicate', async () => {

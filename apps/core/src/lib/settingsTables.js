@@ -48,16 +48,17 @@ export const SETTINGS_TABLE_STATEMENTS = [
     )`,
     'CREATE INDEX IF NOT EXISTS domain_settings_key_idx ON domain_settings (key)',
     // Per-user values: one admin's dashboard layout today, other per-admin
-    // preferences later. `domain` keeps a preference scoped to the tenant it was
-    // set in, and the primary key already serves both list queries.
+    // preferences later. `user_id` is the identity; `username` stays populated
+    // for the compatibility RLS predicate until the follow-up drops it.
     `CREATE TABLE IF NOT EXISTS user_settings (
         domain VARCHAR(100) NOT NULL,
+        user_id UUID NOT NULL,
         username VARCHAR(100) NOT NULL,
         key VARCHAR(255) NOT NULL,
         value TEXT NOT NULL,
         created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
         updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-        PRIMARY KEY (domain, username, key)
+        PRIMARY KEY (domain, user_id, key)
     )`,
 ]
 

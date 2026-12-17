@@ -79,7 +79,10 @@ export async function GET(request) {
     }
 
     try {
-        const cardOrder = await getAdminDashboardCardOrder(scope.domain, scope.username)
+        const cardOrder = await getAdminDashboardCardOrder(scope.domain, {
+            userId: scope.sub,
+            username: scope.username,
+        })
         return NextResponse.json({
             success: true,
             sub: scope.sub,
@@ -109,7 +112,11 @@ export async function PUT(request) {
     }
 
     try {
-        const savedOrder = await saveAdminDashboardCardOrder(scope.domain, scope.username, cardOrder)
+        const savedOrder = await saveAdminDashboardCardOrder(
+            scope.domain,
+            { userId: scope.sub, username: scope.username },
+            cardOrder
+        )
         return NextResponse.json({
             success: true,
             sub: scope.sub,

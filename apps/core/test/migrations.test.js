@@ -54,3 +54,17 @@ test('finds the repository migrations from the repo root', () => {
     assert.equal(resolved, path.join(repoRoot, 'packages', 'db', 'supabase', 'migrations'))
     assert.ok(listMigrations(resolved).length >= 1)
 })
+
+test('user_settings is re-keyed on user_id with a compatibility RLS predicate', () => {
+    const repoRoot = path.resolve(import.meta.dirname, '..', '..', '..')
+    const migration = listMigrations(path.join(repoRoot, 'packages', 'db', 'supabase', 'migrations'))
+        .find((entry) => entry.name.includes('rekey_user_settings_user_id'))
+    assert.ok(migration, 're-key migration exists')
+
+    const sql = fs.readFileSync(migration.file, 'utf8')
+    assert.match(sql, /ADD COLUMN IF NOT EXISTS user_id UUID/i)
+    assert.match(sql, /UPDATE public\.user_settings s\s+SET user_id/i)
+    assert.match(sql, /PRIMARY KEY \(domain, user_id, key\)/i)
+    assert.match(sql, /app\.current_user_id/)
+    assert.match(sql, /app\.current_username/)
+})

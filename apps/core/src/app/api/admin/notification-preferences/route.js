@@ -53,7 +53,7 @@ export async function GET(request) {
     try {
         const domain = resolvePreferencesDomain(request, scope)
         const [preferences, email, contactRecipient] = await Promise.all([
-            getAdminNotificationPreferences(scope.username, { domain }),
+            getAdminNotificationPreferences(scope.username, { domain, userId: scope.sub }),
             getAdminNotificationEmail(scope.username),
             getDomainContactRecipient(domain),
         ])
@@ -89,6 +89,7 @@ export async function PUT(request) {
     try {
         const preferences = await updateAdminNotificationPreferences(scope.username, patch, {
             domain: resolvePreferencesDomain(request, scope),
+            userId: scope.sub,
         })
         return NextResponse.json({ sub: scope.sub || null, username: scope.username, preferences })
     } catch (error) {

@@ -31,8 +31,9 @@ test('runs an operation with transaction-local RLS context', async () => {
             {
                 sql: `SELECT set_config('app.current_domain', $1, true),
               set_config('app.current_role', $2, true),
-              set_config('app.current_username', $3, true)`,
-                values: ['domain-a', 'admin', ''],
+              set_config('app.current_username', $3, true),
+              set_config('app.current_user_id', $4, true)`,
+                values: ['domain-a', 'admin', '', ''],
             },
             { sql: 'COMMIT', values: undefined },
         ])

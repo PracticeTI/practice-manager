@@ -25,16 +25,17 @@ import { applySessionRlsContext, applySuperAdminSessionContext } from './postgre
 
 /**
  * @param {string} domain
- * @param {object} [options] `username` binds `app.current_username` for per-user
- *   tables; the rest is passed through to getDatabaseConnection.
+ * @param {object} [options] `username` and `userId` (or `sub`) bind
+ *   `app.current_username` / `app.current_user_id` for per-user tables; the rest
+ *   is passed through to getDatabaseConnection.
  * @returns {Promise<object>} A connection whose session is scoped to `domain`.
  */
 export async function getDomainBoundConnection(domain, options = {}) {
-  const { username, ...connectionOptions } = options || {}
+  const { username, userId = null, sub = null, ...connectionOptions } = options || {}
   const connection = await getDatabaseConnection(connectionOptions)
 
   try {
-    await applySessionRlsContext(connection, { domain, username })
+    await applySessionRlsContext(connection, { domain, username, userId: userId || sub })
   } catch (error) {
     await connection.end?.().catch(() => {})
     throw error

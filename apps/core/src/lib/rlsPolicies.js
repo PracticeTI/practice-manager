@@ -118,10 +118,11 @@ export const SERVICE_ONLY_TABLES = ['api_rate_limits', ...IDENTITY_TABLES]
 export const OWNER_ONLY_TABLES = ['schema_migrations']
 
 // One row per admin *in a domain*: the Admin dashboard layout and the
-// notification preferences. Both predicates are required — the username keeps
-// peers from reading each other's rows, and the domain keeps an admin's values
-// from leaking across tenants. `app.current_username` is bound by
-// `getDomainBoundConnection(domain, { username })`.
+// notification preferences. Both predicates are required — the user keeps peers
+// from reading each other's rows, and the domain keeps an admin's values from
+// leaking across tenants. `app.current_user_id` (and `app.current_username` for
+// the compatibility window) is bound by `getDomainBoundConnection(domain,
+// { username, userId })`.
 //
 // This replaced the `admin_notification_settings` per-admin table; that table is
 // retired and every reader now goes through `user_settings`.
@@ -437,16 +438,21 @@ function tenantInsertSuperadminWritePolicy(table, { role = DEFAULT_POLICY_ROLE }
 }
 
 /**
- * Per-user rows inside a tenant: both the username and the domain have to match
- * the bound session. The tenant half is what `GET /api/settings/domains` already
- * relies on; the username half is what stops an admin reading a colleague's row.
+ * Per-user rows inside a tenant: both the user and the domain have to match the
+ * bound session. The tenant half is what `GET /api/settings/domains` already
+ * relies on; the user half is what stops an admin reading a colleague's row.
+ * The username clause is the compatibility predicate for old deployments/tokens
+ * while `username` is still present.
  */
 function userScopedPolicy(table, { role = DEFAULT_POLICY_ROLE } = {}) {
     const target = `public.${quoteIdentifier(table)}`
     const policyName = quoteIdentifier(`${table}_user_policy`)
     const predicate = `${SUPERADMIN_PREDICATE}
                 OR (${quoteIdentifier('domain')} = current_setting('app.current_domain', true)
-                    AND username = current_setting('app.current_username', true))`
+                    AND (
+                        ${quoteIdentifier('user_id')}::text = current_setting('app.current_user_id', true)
+                        OR ${quoteIdentifier('username')} = current_setting('app.current_username', true)
+                    ))`
     return [
         `ALTER TABLE ${target} ENABLE ROW LEVEL SECURITY`,
         `DROP POLICY IF EXISTS ${quoteIdentifier(`dev_allow_all_${table}`)} ON ${target}`,
