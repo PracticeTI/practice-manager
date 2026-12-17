@@ -41,9 +41,19 @@ function isNextDevCache(source) {
   return nextIndex !== -1 && (parts[nextIndex + 1] === 'dev' || parts[nextIndex + 1] === 'cache')
 }
 
+// Next tracing can drag a previous Electron package under apps/desktop/release into the
+// standalone tree. That output is large and belongs to the shell package, not the server.
+function isDesktopReleaseArtifact(source) {
+  const parts = path.relative(STANDALONE, source).split(path.sep)
+  return parts[0] === 'apps' && parts[1] === 'desktop' && parts[2] === 'release'
+}
+
 rmSync(STAGE, { recursive: true, force: true })
 mkdirSync(path.dirname(STAGE), { recursive: true })
-cpSync(STANDALONE, STAGE, { recursive: true, filter: (source) => !isNextDevCache(source) })
+cpSync(STANDALONE, STAGE, {
+  recursive: true,
+  filter: (source) => !isNextDevCache(source) && !isDesktopReleaseArtifact(source),
+})
 
 // Developer dotenv files are gitignored but Next can trace them into the standalone
 // output. The desktop app reads its configuration from the setup wizard and database,
