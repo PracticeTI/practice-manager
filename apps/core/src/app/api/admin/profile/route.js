@@ -1,6 +1,8 @@
 import { NextResponse } from 'next/server'
 import { verifyAdminToken, unauthorizedResponse } from '@/lib/auth.js'
 import { findAdminUserForTokenUser, updateAdminUser, normalizeAdminUserProfile } from '@/lib/adminUsers.js'
+import { ADMIN_ROLE_SUPERADMIN, normalizeAdminRole } from '@/lib/adminRoles.js'
+import { getDomainBoundConnection, getSuperAdminConnection } from '@/lib/domainScopedConnection.js'
 import {
     applyAdminEmailState,
     getAdminEmailState,
@@ -120,7 +122,22 @@ export async function PATCH(request) {
 
         let updated = resolved.record
         if (Object.keys(fields).length > 0) {
-            updated = await updateAdminUser(resolved.record.id, fields)
+            const isSuperAdminRecord = normalizeAdminRole(resolved.record.role) === ADMIN_ROLE_SUPERADMIN
+            if (!isSuperAdminRecord && !resolved.record.domain) {
+                return NextResponse.json({ error: 'Admin account has no domain scope' }, { status: 403 })
+            }
+
+            const connection = isSuperAdminRecord
+                ? await getSuperAdminConnection()
+                : await getDomainBoundConnection(resolved.record.domain, {
+                    username: resolved.record.username,
+                    userId: resolved.user?.sub || null,
+                })
+            try {
+                updated = await updateAdminUser(resolved.record.id, fields, { connection })
+            } finally {
+                await connection.end?.().catch(() => { })
+            }
             if (!updated) {
                 return NextResponse.json({ error: 'This session has no stored profile' }, { status: 404 })
             }

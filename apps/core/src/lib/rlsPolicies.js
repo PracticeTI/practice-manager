@@ -171,8 +171,9 @@ export const GLOBAL_STATE_TABLES = ['system_settings']
 
 // Admin identities. Login resolves a username before any token, domain or
 // per-admin setting exists, and notification delivery looks up other admins'
-// addresses, so reads cannot be scoped to the current user. Writes stay
-// superadmin-only, matching the API, which already requires superadmin.
+// addresses, so reads cannot be scoped to the current user. Inserts and deletes
+// stay superadmin-only, matching the users API. An admin may update their own row
+// through the profile route, so updates also match the session's username.
 export const ADMIN_IDENTITY_TABLES = ['admin_users']
 
 export const RLS_POLICY_TABLES = [
@@ -502,6 +503,12 @@ function globalStatePolicy(table, { role = DEFAULT_POLICY_ROLE } = {}) {
     ]
 }
 
+const ADMIN_SELF_UPDATE_PREDICATE = `${SUPERADMIN_PREDICATE}
+                OR (
+                    NULLIF(current_setting('app.current_username', true), '') IS NOT NULL
+                    AND lower(username) = lower(current_setting('app.current_username', true))
+                )`
+
 function adminIdentityPolicy(table, { role = DEFAULT_POLICY_ROLE } = {}) {
     const target = `public.${quoteIdentifier(table)}`
     const readPolicy = quoteIdentifier(`${table}_read_policy`)
@@ -518,8 +525,8 @@ function adminIdentityPolicy(table, { role = DEFAULT_POLICY_ROLE } = {}) {
         `CREATE POLICY ${quoteIdentifier(`${table}_insert_policy`)} ON ${target} FOR INSERT ${roleClause(role)}
             WITH CHECK (${SUPERADMIN_PREDICATE})`,
         `CREATE POLICY ${quoteIdentifier(`${table}_update_policy`)} ON ${target} FOR UPDATE ${roleClause(role)}
-            USING (${SUPERADMIN_PREDICATE})
-            WITH CHECK (${SUPERADMIN_PREDICATE})`,
+            USING (${ADMIN_SELF_UPDATE_PREDICATE})
+            WITH CHECK (${ADMIN_SELF_UPDATE_PREDICATE})`,
         `CREATE POLICY ${quoteIdentifier(`${table}_delete_policy`)} ON ${target} FOR DELETE ${roleClause(role)}
             USING (${SUPERADMIN_PREDICATE})`,
     ]

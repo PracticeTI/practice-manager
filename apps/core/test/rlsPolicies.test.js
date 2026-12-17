@@ -260,7 +260,7 @@ test('keeps public content readable and its writes tenant-scoped', () => {
     }
 })
 
-test('lets any request read admin identities but only superadmins change them', () => {
+test('lets any request read admin identities, superadmins change them, and an admin update their own row', () => {
     const statements = buildPolicyStatements()
     const table = ADMIN_IDENTITY_TABLES[0]
 
@@ -274,6 +274,12 @@ test('lets any request read admin identities but only superadmins change them', 
         assert.ok(policy, `missing ${verb} policy for ${table}`)
         assert.match(policy, /current_setting\('app\.current_role', true\) = 'superadmin'/)
     }
+
+    const updatePolicy = statements.find(
+        (statement) => statement.startsWith(`CREATE POLICY "${table}_update_policy"`)
+    )
+    assert.match(updatePolicy, /app\.current_username/)
+    assert.match(updatePolicy, /lower\(username\) = lower\(current_setting\('app\.current_username', true\)\)/)
 })
 
 test('gives global state a single permissive policy', () => {

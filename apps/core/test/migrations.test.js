@@ -68,3 +68,17 @@ test('user_settings is re-keyed on user_id with a compatibility RLS predicate', 
     assert.match(sql, /app\.current_user_id/)
     assert.match(sql, /app\.current_username/)
 })
+
+test('restores admin_users identity keys and lets an admin update only their own row', () => {
+    const repoRoot = path.resolve(import.meta.dirname, '..', '..', '..')
+    const migration = listMigrations(path.join(repoRoot, 'packages', 'db', 'supabase', 'migrations'))
+        .find((entry) => entry.name.includes('admin_users_keys_and_self_update'))
+    assert.ok(migration, 'admin_users keys/self-update migration exists')
+
+    const sql = fs.readFileSync(migration.file, 'utf8')
+    assert.match(sql, /ADD CONSTRAINT admin_users_pkey PRIMARY KEY \(id\)/i)
+    assert.match(sql, /ADD CONSTRAINT admin_users_username_key UNIQUE \(username\)/i)
+    assert.match(sql, /row_number\(\) OVER \(PARTITION BY id/i)
+    assert.match(sql, /app\.current_role/)
+    assert.match(sql, /app\.current_username/)
+})

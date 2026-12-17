@@ -2,6 +2,8 @@ import { NextResponse } from 'next/server'
 import { verifyAdminToken, isSuperAdmin, unauthorizedResponse } from '@/lib/auth.js'
 import { listAdminUsers, createAdminUser, generateAdminUsername, normalizeAdminUserProfile } from '@/lib/adminUsers.js'
 import { resolveAdminRoleAssignment } from '@/lib/adminRoles.js'
+import { detectDatabaseType } from '@/lib/database.js'
+import { getSuperAdminConnection } from '@/lib/domainScopedConnection.js'
 import { decorateAdminUsersWithEmailStates } from '@/lib/identityEmails.js'
 
 export async function GET(request) {
@@ -49,14 +51,20 @@ export async function POST(request) {
             return NextResponse.json({ error: 'Username must be at least 3 characters' }, { status: 400 })
         }
 
-        const newUser = await createAdminUser({
-            username: requestedUsername || generateAdminUsername({ email: profile.email }),
-            password,
-            role: assignment.role,
-            domain: assignment.domain,
-            email: profile.email,
-            timezone: profile.timezone,
-        })
+        const connection = detectDatabaseType() === 'postgresql' ? await getSuperAdminConnection() : null
+        let newUser
+        try {
+            newUser = await createAdminUser({
+                username: requestedUsername || generateAdminUsername({ email: profile.email }),
+                password,
+                role: assignment.role,
+                domain: assignment.domain,
+                email: profile.email,
+                timezone: profile.timezone,
+            }, { connection })
+        } finally {
+            await connection?.end?.().catch(() => { })
+        }
         const [user] = await decorateAdminUsersWithEmailStates([newUser])
         return NextResponse.json({ user }, { status: 201 })
     } catch (error) {

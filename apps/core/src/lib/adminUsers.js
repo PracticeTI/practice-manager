@@ -300,14 +300,15 @@ export async function createAdminUser({
     domain = null,
     email = null,
     timezone = null,
-}) {
+}, options = {}) {
     const dbType = detectDatabaseType()
     if (!dbType || dbType === 'mongodb') {
         throw new Error('Database not configured or unsupported type for admin users')
     }
 
     const passwordHash = await hashPassword(password)
-    const client = await getDatabaseConnection()
+    const providedConnection = options?.connection || null
+    const client = providedConnection || await getDatabaseConnection()
     try {
         await ensureAdminUsersTable(client, dbType)
         const result = await client.query(
@@ -324,7 +325,7 @@ export async function createAdminUser({
         }
         return created
     } finally {
-        await releaseClient(client, dbType)
+        if (!providedConnection) await releaseClient(client, dbType)
     }
 }
 
@@ -336,7 +337,7 @@ export async function createAdminUser({
  * (see `resolveAdminRoleAssignment`). Returns the updated user, or null when no
  * fields were supplied or the user does not exist.
  */
-export async function updateAdminUser(id, fields = {}) {
+export async function updateAdminUser(id, fields = {}, options = {}) {
     const dbType = detectDatabaseType()
     if (!dbType || dbType === 'mongodb') {
         throw new Error('Database not configured or unsupported type for admin users')
@@ -357,7 +358,8 @@ export async function updateAdminUser(id, fields = {}) {
     if (assignments.length === 0) return null
 
     values.push(id)
-    const client = await getDatabaseConnection()
+    const providedConnection = options?.connection || null
+    const client = providedConnection || await getDatabaseConnection()
     try {
         await ensureAdminUsersTable(client, dbType)
         const result = await client.query(
@@ -366,17 +368,18 @@ export async function updateAdminUser(id, fields = {}) {
         )
         return result.rows[0] || null
     } finally {
-        await releaseClient(client, dbType)
+        if (!providedConnection) await releaseClient(client, dbType)
     }
 }
 
-export async function deleteAdminUser(id) {
+export async function deleteAdminUser(id, options = {}) {
     const dbType = detectDatabaseType()
     if (!dbType || dbType === 'mongodb') {
         throw new Error('Database not configured or unsupported type for admin users')
     }
 
-    const client = await getDatabaseConnection()
+    const providedConnection = options?.connection || null
+    const client = providedConnection || await getDatabaseConnection()
     try {
         const result = await client.query(
             'DELETE FROM admin_users WHERE id = $1 RETURNING id',
@@ -390,6 +393,6 @@ export async function deleteAdminUser(id) {
         }
         return true
     } finally {
-        await releaseClient(client, dbType)
+        if (!providedConnection) await releaseClient(client, dbType)
     }
 }

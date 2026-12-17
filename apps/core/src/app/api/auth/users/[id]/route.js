@@ -2,6 +2,8 @@ import { NextResponse } from 'next/server'
 import { verifyAdminToken, isSuperAdmin, unauthorizedResponse } from '@/lib/auth.js'
 import { deleteAdminUser, findAdminUserById, updateAdminUser, normalizeAdminUserProfile } from '@/lib/adminUsers.js'
 import { normalizeAdminRole, resolveAdminRoleAssignment } from '@/lib/adminRoles.js'
+import { detectDatabaseType } from '@/lib/database.js'
+import { getSuperAdminConnection } from '@/lib/domainScopedConnection.js'
 import {
     decorateAdminUsersWithEmailStates,
     requestAdminEmailChange,
@@ -21,6 +23,16 @@ async function requireSuperAdmin(request) {
 function parseUserId(id) {
     const numericId = parseInt(id, 10)
     return Number.isNaN(numericId) ? null : numericId
+}
+
+async function withAdminUsersWriteConnection(operation) {
+    if (detectDatabaseType() !== 'postgresql') return operation(null)
+    const connection = await getSuperAdminConnection()
+    try {
+        return await operation(connection)
+    } finally {
+        await connection.end?.().catch(() => { })
+    }
 }
 
 export async function PATCH(request, { params }) {
@@ -81,7 +93,9 @@ export async function PATCH(request, { params }) {
 
         let updatedUser = currentUser
         if (Object.keys(fields).length > 0) {
-            updatedUser = await updateAdminUser(numericId, fields)
+            updatedUser = await withAdminUsersWriteConnection((connection) =>
+                updateAdminUser(numericId, fields, { connection })
+            )
             if (!updatedUser) {
                 return NextResponse.json({ error: 'User not found' }, { status: 404 })
             }
@@ -147,7 +161,9 @@ export async function DELETE(request, { params }) {
             )
         }
 
-        const deleted = await deleteAdminUser(numericId)
+        const deleted = await withAdminUsersWriteConnection((connection) =>
+            deleteAdminUser(numericId, { connection })
+        )
         if (!deleted) {
             return NextResponse.json({ error: 'User not found' }, { status: 404 })
         }

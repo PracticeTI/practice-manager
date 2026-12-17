@@ -19,7 +19,7 @@ Every table with RLS enabled now carries a policy. `src/lib/rlsPolicies.js` defi
 | User-scoped | `user_settings` | `user_id = app.current_user_id` (or compatibility `username = app.current_username`) **and** `domain = app.current_domain`; superadmins bypass both. Replaces the retired `admin_notification_settings` |
 | Public read | `content` | read for everyone; insert/update/delete only for superadmins or the row's own (or unowned) domain |
 | Global state | `system_settings` | permissive; global key/value with no tenant column, written by unauthenticated routes |
-| Admin identity | `admin_users` | read for everyone (login and notification lookup precede any user context); writes for superadmins |
+| Admin identity | `admin_users` | read for everyone (login and notification lookup precede any user context); inserts and deletes for superadmins; updates for superadmins or the row's own `username = app.current_username` (self-service profile edits) |
 
 Every policy is issued `TO` the runtime role (`POSTGRES_RLS_RUNTIME_ROLE`, default
 `practice_manager_app`), never to `PUBLIC`. A Supabase project grants `anon` and `authenticated`
