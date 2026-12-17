@@ -15,6 +15,8 @@ import { ensureAdminIdentity } from './identityEmails.js'
 import { generateEmailToken, hashEmailToken, isValidEmailAddress, normalizeEmailAddress } from './identityEmails.js'
 
 export const PASSWORD_RESET_PURPOSE = 'password_reset'
+export const INVITE_PURPOSE = 'invite'
+export const PASSWORD_SETUP_PURPOSES = [PASSWORD_RESET_PURPOSE, INVITE_PURPOSE]
 export const PASSWORD_RESET_TOKEN_TTL_MINUTES = 60
 export const PASSWORD_MIN_LENGTH = 6
 
@@ -224,15 +226,15 @@ export async function resetPasswordWithToken({ token, password, confirmPassword 
         await connection.query('BEGIN')
         try {
             const stored = await connection.query(
-                `SELECT t.id, t.user_id, u.username, u.legacy_admin_user_id
+                `SELECT t.id, t.user_id, t.purpose, u.username, u.legacy_admin_user_id
                  FROM user_tokens t
                  JOIN users u ON u.id = t.user_id
-                 WHERE t.purpose = $1
-                   AND t.token_hash = $2
+                 WHERE t.purpose = ANY($2::text[])
+                   AND t.token_hash = $1
                    AND t.consumed_at IS NULL
                    AND t.expires_at > NOW()
                  FOR UPDATE OF t`,
-                [PASSWORD_RESET_PURPOSE, tokenHash]
+                [tokenHash, PASSWORD_SETUP_PURPOSES]
             )
             if (!stored.rows?.length) {
                 await connection.query('ROLLBACK')
@@ -270,14 +272,15 @@ export async function resetPasswordWithToken({ token, password, confirmPassword 
             await connection.query(
                 `UPDATE user_tokens
                     SET consumed_at = NOW()
-                  WHERE user_id = $1 AND purpose = $2 AND consumed_at IS NULL`,
-                [entry.user_id, PASSWORD_RESET_PURPOSE]
+                  WHERE user_id = $1 AND purpose = ANY($2::text[]) AND consumed_at IS NULL`,
+                [entry.user_id, PASSWORD_SETUP_PURPOSES]
             )
 
             await connection.query('COMMIT')
             return {
                 success: true,
                 username: entry.username,
+                purpose: entry.purpose,
                 sessionVersion: Number(versioned.rows?.[0]?.session_version || 1),
             }
         } catch (error) {

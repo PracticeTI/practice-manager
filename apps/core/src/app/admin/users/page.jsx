@@ -175,10 +175,10 @@ export default function AdminUsersPage() {
 
         const token = window.localStorage.getItem('adminToken')
         const current = users.find(user => user.id === id)
-        const payload = {
-            role: editRole,
-            domain: editNeedsDomain ? editDomain.trim() : '',
-            timezone: editTimezone.trim(),
+        const payload = { timezone: editTimezone.trim() }
+        if (normalizeAdminRole(current?.role) !== 'superadmin') {
+            payload.role = editRole
+            payload.domain = editNeedsDomain ? editDomain.trim() : ''
         }
         if (editEmail.trim().toLowerCase() !== String(current?.email || '').trim().toLowerCase()) {
             payload.email = editEmail.trim()
@@ -549,10 +549,11 @@ export default function AdminUsersPage() {
 
                     <div className="mt-6 pt-4 border-t border-gray-100">
                         <p className="text-xs text-gray-400">
-                            The primary superadmin is configured via the <code className="bg-gray-100 px-1 rounded">ADMIN_USERNAME</code> /
-                            {' '}<code className="bg-gray-100 px-1 rounded">ADMIN_PASSWORD</code> environment variables and is not listed here.
-                            Roles are defined in <code className="bg-gray-100 px-1 rounded">src/lib/adminRoles.js</code>; only a
-                            domain admin carries a domain.
+                            The superadmin is seeded as a real identity account with a verified email address and cannot be
+                            assigned or reshaped here. <code className="bg-gray-100 px-1 rounded">ADMIN_USERNAME</code> /
+                            {' '}<code className="bg-gray-100 px-1 rounded">ADMIN_PASSWORD</code> remain temporary break-glass for
+                            existing deployments. Roles are defined in <code className="bg-gray-100 px-1 rounded">src/lib/adminRoles.js</code>;
+                            only a domain admin carries a domain.
                         </p>
                     </div>
                 </section>

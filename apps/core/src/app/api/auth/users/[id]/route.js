@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server'
 import { verifyAdminToken, isSuperAdmin, unauthorizedResponse } from '@/lib/auth.js'
 import { deleteAdminUser, findAdminUserById, updateAdminUser, normalizeAdminUserProfile } from '@/lib/adminUsers.js'
-import { resolveAdminRoleAssignment } from '@/lib/adminRoles.js'
+import { normalizeAdminRole, resolveAdminRoleAssignment } from '@/lib/adminRoles.js'
 import {
     decorateAdminUsersWithEmailStates,
     requestAdminEmailChange,
@@ -56,6 +56,12 @@ export async function PATCH(request, { params }) {
             if (!currentUser) {
                 return NextResponse.json({ error: 'User not found' }, { status: 404 })
             }
+        }
+        if (changesRole && normalizeAdminRole(currentUser?.role) === 'superadmin') {
+            return NextResponse.json(
+                { error: 'The superadmin role is seeded as a real account and is not assignable here' },
+                { status: 400 }
+            )
         }
 
         const fields = {}
@@ -128,6 +134,17 @@ export async function DELETE(request, { params }) {
         const numericId = parseUserId(id)
         if (numericId === null) {
             return NextResponse.json({ error: 'Invalid user ID' }, { status: 400 })
+        }
+
+        const current = await findAdminUserById(numericId)
+        if (!current) {
+            return NextResponse.json({ error: 'User not found' }, { status: 404 })
+        }
+        if (normalizeAdminRole(current.role) === 'superadmin') {
+            return NextResponse.json(
+                { error: 'The superadmin account cannot be deleted here' },
+                { status: 400 }
+            )
         }
 
         const deleted = await deleteAdminUser(numericId)

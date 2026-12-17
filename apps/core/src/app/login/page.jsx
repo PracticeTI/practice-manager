@@ -6,7 +6,6 @@ import { useRouter } from 'next/navigation'
 import { getAdminSetupStatus, getOrCreateAdminTokenForLocalhost, persistAdminSession } from '@/lib/clientAdminAuth'
 
 export default function LoginPage() {
-    const [username, setUsername] = useState('')
     const [identifier, setIdentifier] = useState('')
     const [password, setPassword] = useState('')
     const [confirmPassword, setConfirmPassword] = useState('')
@@ -73,8 +72,8 @@ export default function LoginPage() {
         e.preventDefault()
         setError('')
 
-        if (!username || !password) {
-            setError('Username and password are required')
+        if (!identifier || !password) {
+            setError('Email and password are required')
             return
         }
 
@@ -91,16 +90,17 @@ export default function LoginPage() {
                 headers: {
                     'Content-Type': 'application/json',
                 },
-                body: JSON.stringify({ username, password }),
+                body: JSON.stringify({ email: identifier, password }),
             })
 
             const data = await response.json()
 
             if (response.ok && data.success) {
                 setError('')
-                alert('Admin credentials saved successfully! Please restart your admin server to apply changes.')
+                setCredentialsConfigured(true)
                 setSetupMode(false)
-                window.location.reload()
+                setPassword('')
+                setConfirmPassword('')
             } else if (data.isProduction) {
                 setError(data.message)
             } else {
@@ -159,22 +159,23 @@ export default function LoginPage() {
             <div className="min-h-screen flex items-center justify-center bg-white">
                 <div className="border border-gray-300 p-8 w-full max-w-md">
                     <div className="text-center mb-8">
-                        <h1 className="text-2xl font-semibold text-gray-900 mb-2">Admin Setup Required</h1>
-                        <p className="text-gray-600 text-sm">Create your admin credentials to get started</p>
+                        <h1 className="text-2xl font-semibold text-gray-900 mb-2">Superadmin Setup Required</h1>
+                        <p className="text-gray-600 text-sm">Create the real superadmin account to get started</p>
                     </div>
 
                     <form onSubmit={handleSetupSubmit} className="space-y-5">
                         <div>
-                            <label htmlFor="setup-username" className="block text-sm font-medium text-gray-700 mb-1">
-                                Username
+                            <label htmlFor="setup-email" className="block text-sm font-medium text-gray-700 mb-1">
+                                Email address
                             </label>
                             <input
-                                id="setup-username"
-                                type="text"
-                                value={username}
-                                onChange={(e) => setUsername(e.target.value)}
+                                id="setup-email"
+                                type="email"
+                                value={identifier}
+                                onChange={(e) => setIdentifier(e.target.value)}
                                 className="w-full px-3 py-2 border border-gray-300 text-gray-900 focus:outline-none focus:border-gray-400 focus:ring-1 focus:ring-gray-400"
-                                placeholder="Choose a username (min 3 chars)"
+                                placeholder="you@example.com"
+                                autoComplete="email"
                                 required
                             />
                         </div>
@@ -226,7 +227,7 @@ export default function LoginPage() {
 
                     <div className="mt-6 p-4 bg-gray-50 border border-gray-300">
                         <p className="text-xs text-gray-600">
-                            <strong>Note:</strong> Credentials will be saved to <code className="bg-gray-100 px-1">.env.local</code> in your project root. Restart your admin server to apply changes.
+                            <strong>Note:</strong> This creates a real identity account with a verified email address. You can sign in with that email and password immediately.
                         </p>
                     </div>
                 </div>
@@ -239,52 +240,24 @@ export default function LoginPage() {
             <div className="min-h-screen flex items-center justify-center bg-white">
                 <div className="border border-gray-300 p-8 w-full max-w-2xl">
                     <div className="text-center mb-8">
-                        <h1 className="text-2xl font-semibold text-gray-900 mb-2">Admin Credentials Required</h1>
-                        <p className="text-gray-600 text-sm">Set environment variables on your hosting platform</p>
+                        <h1 className="text-2xl font-semibold text-gray-900 mb-2">Superadmin Setup Required</h1>
+                        <p className="text-gray-600 text-sm">Seed the real superadmin account and set its password from an invite link</p>
                     </div>
 
-                    <div className="space-y-6">
-                        <div className="border border-gray-300 p-4">
-                            <h2 className="font-semibold text-gray-900 mb-3">Vercel</h2>
-                            <ol className="list-decimal list-inside space-y-2 text-sm text-gray-700">
-                                <li>Go to your <a href="https://vercel.com/dashboard" target="_blank" rel="noopener noreferrer" className="text-blue-600 hover:underline">Vercel dashboard</a></li>
-                                <li>Select your project</li>
-                                <li>Navigate to Settings → Environment Variables</li>
-                                <li>Add <code className="bg-gray-100 px-1">ADMIN_USERNAME</code> with your desired username</li>
-                                <li>Add <code className="bg-gray-100 px-1">ADMIN_PASSWORD</code> with your desired password</li>
-                                <li>Redeploy your application</li>
-                            </ol>
-                        </div>
+                    <div className="border border-gray-300 p-4">
+                        <h2 className="font-semibold text-gray-900 mb-3">Seed a superadmin</h2>
+                        <ol className="list-decimal list-inside space-y-2 text-sm text-gray-700">
+                            <li>Run <code className="bg-gray-100 px-1">npm run seed:superadmin --workspace @practice-manager/core -- --email you@example.com --apply</code></li>
+                            <li>Open the single-use invite link mailed to that address and choose a password.</li>
+                            <li>Sign in with the email address and password.</li>
+                        </ol>
+                    </div>
 
-                        <div className="border border-gray-300 p-4">
-                            <h2 className="font-semibold text-gray-900 mb-3">Netlify</h2>
-                            <ol className="list-decimal list-inside space-y-2 text-sm text-gray-700">
-                                <li>Go to your <a href="https://app.netlify.com" target="_blank" rel="noopener noreferrer" className="text-blue-600 hover:underline">Netlify dashboard</a></li>
-                                <li>Select your site</li>
-                                <li>Navigate to Site Settings → Build & Deploy → Environment</li>
-                                <li>Add <code className="bg-gray-100 px-1">ADMIN_USERNAME</code> with your desired username</li>
-                                <li>Add <code className="bg-gray-100 px-1">ADMIN_PASSWORD</code> with your desired password</li>
-                                <li>Trigger a new deploy</li>
-                            </ol>
-                        </div>
-
-                        <div className="border border-gray-300 p-4">
-                            <h2 className="font-semibold text-gray-900 mb-3">Railway</h2>
-                            <ol className="list-decimal list-inside space-y-2 text-sm text-gray-700">
-                                <li>Go to your <a href="https://railway.app/dashboard" target="_blank" rel="noopener noreferrer" className="text-blue-600 hover:underline">Railway dashboard</a></li>
-                                <li>Select your project</li>
-                                <li>Navigate to Variables</li>
-                                <li>Add <code className="bg-gray-100 px-1">ADMIN_USERNAME</code> with your desired username</li>
-                                <li>Add <code className="bg-gray-100 px-1">ADMIN_PASSWORD</code> with your desired password</li>
-                                <li>Redeploy your application</li>
-                            </ol>
-                        </div>
-
-                        <div className="p-4 bg-gray-50 border border-gray-300">
-                            <p className="text-xs text-gray-600">
-                                <strong>After adding environment variables:</strong> Your hosting platform will automatically redeploy with the new credentials. Once deployed, you&apos;ll be able to log in with your username and password.
-                            </p>
-                        </div>
+                    <div className="mt-6 p-4 bg-gray-50 border border-gray-300">
+                        <p className="text-xs text-gray-600">
+                            <strong>Break-glass:</strong> <code className="bg-gray-100 px-1">ADMIN_USERNAME</code> and
+                            {' '}<code className="bg-gray-100 px-1">ADMIN_PASSWORD</code> still work temporarily while existing deployments transition.
+                        </p>
                     </div>
                 </div>
             </div>

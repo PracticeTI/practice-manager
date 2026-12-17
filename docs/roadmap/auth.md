@@ -16,7 +16,7 @@ was drafted there; `/admin` and its API routes now live in `apps/core`.
 | Piece | Where |
 |-------|-------|
 | Admin accounts | `admin_users` in [`apps/core/src/lib/adminUsers.js`](../../apps/core/src/lib/adminUsers.js): `id, username UNIQUE, password_hash, role, domain, email (nullable, not unique), timezone` |
-| Primary superadmin | `ADMIN_USERNAME` / `ADMIN_PASSWORD` environment variables, matched in [`apps/core/src/lib/auth.js`](../../apps/core/src/lib/auth.js) |
+| Primary superadmin | Real identity account seeded by [`apps/core/scripts/seed-superadmin.mjs`](../../apps/core/scripts/seed-superadmin.mjs) with the `superadmin` role and verified primary email (invite link to set password); `ADMIN_USERNAME` / `ADMIN_PASSWORD` remain temporary break-glass in [`apps/core/src/lib/auth.js`](../../apps/core/src/lib/auth.js) |
 | Session | HS256 JWT `{ username, role, domain }`, 24h, held in `localStorage.adminToken` |
 | Dev bypass | `localhost-dev-admin-bypass-token` and `vercel-preview-admin-bypass-token` in [`apps/core/src/lib/clientAdminAuth.js`](../../apps/core/src/lib/clientAdminAuth.js) |
 | Row-level security | `app.current_user_id` / compatibility `app.current_username` / `app.current_domain`, bound in [`apps/core/src/lib/postgresRlsContext.js`](../../apps/core/src/lib/postgresRlsContext.js) and enforced by the `user_settings` policy in [`apps/core/src/lib/rlsPolicies.js`](../../apps/core/src/lib/rlsPolicies.js) |
@@ -167,8 +167,8 @@ Sequencing notes:
 - `admin_users.email` is nullable and not unique. The #3 dry run reports duplicate addresses
   and rows without one; each duplicate group still needs a decision on which admin owns the
   verified primary, which `--verify-admin <admin_users.id>` records when it is not the lowest id.
-- Whether the seeded superadmin in #9 gets an invite token or a password-reset link on first
-  deploy.
+- The seeded superadmin in #9 receives a single-use 7-day `invite` token on first deploy, accepted
+  through the reset-password flow, so no password has to live in an environment variable.
 - Whether Google Workspace `hd` restriction belongs in #11 or in the per-domain policy (#14).
   Current thinking: the policy owns it, so it applies to Entra tenant pinning the same way.
 - Whether an admin should be able to hold more than one verified address for notifications, or

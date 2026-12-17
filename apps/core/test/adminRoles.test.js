@@ -70,7 +70,7 @@ test('a new admin defaults to the domain admin role and needs a domain', () => {
 test('the superadmin role cannot be assigned through the users API', () => {
     assert.match(
         resolveAdminRoleAssignment({ role: 'superadmin', domain: 'acme' }).error,
-        /ADMIN_USERNAME/
+        /seeded as a real account/
     )
     assert.equal(resolveAdminRoleAssignment({ role: 'owner' }).error, 'Unknown admin role')
 })

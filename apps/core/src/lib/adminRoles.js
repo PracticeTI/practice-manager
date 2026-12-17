@@ -39,7 +39,7 @@ export const ADMIN_ROLES = [
     {
         value: ADMIN_ROLE_SUPERADMIN,
         label: 'Superadmin',
-        description: 'Configured with ADMIN_USERNAME / ADMIN_PASSWORD and not assignable here.',
+        description: 'Seeded as a real identity account and not assignable here.',
         requiresDomain: false,
         assignable: false,
     },
@@ -140,14 +140,18 @@ export function resolveAdminRoleAssignment(input = {}, current = {}) {
     const submittedDomain = hasOwn(input, 'domain')
 
     let role
+    const currentRole = normalizeAdminRole(current.role)
     if (submittedRole) {
         role = normalizeAdminRole(input.role)
         if (!role) return { error: 'Unknown admin role' }
         if (!isAssignableAdminRole(role)) {
-            return { error: 'The superadmin role is managed through ADMIN_USERNAME / ADMIN_PASSWORD' }
+            return { error: 'The superadmin role is seeded as a real account and is not assignable here' }
+        }
+        if (currentRole === ADMIN_ROLE_SUPERADMIN) {
+            return { error: 'The superadmin role cannot be changed through the users API' }
         }
     } else {
-        role = normalizeAdminRole(current.role) || DEFAULT_ADMIN_ROLE
+        role = currentRole || DEFAULT_ADMIN_ROLE
     }
 
     if (adminRoleRequiresDomain(role)) {

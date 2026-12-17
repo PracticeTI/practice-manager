@@ -34,6 +34,7 @@
     "migrate:scheduling": "node --env-file=.env.local scripts/migrate-scheduling-phase0.mjs --apply",
     "backfill:admin-identity:dry": "node scripts/backfill-admin-users-identity.mjs",
     "backfill:admin-identity": "node scripts/backfill-admin-users-identity.mjs --apply",
+    "seed:superadmin": "node --env-file-if-exists=.env.local --import ./scripts/alias-hooks.mjs scripts/seed-superadmin.mjs",
     "purge:patient-drive-metadata:dry": "node --env-file-if-exists=.env.local scripts/purge-patient-drive-metadata.mjs",
     "purge:patient-drive-metadata": "node --env-file-if-exists=.env.local scripts/purge-patient-drive-metadata.mjs --apply",
     "purge:user-feedback:dry": "node --env-file-if-exists=.env.local scripts/purge-user-feedback.mjs",

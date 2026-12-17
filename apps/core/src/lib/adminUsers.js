@@ -1,9 +1,10 @@
 /**
  * Admin users - DB helpers for role-based access control.
  *
- * Stores additional (non-superadmin) admin users in an `admin_users` table.
- * Superadmin credentials remain in environment variables (ADMIN_USERNAME /
- * ADMIN_PASSWORD).  Every DB-managed user carries an assignable role from
+ * Stores admin users in an `admin_users` table. The seeded superadmin is a real
+ * identity account with the `superadmin` role; ADMIN_USERNAME / ADMIN_PASSWORD
+ * remain only as temporary break-glass during the transition. Every DB-managed
+ * user carries an assignable role from
  * [`adminRoles.js`](./adminRoles.js); a role that requires a domain also stores
  * the domain that restricts which hostnames the admin can administer.
  *
