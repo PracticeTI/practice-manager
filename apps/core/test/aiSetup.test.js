@@ -100,16 +100,27 @@ test('advanced setup keeps per-service providers and models, and keys for each p
 })
 
 test('advanced setup rejects a provider that cannot serve the chosen service', () => {
-    const result = validateAiSetupInput({
+    const invalidWebSearch = validateAiSetupInput({
         mode: 'advanced',
         services: {
             chat: { provider: 'openai' },
             webSearch: { provider: 'deepseek' },
+            transcription: { provider: 'openai' },
+        },
+    })
+    assert.equal(invalidWebSearch.ok, false)
+    assert.match(invalidWebSearch.error, /web search/i)
+
+    const invalidTranscription = validateAiSetupInput({
+        mode: 'advanced',
+        services: {
+            chat: { provider: 'openai' },
+            webSearch: { provider: 'openai' },
             transcription: { provider: 'claude' },
         },
     })
-    assert.equal(result.ok, false)
-    assert.match(result.error, /web search/i)
+    assert.equal(invalidTranscription.ok, false)
+    assert.match(invalidTranscription.error, /transcription/i)
 })
 
 test('advanced setup maps Gemini chat to the assistant Google provider id', () => {

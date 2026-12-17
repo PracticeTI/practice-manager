@@ -45,6 +45,13 @@ rmSync(STAGE, { recursive: true, force: true })
 mkdirSync(path.dirname(STAGE), { recursive: true })
 cpSync(STANDALONE, STAGE, { recursive: true, filter: (source) => !isNextDevCache(source) })
 
+// Developer dotenv files are gitignored but Next can trace them into the standalone
+// output. The desktop app reads its configuration from the setup wizard and database,
+// so shipping a local .env.local would leak keys and override the admin's choices.
+for (const envFile of ['.env', '.env.local', '.env.production', '.env.production.local', '.env.development', '.env.development.local']) {
+  rmSync(path.join(STAGE, 'apps', 'core', envFile), { force: true })
+}
+
 // Next documents these two as the host's responsibility for standalone output.
 cpSync(path.join(CORE, '.next', 'static'), path.join(STAGE, 'apps', 'core', '.next', 'static'), { recursive: true })
 

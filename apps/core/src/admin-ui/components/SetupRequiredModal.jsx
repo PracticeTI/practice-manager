@@ -253,7 +253,7 @@ export default function SetupRequiredModal({
                     <div>
                         <h2 className="text-lg font-semibold text-gray-900">Set up AI</h2>
                         <p className="mt-1 text-sm text-gray-600">
-                            Choose one provider for the Assistant, reporting, web search and transcription.
+                            Choose one provider for the Assistant, reporting, transcription and web search.
                         </p>
                     </div>
                     <button
@@ -318,7 +318,7 @@ export default function SetupRequiredModal({
                                                 >
                                                     <span className="block text-sm font-medium text-gray-900">{option.label}</span>
                                                     <span className="mt-0.5 block text-xs text-gray-500">
-                                                        Assistant, reporting, web search and transcription
+                                                        Assistant, reporting, transcription and web search
                                                     </span>
                                                 </button>
                                             )

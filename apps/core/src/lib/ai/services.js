@@ -25,8 +25,8 @@ export const AI_SERVICE_TRANSCRIPTION = 'transcription'
 
 export const AI_SERVICE_KEYS = [
     AI_SERVICE_CHAT,
-    AI_SERVICE_WEB_SEARCH,
     AI_SERVICE_TRANSCRIPTION,
+    AI_SERVICE_WEB_SEARCH,
 ]
 
 export const AI_SERVICE_META = {
