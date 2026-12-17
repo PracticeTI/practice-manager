@@ -79,8 +79,13 @@ test('users carries the admin backfill mapping and profile columns', () => {
 
     for (const statement of IDENTITY_COLUMN_STATEMENTS) {
         assert.match(statement, /^ALTER TABLE users ADD COLUMN IF NOT EXISTS /)
-        assert.match(statement, /\b(username|role|domain|timezone|legacy_admin_user_id)\b/)
+        assert.match(statement, /\b(username|role|domain|timezone|legacy_admin_user_id|session_version)\b/)
     }
+
+    assert.match(sql, /\bsession_version INTEGER NOT NULL DEFAULT 1\b/)
+    assert.ok(
+        IDENTITY_COLUMN_STATEMENTS.includes('ALTER TABLE users ADD COLUMN IF NOT EXISTS session_version INTEGER NOT NULL DEFAULT 1')
+    )
 
     assert.ok(IDENTITY_INDEX_STATEMENTS.some((sql) => /UNIQUE INDEX.*users_legacy_admin_user_id_key/.test(sql)))
     assert.ok(IDENTITY_INDEX_STATEMENTS.some((sql) => /UNIQUE INDEX.*users_username_key/.test(sql)))

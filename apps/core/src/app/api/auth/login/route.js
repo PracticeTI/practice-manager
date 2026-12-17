@@ -1,24 +1,12 @@
 import { NextResponse } from 'next/server'
-import { SignJWT } from 'jose'
 import { verifyPassword } from '@/lib/adminUsers.js'
 import {
   checkLoginRateLimits,
   normalizeLoginIdentifier,
   resolveAdminLoginCandidate,
 } from '@/lib/adminLogin.js'
+import { getAdminSessionVersionByUsername, issueAdminToken } from '@/lib/adminSessions.js'
 import { clientIp } from '@/lib/rateLimits.js'
-
-const JWT_SECRET = new TextEncoder().encode(
-  process.env.JWT_SECRET || 'your-secret-key-change-in-production'
-)
-
-async function issueToken(claims) {
-  return new SignJWT(claims)
-    .setProtectedHeader({ alg: 'HS256' })
-    .setIssuedAt()
-    .setExpirationTime('24h')
-    .sign(JWT_SECRET)
-}
 
 function setCookieOnResponse(response) {
   const isSecure = process.env.NODE_ENV === 'production'
@@ -64,7 +52,7 @@ export async function POST(request) {
       identifier === normalizeLoginIdentifier(adminUsername) &&
       password === adminPassword
     ) {
-      const token = await issueToken({ username: adminUsername, role: 'superadmin' })
+      const token = await issueAdminToken({ username: adminUsername, role: 'superadmin' })
       const response = NextResponse.json({ token, username: adminUsername })
       setCookieOnResponse(response)
       return response
@@ -80,9 +68,13 @@ export async function POST(request) {
     }
 
     if (dbUser && (await verifyPassword(password, dbUser.password_hash))) {
-      const claims = { username: dbUser.username, role: dbUser.role }
+      const claims = {
+        username: dbUser.username,
+        role: dbUser.role,
+        sv: await getAdminSessionVersionByUsername(dbUser.username),
+      }
       if (dbUser.domain) claims.domain = dbUser.domain
-      const token = await issueToken(claims)
+      const token = await issueAdminToken(claims)
       const response = NextResponse.json({ token, username: dbUser.username })
       setCookieOnResponse(response)
       return response

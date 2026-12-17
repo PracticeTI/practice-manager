@@ -1,6 +1,7 @@
 'use client'
 
 import { useState, useEffect } from 'react'
+import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { getAdminSetupStatus, getOrCreateAdminTokenForLocalhost, persistAdminSession } from '@/lib/clientAdminAuth'
 
@@ -347,7 +348,9 @@ export default function LoginPage() {
                 </form>
 
                 <div className="mt-6 text-center text-sm text-gray-600">
-                    <p></p>
+                    <Link href="/forgot-password" className="text-gray-700 underline">
+                        Forgot password?
+                    </Link>
                 </div>
             </div>
         </div>

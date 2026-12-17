@@ -45,6 +45,7 @@ export const IDENTITY_TABLE_STATEMENTS = [
         domain VARCHAR(100),
         timezone VARCHAR(100),
         legacy_admin_user_id INTEGER,
+        session_version INTEGER NOT NULL DEFAULT 1,
         status VARCHAR(32) NOT NULL DEFAULT 'active',
         created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
         updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
@@ -98,6 +99,7 @@ export const IDENTITY_COLUMN_STATEMENTS = [
     'ALTER TABLE users ADD COLUMN IF NOT EXISTS domain VARCHAR(100)',
     'ALTER TABLE users ADD COLUMN IF NOT EXISTS timezone VARCHAR(100)',
     'ALTER TABLE users ADD COLUMN IF NOT EXISTS legacy_admin_user_id INTEGER',
+    'ALTER TABLE users ADD COLUMN IF NOT EXISTS session_version INTEGER NOT NULL DEFAULT 1',
 ]
 
 /**

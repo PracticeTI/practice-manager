@@ -6,6 +6,7 @@ import { NextResponse } from 'next/server'
 import { jwtVerify } from 'jose'
 import { resolveBypassAdmin } from '@/lib/adminBypassTokens'
 import { recordBypassUse } from '@/lib/adminBypassAudit'
+import { isAdminSessionVersionValid } from '@/lib/adminSessions'
 
 const JWT_SECRET = new TextEncoder().encode(
     process.env.JWT_SECRET || 'your-secret-key-change-in-production'
@@ -117,7 +118,9 @@ export async function verifyAdminToken(token, context = {}) {
         return bypassUser
     }
 
-    return verifyJwt(normalizedToken)
+    const payload = await verifyJwt(normalizedToken)
+    if (!payload) return null
+    return (await isAdminSessionVersionValid(payload)) ? payload : null
 }
 
 function getConfiguredSuperAdminUsername() {

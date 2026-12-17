@@ -1,21 +1,9 @@
 import { NextResponse } from 'next/server'
-import { SignJWT } from 'jose'
 import { verifyAdminToken, isSuperAdmin, unauthorizedResponse } from '@/lib/auth.js'
 import { listAdminUsers } from '@/lib/adminUsers.js'
 import { normalizeSimulationDomain } from '@/lib/adminSimulationTargets.js'
 import { ADMIN_ROLE_DOMAIN_ADMIN, normalizeAdminRole } from '@/lib/adminRoles.js'
-
-const JWT_SECRET = new TextEncoder().encode(
-    process.env.JWT_SECRET || 'your-secret-key-change-in-production'
-)
-
-async function issueToken(claims) {
-    return new SignJWT(claims)
-        .setProtectedHeader({ alg: 'HS256' })
-        .setIssuedAt()
-        .setExpirationTime('24h')
-        .sign(JWT_SECRET)
-}
+import { getAdminSessionVersionByUsername, issueAdminToken } from '@/lib/adminSessions.js'
 
 function setCookieOnResponse(response) {
     const isSecure = process.env.NODE_ENV === 'production'
@@ -83,10 +71,11 @@ export async function POST(request) {
             return NextResponse.json({ error: target.error }, { status: target.status })
         }
 
-        const token = await issueToken({
+        const token = await issueAdminToken({
             username: target.username,
             role: target.role || ADMIN_ROLE_DOMAIN_ADMIN,
             domain: normalizedDomain,
+            sv: await getAdminSessionVersionByUsername(target.username),
             simulated: true,
             simulated_by: user?.username || 'superadmin',
         })
