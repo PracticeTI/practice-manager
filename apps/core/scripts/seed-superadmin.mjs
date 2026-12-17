@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 
-// Seeds the real superadmin identity and, unless --password is given, queues a
+// Seeds a real superadmin identity and, unless --password is given, queues a
 // single-use invite link so no password has to live in an environment variable.
+// Run it once per address to create multiple superadmins.
 //
 // Dry run by default; pass --apply to create the account.
 //

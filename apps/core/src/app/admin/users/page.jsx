@@ -53,7 +53,9 @@ export default function AdminUsersPage() {
 
     const assignableRoles = useMemo(() => getAssignableAdminRoles(), [])
     const formNeedsDomain = adminRoleRequiresDomain(formRole)
-    const editNeedsDomain = adminRoleRequiresDomain(editRole)
+    const editingUser = editingId === null ? null : users.find(user => user.id === editingId) || null
+    const editingSuperadmin = normalizeAdminRole(editingUser?.role) === 'superadmin'
+    const editNeedsDomain = !editingSuperadmin && adminRoleRequiresDomain(editRole)
 
     useEffect(() => {
         let cancelled = false
@@ -416,7 +418,7 @@ export default function AdminUsersPage() {
                                         <tr key={u.id} className="border-b border-gray-50 last:border-0">
                                             <td className="py-2.5 pr-4 font-mono text-gray-900">{u.username}</td>
                                             <td className="py-2.5 pr-4">
-                                                {editingId === u.id ? (
+                                                {editingId === u.id && normalizeAdminRole(u.role) !== 'superadmin' ? (
                                                     <select
                                                         value={editRole}
                                                         onChange={e => setEditRole(e.target.value)}
@@ -434,7 +436,7 @@ export default function AdminUsersPage() {
                                                 )}
                                             </td>
                                             <td className="py-2.5 pr-4 text-gray-600 font-mono">
-                                                {editingId === u.id ? (
+                                                {editingId === u.id && normalizeAdminRole(u.role) !== 'superadmin' ? (
                                                     <input
                                                         type="text"
                                                         value={editNeedsDomain ? editDomain : ''}
@@ -530,13 +532,15 @@ export default function AdminUsersPage() {
                                                         >
                                                             Edit
                                                         </button>
-                                                        <button
-                                                            onClick={() => handleDelete(u.id, u.username)}
-                                                            disabled={deletingId === u.id}
-                                                            className="ml-3 text-xs text-red-500 hover:text-red-700 disabled:opacity-40"
-                                                        >
-                                                            {deletingId === u.id ? 'Deleting…' : 'Delete'}
-                                                        </button>
+                                                        {normalizeAdminRole(u.role) !== 'superadmin' && (
+                                                            <button
+                                                                onClick={() => handleDelete(u.id, u.username)}
+                                                                disabled={deletingId === u.id}
+                                                                className="ml-3 text-xs text-red-500 hover:text-red-700 disabled:opacity-40"
+                                                            >
+                                                                {deletingId === u.id ? 'Deleting…' : 'Delete'}
+                                                            </button>
+                                                        )}
                                                     </>
                                                 )}
                                             </td>
@@ -549,8 +553,8 @@ export default function AdminUsersPage() {
 
                     <div className="mt-6 pt-4 border-t border-gray-100">
                         <p className="text-xs text-gray-400">
-                            The superadmin is seeded as a real identity account with a verified email address and cannot be
-                            assigned or reshaped here. <code className="bg-gray-100 px-1 rounded">ADMIN_USERNAME</code> /
+                            Superadmins are seeded as real identity accounts with verified email addresses and cannot be
+                            assigned or reshaped here; run the superadmin seed once per additional address. <code className="bg-gray-100 px-1 rounded">ADMIN_USERNAME</code> /
                             {' '}<code className="bg-gray-100 px-1 rounded">ADMIN_PASSWORD</code> remain temporary break-glass for
                             existing deployments. Roles are defined in <code className="bg-gray-100 px-1 rounded">src/lib/adminRoles.js</code>;
                             only a domain admin carries a domain.

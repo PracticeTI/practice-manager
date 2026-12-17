@@ -1,9 +1,10 @@
 /**
- * Seed the real superadmin identity.
+ * Seed a real superadmin identity.
  *
- * The superadmin is an ordinary identity-model account with the `superadmin`
- * role and a verified primary address. First deploy prefers an invite token so
- * no password lives in an environment variable; accepting the invite uses the
+ * A superadmin is an ordinary identity-model account with the `superadmin`
+ * role and a verified primary address. Multiple superadmins are supported:
+ * run the seed once per address. Seeding prefers an invite token so no
+ * password lives in an environment variable; accepting the invite uses the
  * same reset-password route as a normal password setup.
  */
 
@@ -19,6 +20,7 @@ import {
     normalizeEmailAddress,
 } from './identityEmails.js'
 import { INVITE_PURPOSE } from './adminPasswords.js'
+import { ADMIN_ROLE_SUPERADMIN, normalizeAdminRole } from './adminRoles.js'
 
 export const SUPERADMIN_INVITE_TTL_HOURS = 24 * 7
 
@@ -117,12 +119,179 @@ export async function hasSuperadminAccount() {
     }
 }
 
+async function seedSuperadminAccountOnConnection(connection, {
+    address,
+    requestedUsername,
+    passwordHash,
+    inviteMode,
+    origin,
+    sendEmail,
+}) {
+    let outcome
+    await connection.query('BEGIN')
+    try {
+        const existingAccount = await connection.query(
+            `SELECT u.id, u.username, u.role, u.legacy_admin_user_id,
+                    lower(e.address) AS email
+             FROM users u
+             JOIN user_emails e ON e.user_id = u.id
+             WHERE lower(e.address) = $1
+               AND e.verified_at IS NOT NULL
+               AND e.is_primary = TRUE
+               AND e.removed_at IS NULL
+             ORDER BY u.created_at ASC, u.id ASC
+             LIMIT 1`,
+            [address]
+        )
+        if (existingAccount.rows?.length) {
+            const existing = existingAccount.rows[0]
+            await connection.query('ROLLBACK')
+            if (normalizeAdminRole(existing.role) === ADMIN_ROLE_SUPERADMIN) {
+                return {
+                    existing: true,
+                    userId: existing.id,
+                    adminId: existing.legacy_admin_user_id,
+                    username: existing.username,
+                    email: address,
+                    invite: false,
+                }
+            }
+            return { error: 'That email address is not available.', status: 409 }
+        }
+
+        const emailConflict = await connection.query(
+            `SELECT 1 FROM user_emails
+             WHERE lower(address) = $1 AND verified_at IS NOT NULL
+             LIMIT 1`,
+            [address]
+        )
+        if (emailConflict.rows?.length) {
+            await connection.query('ROLLBACK')
+            return { error: 'That email address is not available.', status: 409 }
+        }
+
+        let handle = requestedUsername
+        if (handle) {
+            const used = await connection.query(
+                `SELECT 1 FROM admin_users WHERE lower(username) = lower($1)
+                 UNION ALL
+                 SELECT 1 FROM users WHERE lower(username) = lower($1)
+                 LIMIT 1`,
+                [handle]
+            )
+            if (used.rows?.length) {
+                await connection.query('ROLLBACK')
+                return { error: 'Username already exists', status: 409 }
+            }
+        } else {
+            for (let attempt = 0; attempt < 5 && !handle; attempt += 1) {
+                const candidate = generateAdminUsername({ email: address })
+                const used = await connection.query(
+                    `SELECT 1 FROM admin_users WHERE lower(username) = lower($1)
+                     UNION ALL
+                     SELECT 1 FROM users WHERE lower(username) = lower($1)
+                     LIMIT 1`,
+                    [candidate]
+                )
+                if (!used.rows?.length) handle = candidate
+            }
+            if (!handle) {
+                await connection.query('ROLLBACK')
+                return { error: 'Could not generate a unique superadmin handle', status: 500 }
+            }
+        }
+
+        const insertedAdmin = await connection.query(
+            `INSERT INTO admin_users (username, password_hash, role, domain, email, timezone)
+             VALUES ($1, $2, 'superadmin', NULL, $3, NULL)
+             RETURNING id, username, password_hash, role, domain, email, timezone, created_at`,
+            [handle, passwordHash, address]
+        )
+        const adminRow = insertedAdmin.rows[0]
+        const user = await ensureAdminIdentity(connection, adminRow)
+
+        let inviteToken = null
+        let expiresAt = null
+        if (inviteMode) {
+            inviteToken = generateEmailToken()
+            const tokenHash = hashEmailToken(inviteToken)
+            await connection.query(
+                `UPDATE user_tokens
+                    SET consumed_at = NOW()
+                  WHERE user_id = $1 AND purpose = $2 AND consumed_at IS NULL`,
+                [user.id, INVITE_PURPOSE]
+            )
+            const tokenRow = await connection.query(
+                `INSERT INTO user_tokens (user_id, purpose, token_hash, expires_at, meta)
+                 VALUES ($1, $2, $3, NOW() + make_interval(hours => $4::int), $5)
+                 RETURNING expires_at`,
+                [
+                    user.id,
+                    INVITE_PURPOSE,
+                    tokenHash,
+                    SUPERADMIN_INVITE_TTL_HOURS,
+                    JSON.stringify({ email: address, username: user.username }),
+                ]
+            )
+            expiresAt = tokenRow.rows?.[0]?.expires_at
+        }
+
+        await connection.query('COMMIT')
+        outcome = {
+            adminId: adminRow.id,
+            userId: user.id,
+            username: user.username,
+            email: address,
+            invite: inviteMode,
+            inviteToken,
+            expiresAt,
+        }
+    } catch (error) {
+        await connection.query('ROLLBACK').catch(() => { })
+        throw error
+    }
+
+    let inviteUrl = null
+    let inviteSent = false
+    if (outcome.invite && outcome.inviteToken) {
+        inviteUrl = `${resolveOrigin(origin)}/reset-password?token=${encodeURIComponent(outcome.inviteToken)}&invite=1`
+        const message = buildSuperadminInviteMessage({
+            toEmail: address,
+            username: outcome.username,
+            inviteUrl,
+            expiresAt: outcome.expiresAt,
+        })
+        const dispatch = typeof sendEmail === 'function'
+            ? sendEmail
+            : (outbound) => queueEmail(connection, outbound)
+        try {
+            await dispatch(message)
+            inviteSent = true
+        } catch (error) {
+            console.warn('Failed to queue superadmin invite email:', error?.message || error)
+        }
+    }
+
+    return {
+        created: true,
+        adminId: outcome.adminId,
+        userId: outcome.userId,
+        username: outcome.username,
+        email: outcome.email,
+        invite: outcome.invite,
+        inviteUrl,
+        expiresAt: toIsoString(outcome.expiresAt),
+        inviteSent,
+    }
+}
+
 export async function seedSuperadminAccount({
     email,
     username = null,
     password = null,
     origin = '',
     sendEmail = null,
+    connection = null,
 } = {}) {
     const address = normalizeEmailAddress(email)
     if (!isValidEmailAddress(address)) {
@@ -142,165 +311,16 @@ export async function seedSuperadminAccount({
     const inviteMode = !hasPassword
     const initialSecret = hasPassword ? password : randomBytes(32).toString('hex')
     const passwordHash = await hashPassword(initialSecret)
+    const params = {
+        address,
+        requestedUsername,
+        passwordHash,
+        inviteMode,
+        origin,
+        sendEmail,
+    }
 
-    return withConnection(async (connection) => {
-        let outcome
-        await connection.query('BEGIN')
-        try {
-            const existingSuperadmin = await connection.query(
-                `SELECT u.id, u.username, u.legacy_admin_user_id,
-                        (SELECT lower(e.address)
-                         FROM user_emails e
-                         WHERE e.user_id = u.id
-                           AND e.verified_at IS NOT NULL
-                           AND e.is_primary = TRUE
-                           AND e.removed_at IS NULL
-                         ORDER BY e.verified_at DESC
-                         LIMIT 1) AS email
-                 FROM users u
-                 WHERE u.role = 'superadmin'
-                 ORDER BY u.created_at ASC, u.id ASC
-                 LIMIT 1`
-            )
-            if (existingSuperadmin.rows?.length) {
-                const existing = existingSuperadmin.rows[0]
-                await connection.query('ROLLBACK')
-                if (normalizeEmailAddress(existing.email) === address) {
-                    return {
-                        existing: true,
-                        userId: existing.id,
-                        adminId: existing.legacy_admin_user_id,
-                        username: existing.username,
-                        email: address,
-                        invite: false,
-                    }
-                }
-                return { error: 'A superadmin account already exists', status: 409 }
-            }
-
-            const emailConflict = await connection.query(
-                `SELECT 1 FROM user_emails
-                 WHERE lower(address) = $1 AND verified_at IS NOT NULL
-                 LIMIT 1`,
-                [address]
-            )
-            if (emailConflict.rows?.length) {
-                await connection.query('ROLLBACK')
-                return { error: 'That email address is not available.', status: 409 }
-            }
-
-            let handle = requestedUsername
-            if (handle) {
-                const used = await connection.query(
-                    `SELECT 1 FROM admin_users WHERE lower(username) = lower($1)
-                     UNION ALL
-                     SELECT 1 FROM users WHERE lower(username) = lower($1)
-                     LIMIT 1`,
-                    [handle]
-                )
-                if (used.rows?.length) {
-                    await connection.query('ROLLBACK')
-                    return { error: 'Username already exists', status: 409 }
-                }
-            } else {
-                for (let attempt = 0; attempt < 5 && !handle; attempt += 1) {
-                    const candidate = generateAdminUsername({ email: address })
-                    const used = await connection.query(
-                        `SELECT 1 FROM admin_users WHERE lower(username) = lower($1)
-                         UNION ALL
-                         SELECT 1 FROM users WHERE lower(username) = lower($1)
-                         LIMIT 1`,
-                        [candidate]
-                    )
-                    if (!used.rows?.length) handle = candidate
-                }
-                if (!handle) {
-                    await connection.query('ROLLBACK')
-                    return { error: 'Could not generate a unique superadmin handle', status: 500 }
-                }
-            }
-
-            const insertedAdmin = await connection.query(
-                `INSERT INTO admin_users (username, password_hash, role, domain, email, timezone)
-                 VALUES ($1, $2, 'superadmin', NULL, $3, NULL)
-                 RETURNING id, username, password_hash, role, domain, email, timezone, created_at`,
-                [handle, passwordHash, address]
-            )
-            const adminRow = insertedAdmin.rows[0]
-            const user = await ensureAdminIdentity(connection, adminRow)
-
-            let inviteToken = null
-            let expiresAt = null
-            if (inviteMode) {
-                inviteToken = generateEmailToken()
-                const tokenHash = hashEmailToken(inviteToken)
-                await connection.query(
-                    `UPDATE user_tokens
-                        SET consumed_at = NOW()
-                      WHERE user_id = $1 AND purpose = $2 AND consumed_at IS NULL`,
-                    [user.id, INVITE_PURPOSE]
-                )
-                const tokenRow = await connection.query(
-                    `INSERT INTO user_tokens (user_id, purpose, token_hash, expires_at, meta)
-                     VALUES ($1, $2, $3, NOW() + make_interval(hours => $4::int), $5)
-                     RETURNING expires_at`,
-                    [
-                        user.id,
-                        INVITE_PURPOSE,
-                        tokenHash,
-                        SUPERADMIN_INVITE_TTL_HOURS,
-                        JSON.stringify({ email: address, username: user.username }),
-                    ]
-                )
-                expiresAt = tokenRow.rows?.[0]?.expires_at
-            }
-
-            await connection.query('COMMIT')
-            outcome = {
-                adminId: adminRow.id,
-                userId: user.id,
-                username: user.username,
-                email: address,
-                invite: inviteMode,
-                inviteToken,
-                expiresAt,
-            }
-        } catch (error) {
-            await connection.query('ROLLBACK').catch(() => { })
-            throw error
-        }
-
-        let inviteUrl = null
-        let inviteSent = false
-        if (outcome.invite && outcome.inviteToken) {
-            inviteUrl = `${resolveOrigin(origin)}/reset-password?token=${encodeURIComponent(outcome.inviteToken)}&invite=1`
-            const message = buildSuperadminInviteMessage({
-                toEmail: address,
-                username: outcome.username,
-                inviteUrl,
-                expiresAt: outcome.expiresAt,
-            })
-            const dispatch = typeof sendEmail === 'function'
-                ? sendEmail
-                : (outbound) => queueEmail(connection, outbound)
-            try {
-                await dispatch(message)
-                inviteSent = true
-            } catch (error) {
-                console.warn('Failed to queue superadmin invite email:', error?.message || error)
-            }
-        }
-
-        return {
-            created: true,
-            adminId: outcome.adminId,
-            userId: outcome.userId,
-            username: outcome.username,
-            email: outcome.email,
-            invite: outcome.invite,
-            inviteUrl,
-            expiresAt: toIsoString(outcome.expiresAt),
-            inviteSent,
-        }
-    })
+    return connection
+        ? seedSuperadminAccountOnConnection(connection, params)
+        : withConnection((opened) => seedSuperadminAccountOnConnection(opened, params))
 }
