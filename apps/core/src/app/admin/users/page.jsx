@@ -21,7 +21,6 @@ export default function AdminUsersPage() {
     const [fetchError, setFetchError] = useState(null)
 
     // Create form state
-    const [formUsername, setFormUsername] = useState('')
     const [formPassword, setFormPassword] = useState('')
     const [formRole, setFormRole] = useState(DEFAULT_ADMIN_ROLE)
     const [formDomain, setFormDomain] = useState('')
@@ -120,7 +119,6 @@ export default function AdminUsersPage() {
                     Authorization: `Bearer ${token}`,
                 },
                 body: JSON.stringify({
-                    username: formUsername.trim(),
                     password: formPassword,
                     role: formRole,
                     domain: formNeedsDomain ? formDomain.trim() : '',
@@ -136,8 +134,7 @@ export default function AdminUsersPage() {
                 return
             }
 
-            setFormSuccess(`Admin user "${data.user.username}" created (${getAdminRoleLabel(data.user.role)}, domain: ${data.user.domain})`)
-            setFormUsername('')
+            setFormSuccess(`Admin user created (${getAdminRoleLabel(data.user.role)}, domain: ${data.user.domain})`)
             setFormPassword('')
             setFormRole(DEFAULT_ADMIN_ROLE)
             setFormDomain('')
@@ -283,19 +280,7 @@ export default function AdminUsersPage() {
                     </p>
 
                     <form onSubmit={handleCreate} className="space-y-4">
-                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                            <div>
-                                <label className="block text-xs font-medium text-gray-700 mb-1">Username</label>
-                                <input
-                                    type="text"
-                                    value={formUsername}
-                                    onChange={e => setFormUsername(e.target.value)}
-                                    placeholder="traff"
-                                    autoComplete="off"
-                                    className="w-full px-3 py-2 text-sm border border-gray-300 rounded focus:outline-none focus:ring-1 focus:ring-gray-400"
-                                    required
-                                />
-                            </div>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                             <div>
                                 <label className="block text-xs font-medium text-gray-700 mb-1">Password</label>
                                 <input
@@ -325,6 +310,10 @@ export default function AdminUsersPage() {
                                 </p>
                             </div>
                         </div>
+                        <p className="text-xs text-gray-500">
+                            An internal handle is generated automatically. The admin signs in with their email address and
+                            password.
+                        </p>
 
                         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                             <div>

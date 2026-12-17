@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server'
 import { verifyAdminToken, isSuperAdmin, unauthorizedResponse } from '@/lib/auth.js'
-import { listAdminUsers, createAdminUser, normalizeAdminUserProfile } from '@/lib/adminUsers.js'
+import { listAdminUsers, createAdminUser, generateAdminUsername, normalizeAdminUserProfile } from '@/lib/adminUsers.js'
 import { resolveAdminRoleAssignment } from '@/lib/adminRoles.js'
 import { decorateAdminUsersWithEmailStates } from '@/lib/identityEmails.js'
 
@@ -30,9 +30,6 @@ export async function POST(request) {
     try {
         const { username, password, role, domain, email, timezone } = await request.json()
 
-        if (!username || username.trim().length < 3) {
-            return NextResponse.json({ error: 'Username must be at least 3 characters' }, { status: 400 })
-        }
         if (!password || password.length < 6) {
             return NextResponse.json({ error: 'Password must be at least 6 characters' }, { status: 400 })
         }
@@ -47,8 +44,13 @@ export async function POST(request) {
             return NextResponse.json({ error: profile.error }, { status: 400 })
         }
 
+        const requestedUsername = typeof username === 'string' ? username.trim() : ''
+        if (requestedUsername && requestedUsername.length < 3) {
+            return NextResponse.json({ error: 'Username must be at least 3 characters' }, { status: 400 })
+        }
+
         const newUser = await createAdminUser({
-            username: username.trim(),
+            username: requestedUsername || generateAdminUsername({ email: profile.email }),
             password,
             role: assignment.role,
             domain: assignment.domain,

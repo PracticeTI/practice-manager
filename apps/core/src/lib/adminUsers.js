@@ -72,6 +72,20 @@ export async function hashPassword(password) {
     return `${salt}:${derivedKey.toString('hex')}`
 }
 
+/**
+ * Generate the internal handle for a new admin account.
+ *
+ * `username` remains the RLS anchor and `user_settings` key until the re-key,
+ * but it is no longer a user-facing field: derive a readable prefix from the
+ * email address and append random bytes so it is unique and not guessable.
+ */
+export function generateAdminUsername({ email = '' } = {}) {
+    const local = String(email || '').trim().toLowerCase().split('@')[0] || ''
+    const base = local.replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 24)
+    const suffix = randomBytes(4).toString('hex')
+    return base ? `${base}-${suffix}` : `admin-${suffix}`
+}
+
 export async function verifyPassword(password, storedHash) {
     const [salt, hashHex] = (storedHash || '').split(':')
     if (!salt || !hashHex) return false
@@ -158,7 +172,11 @@ export async function findAdminUserByUsername(username) {
     try {
         await ensureAdminUsersTable(client, dbType)
         const result = await client.query(
-            'SELECT id, username, password_hash, role, domain, email, timezone FROM admin_users WHERE username = $1',
+            `SELECT id, username, password_hash, role, domain, email, timezone
+             FROM admin_users
+             WHERE lower(username) = lower($1)
+             ORDER BY (username = $1) DESC, username ASC
+             LIMIT 1`,
             [username]
         )
         return result.rows[0] || null
