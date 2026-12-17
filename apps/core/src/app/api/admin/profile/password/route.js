@@ -1,8 +1,8 @@
 import { NextResponse } from 'next/server'
 import { verifyAdminToken, unauthorizedResponse } from '@/lib/auth.js'
-import { findAdminUserByUsername } from '@/lib/adminUsers.js'
+import { findAdminUserForTokenUser } from '@/lib/adminUsers.js'
 import { changeAdminPassword } from '@/lib/adminPasswords.js'
-import { issueAdminToken } from '@/lib/adminSessions.js'
+import { getAdminIdentityByUsername, issueAdminToken } from '@/lib/adminSessions.js'
 
 export async function POST(request) {
     try {
@@ -12,12 +12,7 @@ export async function POST(request) {
         const user = await verifyAdminToken(auth.replace('Bearer ', ''))
         if (!user) return unauthorizedResponse('Invalid or missing auth token')
 
-        const username = typeof user.username === 'string' ? user.username.trim() : ''
-        if (!username) {
-            return NextResponse.json({ error: 'This session has no stored profile' }, { status: 404 })
-        }
-
-        const record = await findAdminUserByUsername(username)
+        const record = await findAdminUserForTokenUser(user)
         if (!record) {
             return NextResponse.json({ error: 'This session has no stored profile' }, { status: 404 })
         }
@@ -33,11 +28,13 @@ export async function POST(request) {
             return NextResponse.json({ error: result.error }, { status: result.status || 400 })
         }
 
+        const identity = await getAdminIdentityByUsername(record.username)
         const claims = {
             username: record.username,
             role: record.role,
             sv: result.sessionVersion,
         }
+        if (identity.sub) claims.sub = identity.sub
         if (record.domain) claims.domain = record.domain
         const token = await issueAdminToken(claims)
 

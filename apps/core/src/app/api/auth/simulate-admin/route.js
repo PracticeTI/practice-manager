@@ -1,9 +1,9 @@
 import { NextResponse } from 'next/server'
-import { verifyAdminToken, isSuperAdmin, unauthorizedResponse } from '@/lib/auth.js'
+import { verifyAdminToken, isSuperAdmin, resolveAdminSubject, unauthorizedResponse } from '@/lib/auth.js'
 import { listAdminUsers } from '@/lib/adminUsers.js'
 import { normalizeSimulationDomain } from '@/lib/adminSimulationTargets.js'
 import { ADMIN_ROLE_DOMAIN_ADMIN, normalizeAdminRole } from '@/lib/adminRoles.js'
-import { getAdminSessionVersionByUsername, issueAdminToken } from '@/lib/adminSessions.js'
+import { getAdminIdentityByUsername, issueAdminToken } from '@/lib/adminSessions.js'
 
 function setCookieOnResponse(response) {
     const isSecure = process.env.NODE_ENV === 'production'
@@ -71,14 +71,17 @@ export async function POST(request) {
             return NextResponse.json({ error: target.error }, { status: target.status })
         }
 
-        const token = await issueAdminToken({
+        const identity = await getAdminIdentityByUsername(target.username)
+        const claims = {
             username: target.username,
             role: target.role || ADMIN_ROLE_DOMAIN_ADMIN,
             domain: normalizedDomain,
-            sv: await getAdminSessionVersionByUsername(target.username),
+            sv: identity.sessionVersion,
             simulated: true,
-            simulated_by: user?.username || 'superadmin',
-        })
+            simulated_by: resolveAdminSubject(user) || 'superadmin',
+        }
+        if (identity.sub) claims.sub = identity.sub
+        const token = await issueAdminToken(claims)
 
         const response = NextResponse.json({ token, username: target.username, domain: normalizedDomain })
         setCookieOnResponse(response)

@@ -58,6 +58,7 @@ export async function GET(request) {
             getDomainContactRecipient(domain),
         ])
         return NextResponse.json({
+            sub: scope.sub || null,
             username: scope.username,
             domain,
             email,
@@ -89,7 +90,7 @@ export async function PUT(request) {
         const preferences = await updateAdminNotificationPreferences(scope.username, patch, {
             domain: resolvePreferencesDomain(request, scope),
         })
-        return NextResponse.json({ username: scope.username, preferences })
+        return NextResponse.json({ sub: scope.sub || null, username: scope.username, preferences })
     } catch (error) {
         console.error('Update notification preferences error:', error)
         return NextResponse.json({ error: error.message }, { status: 500 })

@@ -5,7 +5,7 @@ import {
   normalizeLoginIdentifier,
   resolveAdminLoginCandidate,
 } from '@/lib/adminLogin.js'
-import { getAdminSessionVersionByUsername, issueAdminToken } from '@/lib/adminSessions.js'
+import { getAdminIdentityByUsername, issueAdminToken } from '@/lib/adminSessions.js'
 import { clientIp } from '@/lib/rateLimits.js'
 
 function setCookieOnResponse(response) {
@@ -68,11 +68,13 @@ export async function POST(request) {
     }
 
     if (dbUser && (await verifyPassword(password, dbUser.password_hash))) {
+      const identity = await getAdminIdentityByUsername(dbUser.username)
       const claims = {
         username: dbUser.username,
         role: dbUser.role,
-        sv: await getAdminSessionVersionByUsername(dbUser.username),
+        sv: identity.sessionVersion,
       }
+      if (identity.sub) claims.sub = identity.sub
       if (dbUser.domain) claims.domain = dbUser.domain
       const token = await issueAdminToken(claims)
       const response = NextResponse.json({ token, username: dbUser.username })

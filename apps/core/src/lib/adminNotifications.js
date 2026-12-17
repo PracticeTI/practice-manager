@@ -24,6 +24,7 @@
 import { detectDatabaseType, getDatabaseConnection } from '@/lib/database.js'
 import { missingTables } from './pgOptionalDdl.js'
 import { isSuperAdmin, verifyAdminToken } from '@/lib/auth.js'
+import { resolveAdminUsernameForToken } from './adminSessions.js'
 import { resolveInboundMessagesTableName } from '@/lib/inboundMessages.js'
 import {
     EQUIPMENT_QUOTE_REPLY_CATEGORY,
@@ -183,21 +184,22 @@ export async function resolveAdminNotificationScope(request) {
         return { error: 'Unauthorized: valid admin token required', status: 401 }
     }
 
-    const username = normalizeUsername(adminUser.username)
+    const username = normalizeUsername(await resolveAdminUsernameForToken(adminUser))
     if (!username) {
         return { error: 'Forbidden: admin username is missing', status: 403 }
     }
 
+    const sub = adminUser.sub || null
     const adminDomain = normalizeDomainKey(adminUser.domain)
     if (isSuperAdmin(adminUser)) {
-        return { adminUser, username, domain: readRequestedDomain(request) || null }
+        return { adminUser, sub, username, domain: readRequestedDomain(request) || null }
     }
 
     if (!adminDomain) {
         return { error: 'Forbidden: admin domain scope is missing', status: 403 }
     }
 
-    return { adminUser, username, domain: adminDomain }
+    return { adminUser, sub, username, domain: adminDomain }
 }
 
 /**

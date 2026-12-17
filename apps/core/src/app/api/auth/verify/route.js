@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server'
-import { isSuperAdmin, verifyAdminToken } from '@/lib/auth.js'
+import { isSuperAdmin, resolveAdminSubject, verifyAdminToken } from '@/lib/auth.js'
 
 export async function POST(request) {
     /**
@@ -25,7 +25,9 @@ export async function POST(request) {
             return NextResponse.json({
                 ok: true,
                 user: {
-                    username: user.username,
+                    sub: user.sub || null,
+                    username: user.username || null,
+                    subject: resolveAdminSubject(user),
                     role: user.role || 'user',
                     is_superuser: isSuperAdmin(user) || user.is_superuser === true,
                 },

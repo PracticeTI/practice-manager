@@ -232,6 +232,49 @@ export async function readDomainAdminTimeZone(domain) {
     }
 }
 
+/**
+ * Resolve the `admin_users` row behind a `users.id` subject.
+ */
+export async function findAdminUserBySub(sub) {
+    const value = typeof sub === 'string' ? sub.trim() : ''
+    if (!value) return null
+
+    const dbType = detectDatabaseType()
+    if (!dbType || dbType === 'mongodb') return null
+
+    const client = await getDatabaseConnection()
+    try {
+        const result = await client.query(
+            `SELECT a.id, a.username, a.password_hash, a.role, a.domain, a.email, a.timezone, a.created_at
+             FROM users u
+             JOIN admin_users a
+               ON a.id = u.legacy_admin_user_id
+               OR lower(a.username) = lower(u.username)
+             WHERE u.id::text = $1
+             ORDER BY (a.id = u.legacy_admin_user_id) DESC
+             LIMIT 1`,
+            [value]
+        )
+        return result.rows[0] || null
+    } finally {
+        await releaseClient(client, dbType)
+    }
+}
+
+/**
+ * Resolve the admin record for a verified token user, preferring the stable
+ * `sub` claim and falling back to `username` for tokens minted before `sub`.
+ */
+export async function findAdminUserForTokenUser(user) {
+    if (user?.sub) {
+        const bySub = await findAdminUserBySub(user.sub)
+        if (bySub) return bySub
+    }
+    const username = typeof user?.username === 'string' ? user.username.trim() : ''
+    if (!username) return null
+    return findAdminUserByUsername(username)
+}
+
 export async function findAdminUserById(id) {
     const dbType = detectDatabaseType()
     if (!dbType || dbType === 'mongodb') return null

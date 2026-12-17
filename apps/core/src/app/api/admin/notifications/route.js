@@ -38,6 +38,7 @@ export async function GET(request) {
 
         return NextResponse.json({
             domain: scope.domain,
+            sub: scope.sub || null,
             username: scope.username,
             lastSeenAt,
             unreadCount,

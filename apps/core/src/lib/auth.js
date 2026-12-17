@@ -6,7 +6,9 @@ import { NextResponse } from 'next/server'
 import { jwtVerify } from 'jose'
 import { resolveBypassAdmin } from '@/lib/adminBypassTokens'
 import { recordBypassUse } from '@/lib/adminBypassAudit'
-import { isAdminSessionVersionValid } from '@/lib/adminSessions'
+import { isAdminSessionVersionValid, resolveAdminSubject } from '@/lib/adminSessions'
+
+export { resolveAdminSubject }
 
 const JWT_SECRET = new TextEncoder().encode(
     process.env.JWT_SECRET || 'your-secret-key-change-in-production'

@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server'
 import { verifyAdminToken, unauthorizedResponse } from '@/lib/auth.js'
-import { findAdminUserByUsername, updateAdminUser, normalizeAdminUserProfile } from '@/lib/adminUsers.js'
+import { findAdminUserForTokenUser, updateAdminUser, normalizeAdminUserProfile } from '@/lib/adminUsers.js'
 import {
     applyAdminEmailState,
     getAdminEmailState,
@@ -30,12 +30,10 @@ async function resolveProfileRecord(request) {
     const user = await verifyAdminToken(auth.replace('Bearer ', ''))
     if (!user) return { response: unauthorizedResponse('Invalid or missing auth token') }
 
-    const username = typeof user.username === 'string' ? user.username.trim() : ''
-    if (!username) return { error: 'This session has no stored profile', status: 404 }
-
     // The primary superadmin (ADMIN_USERNAME / ADMIN_PASSWORD) and the bypass
-    // principals authenticate without an `admin_users` row.
-    const record = await findAdminUserByUsername(username)
+    // principals authenticate without an `admin_users` row. Prefer the stable
+    // `sub` claim and fall back to `username` for older tokens.
+    const record = await findAdminUserForTokenUser(user)
     if (!record) return { error: 'This session has no stored profile', status: 404 }
 
     return { user, record }

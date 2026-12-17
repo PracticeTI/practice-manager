@@ -271,7 +271,7 @@ export async function POST(request, context) {
     const reviewed = await markContactEnquiryReviewed(connection, {
       id: messageId,
       domain: normalizeDomainKey(contextResolved?.domainScope),
-      reviewedBy: String(contextResolved?.user?.username || contextResolved?.user?.email || '').trim() || null,
+      reviewedBy: String(contextResolved?.user?.sub || contextResolved?.user?.username || contextResolved?.user?.email || '').trim() || null,
       table,
     })
 
