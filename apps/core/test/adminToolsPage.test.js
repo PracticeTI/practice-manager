@@ -166,11 +166,11 @@ test('a stored dashboard order drops the moved cards and keeps Tools', () => {
     )
 })
 
-test('the Tools cards are listed alphabetically by title, with no manual order', () => {
+test('the destination Tools cards keep their order and utility cards follow them', () => {
     const cards = buildAdminToolsCards({ recyclingEnabled: true })
 
-    assert.deepEqual(cards.map((card) => card.title), ['Activities', 'Content', 'Funders', 'Recycling'])
-    assert.deepEqual(cards.map((card) => card.key), ['activities', 'content', 'funders', 'recycling'])
+    assert.deepEqual(cards.map((card) => card.title), ['Activities', 'Content', 'Funders', 'Recycling', 'Import / Export', 'Setup'])
+    assert.deepEqual(cards.map((card) => card.key), ['activities', 'content', 'funders', 'recycling', 'import-export', 'setup'])
 
     // Sorting must not depend on the order the caller loaded the data in.
     const shuffled = buildAdminToolsCards({
@@ -180,21 +180,35 @@ test('the Tools cards are listed alphabetically by title, with no manual order',
         recentContentUpdates: [{ id: 'c1' }],
     })
 
-    assert.deepEqual(shuffled.map((card) => card.title), ['Activities', 'Content', 'Funders', 'Recycling'])
+    assert.deepEqual(shuffled.map((card) => card.title), ['Activities', 'Content', 'Funders', 'Recycling', 'Import / Export', 'Setup'])
 })
 
 test('Recycling is the only Tools card gated by a domain flag', () => {
     const enabled = Object.fromEntries(buildAdminToolsCards({ recyclingEnabled: true }).map((card) => [card.key, card.enabled]))
     const disabled = Object.fromEntries(buildAdminToolsCards({ recyclingEnabled: false }).map((card) => [card.key, card.enabled]))
 
-    assert.deepEqual(enabled, { content: true, funders: true, recycling: true, activities: true })
-    assert.deepEqual(disabled, { content: true, funders: true, recycling: false, activities: true })
+    assert.deepEqual(enabled, { content: true, funders: true, recycling: true, activities: true, 'import-export': true, setup: true })
+    assert.deepEqual(disabled, { content: true, funders: true, recycling: false, activities: true, 'import-export': true, setup: true })
+})
+
+test('Setup and Import / Export are compact utility cards in the second row', () => {
+    const cards = buildAdminToolsCards({ recyclingEnabled: true })
+    const setup = cards.find((card) => card.key === 'setup')
+    const importExport = cards.find((card) => card.key === 'import-export')
+
+    assert.equal(setup.size, 'compact')
+    assert.equal(setup.action, 'openSetup')
+    assert.equal(setup.actionHref, null)
+    assert.equal(importExport.size, 'compact')
+    assert.equal(importExport.actionHref, null)
+    assert.equal(importExport.actionDisabled, true)
 })
 
 test('the Tools cards carry the action link and a recent-items list', () => {
     const cards = buildAdminToolsCards({ recentContentUpdates: [{ id: 'c1', title: 'Home page', timestamp: '2026-01-01T00:00:00Z' }] })
     const content = cards.find((card) => card.key === 'content')
 
+    assert.equal(content.actionLabel, 'Open')
     assert.equal(content.actionHref, '/admin/content')
     assert.equal(content.items[0].primary, 'Home page')
     assert.equal(content.items[0].href, '/admin/content')
