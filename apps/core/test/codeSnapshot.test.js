@@ -16,6 +16,7 @@ import {
     resolveSnapshotFilePath,
 } from '../src/lib/codeSnapshot.js'
 import { loadCodeView, readCodeSnapshot } from '../src/lib/codeBrowser.js'
+import { sanitizeReleaseLinks } from '../../../scripts/semantic-release/write-release-files.mjs'
 
 function createTempDir(prefix) {
     return fs.mkdtempSync(path.join(os.tmpdir(), prefix))
@@ -27,6 +28,17 @@ function writeFile(root, relativePath, content) {
     fs.writeFileSync(filePath, content)
 }
 
+test('release text strips GitHub issue and commit references before release files are written', () => {
+    assert.equal(
+        sanitizeReleaseLinks('* **identity:** enable RLS ([1beeb94](https://github.com/PracticeTI/practice-manager/commit/1beeb94)), closes [#2](https://github.com/PracticeTI/practice-manager/issues/2)\n'),
+        '* **identity:** enable RLS (1beeb94)',
+    )
+    assert.equal(
+        sanitizeReleaseLinks('* add feature ([abc1234]), closes #23\n'),
+        '* add feature ([abc1234])',
+    )
+})
+
 test('snapshot allowlist includes source code and rejects secrets, binaries and private paths', () => {
     assert.equal(isAllowlistedSnapshotFile('apps/core/src/app/layout.jsx', 100), true)
     assert.equal(isAllowlistedSnapshotFile('apps/core/next.config.js', 100), true)
@@ -35,9 +47,9 @@ test('snapshot allowlist includes source code and rejects secrets, binaries and 
     assert.equal(isAllowlistedSnapshotFile('apps/core/.env.example', 100), true)
     assert.equal(isAllowlistedSnapshotFile('docs/images/admin-dashboard.png', 400000), true)
     assert.equal(isAllowlistedSnapshotFile('README.md', 100), true)
+    assert.equal(isAllowlistedSnapshotFile('CHANGELOG.md', 100), true)
     assert.equal(isAllowlistedSnapshotFile('LICENSE', 100), true)
     assert.equal(isAllowlistedSnapshotFile('package.json', 100), true)
-    assert.equal(isAllowlistedSnapshotFile('CHANGELOG.md', 100), false)
     assert.equal(isAllowlistedSnapshotFile('release.config.mjs', 100), false)
     assert.equal(isAllowlistedSnapshotFile('.gitleaks.toml', 100), false)
 

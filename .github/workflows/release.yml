@@ -133,8 +133,8 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: write # push the tag
-      issues: write # comment on issues resolved by the release
-      pull-requests: write # comment on pull requests included in the release
+      issues: read
+      pull-requests: read
     outputs:
       published: ${{ steps.release.outputs.published }}
     steps:

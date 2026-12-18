@@ -40,7 +40,7 @@ const ALLOWED_EXTENSIONS = new Set([
 const ALLOWED_BASENAMES = new Set(['LICENSE', 'Makefile'])
 
 /** Root-level files shown in the browser; other repository root files stay hidden. */
-const ROOT_SNAPSHOT_FILES = new Set(['README.md', 'LICENSE', 'package.json'])
+const ROOT_SNAPSHOT_FILES = new Set(['README.md', 'LICENSE', 'CHANGELOG.md', 'package.json'])
 
 const EXCLUDED_PATH_PREFIXES = [
   '.git/',

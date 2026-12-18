@@ -23,6 +23,20 @@ export const RELEASE_MANIFESTS = ['package.json', path.join('apps', 'core', 'pac
 const CHANGELOG_CONFIG = { changelogFile: 'CHANGELOG.md', changelogTitle: '# Changelog' }
 
 /**
+ * Strip GitHub issue and commit references before release notes are written or published.
+ * This is a private-repository guard in addition to disabling link generation.
+ */
+export function sanitizeReleaseLinks(notes) {
+  return String(notes || '')
+    .replace(/\[([^\]]+)\]\(https?:\/\/(?:www\.)?github\.com[^)]+\)/gi, '$1')
+    .replace(/https?:\/\/(?:www\.)?github\.com\/[^\s)\]]+/gi, '')
+    .replace(/,\s*closes\b[^\n]*$/gim, '')
+    .replace(/\s*\([#]?[0-9]+\)$/gm, '')
+    .replace(/[ \t]+\n/g, '\n')
+    .trim()
+}
+
+/**
  * @param {object} release
  * @param {string} release.cwd Repository root.
  * @param {string} release.version Version to write.
@@ -45,7 +59,10 @@ export async function writeReleaseFiles({ cwd = process.cwd(), version, notes, l
     logger.log('Wrote version %s to %s', version, manifestPath)
   }
 
-  await changelog.prepare(CHANGELOG_CONFIG, { cwd, nextRelease: { notes }, logger })
+  await changelog.prepare(
+    CHANGELOG_CONFIG,
+    { cwd, nextRelease: { notes: sanitizeReleaseLinks(notes) }, logger },
+  )
 
   // `@semantic-release/npm` refreshed the lockfile as part of writing the version; the manifest is
   // written here now, so refresh it here too, for the root and the workspace entries alike.
