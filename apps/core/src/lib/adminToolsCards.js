@@ -10,8 +10,8 @@
  * React bits — icons and the card chrome — stay in the page. That keeps this
  * module pure so it can be unit tested without a browser or JSX runtime.
  *
- * The cards are returned alphabetically by title: the Tools page has no manual
- * ordering, so there is nothing to persist or configure.
+ * The destination cards retain their alphabetical order. Setup and import/export
+ * are utility cards appended as the compact second row.
  */
 
 import { BUILT_IN_FUNDER_SEEDS } from './funderRegistry.js'
@@ -111,6 +111,7 @@ export function buildAdminToolsCards({
             description: 'Manage the website content for this domain.',
             recentLabel: 'Recent Content',
             emptyLabel: 'No recent content updates yet.',
+            actionLabel: 'Open',
             actionHref: '/admin/content',
             items: contentItems.map((item) => ({
                 key: item.id,
@@ -126,6 +127,7 @@ export function buildAdminToolsCards({
             description: 'The funding bodies the platform reports against and the documentation each one relies on.',
             recentLabel: 'Funders',
             emptyLabel: 'No funders configured yet.',
+            actionLabel: 'Open',
             actionHref: '/admin/funders',
             items: FUNDER_CARD_ITEMS,
         },
@@ -136,6 +138,7 @@ export function buildAdminToolsCards({
             description: 'Review items marked as pending delete before they are purged or restored.',
             recentLabel: 'Recently Deleted',
             emptyLabel: 'No recently deleted items found.',
+            actionLabel: 'Open',
             actionHref: '/admin/recycling',
             items: buildRecyclingItems(recyclingItems, formatRelativeTime),
         },
@@ -146,10 +149,43 @@ export function buildAdminToolsCards({
             description: 'Audit trail of who created, changed or deleted patient records.',
             recentLabel: 'Recent Activity',
             emptyLabel: 'No recorded activity yet.',
+            actionLabel: 'Open',
             actionHref: '/admin/activities',
             items: buildActivityItems(activityItems, formatRelativeTime),
         },
+        'import-export': {
+            key: 'import-export',
+            enabled: true,
+            size: 'compact',
+            title: 'Import / Export',
+            description: 'Move practice data in and out of the system.',
+            recentLabel: '',
+            emptyLabel: '',
+            actionHref: null,
+            actionLabel: 'Coming soon',
+            actionDisabled: true,
+            items: [],
+        },
+        setup: {
+            key: 'setup',
+            enabled: true,
+            size: 'compact',
+            title: 'Setup',
+            description: 'Configure the database and AI provider.',
+            recentLabel: '',
+            emptyLabel: '',
+            actionHref: null,
+            action: 'openSetup',
+            actionLabel: 'Open',
+            items: [],
+        },
     }
 
-    return Object.values(cardsByKey).sort((a, b) => a.title.localeCompare(b.title))
+    const destinationCards = ['activities', 'content', 'funders', 'recycling']
+        .map((key) => cardsByKey[key])
+    return [
+        ...destinationCards,
+        cardsByKey['import-export'],
+        cardsByKey.setup,
+    ]
 }
