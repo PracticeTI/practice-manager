@@ -17,7 +17,16 @@ import { fileURLToPath } from 'node:url'
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..')
 const CORE = path.join(REPO_ROOT, 'apps', 'core')
 const MANIFEST = path.join(CORE, '.private-overlay.json')
-const npmCommand = process.platform === 'win32' ? 'npm.cmd' : 'npm'
+
+function runNpm(args, options = {}) {
+  const npmExecPath = process.env.npm_execpath
+  if (npmExecPath) {
+    execFileSync(process.execPath, [npmExecPath, ...args], { ...options })
+    return
+  }
+
+  execFileSync(process.platform === 'win32' ? 'npm.cmd' : 'npm', args, { ...options })
+}
 
 function overlayIsMounted() {
   try {
@@ -31,7 +40,7 @@ function overlayIsMounted() {
 const wasMounted = overlayIsMounted()
 
 try {
-  execFileSync(npmCommand, ['run', 'build', '--workspace', '@practice-manager/core'], {
+  runNpm(['run', 'build', '--workspace', '@practice-manager/core'], {
     cwd: REPO_ROOT,
     env: { ...process.env, PRIVATE_OVERLAY_EXCLUDE: '1' },
     stdio: 'inherit',
@@ -45,7 +54,7 @@ try {
   if (wasMounted) {
     const env = { ...process.env }
     delete env.PRIVATE_OVERLAY_EXCLUDE
-    execFileSync(npmCommand, ['run', 'private:sync', '--workspace', '@practice-manager/core'], {
+    runNpm(['run', 'private:sync', '--workspace', '@practice-manager/core'], {
       cwd: REPO_ROOT,
       env,
       stdio: 'inherit',
