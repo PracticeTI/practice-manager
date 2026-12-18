@@ -15,19 +15,8 @@ import path from 'node:path'
 import { execFileSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 
-import {
-  CODE_SNAPSHOT_DIRNAME,
-  CODE_SNAPSHOT_FILES_DIRNAME,
-  CODE_SNAPSHOT_MANIFEST_FILENAME,
-  collectSnapshotFiles,
-  isImageAssetPath,
-  resolveSnapshotFilePath,
-} from '../src/lib/codeSnapshot.js'
-
 const coreRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const repoRoot = path.resolve(coreRoot, '..', '..')
-const snapshotDir = path.join(coreRoot, CODE_SNAPSHOT_DIRNAME)
-const tempDir = path.join(coreRoot, `${CODE_SNAPSHOT_DIRNAME}.tmp-${process.pid}`)
 
 function readJson(filePath) {
   try {
@@ -58,6 +47,23 @@ function gitOutput(args) {
 }
 
 async function main() {
+  const codeSnapshotModule = path.join(coreRoot, 'src/lib/codeSnapshot.js')
+  if (!fs.existsSync(codeSnapshotModule)) {
+    process.stdout.write('[code-snapshot] skipped: source browser is private and no overlay is mounted\n')
+    return
+  }
+
+  const {
+    CODE_SNAPSHOT_DIRNAME,
+    CODE_SNAPSHOT_FILES_DIRNAME,
+    CODE_SNAPSHOT_MANIFEST_FILENAME,
+    collectSnapshotFiles,
+    isImageAssetPath,
+    resolveSnapshotFilePath,
+  } = await import('../src/lib/codeSnapshot.js')
+  const snapshotDir = path.join(coreRoot, CODE_SNAPSHOT_DIRNAME)
+  const tempDir = path.join(coreRoot, `${CODE_SNAPSHOT_DIRNAME}.tmp-${process.pid}`)
+
   const corePackage = readJson(path.join(coreRoot, 'package.json')) || {}
   const rootPackage = readJson(path.join(repoRoot, 'package.json')) || {}
   const entries = collectSnapshotFiles({ repoRoot, coreRoot })
