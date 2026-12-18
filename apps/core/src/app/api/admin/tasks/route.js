@@ -10,9 +10,12 @@ import { buildQuoteSelect } from '@/lib/patientQuotes'
 import { ensurePatientQuotesTables } from '@/lib/patientQuotesTable'
 import {
     buildPatientTaskGroups,
+    buildPracticeSetupGroup,
     flattenPatientTaskItems,
     summarizePatientTasks,
 } from '@/lib/patientTasks'
+import { AI_PROVIDER_IDS } from '@/lib/ai/providers'
+import { resolveAiProviderApiKey } from '@/lib/ai/credentials'
 import {
     buildTaskBoard,
     dismissTaskEntry,
@@ -169,6 +172,25 @@ async function loadEnquiryRows(connection, domain) {
     }
 }
 
+/** Suggested first-run setup work, derived from the live database and provider state. */
+async function loadPracticeSetupGroup(domain) {
+    const databaseConfigured = detectDatabaseType() === 'postgresql'
+    let aiProviderConfigured = false
+
+    if (databaseConfigured) {
+        try {
+            const domainSettings = (await getDomainSetting(domain, 'management')) || {}
+            aiProviderConfigured = AI_PROVIDER_IDS.some((provider) => (
+                Boolean(resolveAiProviderApiKey(provider, { domainSettings }))
+            ))
+        } catch {
+            aiProviderConfigured = false
+        }
+    }
+
+    return buildPracticeSetupGroup({ databaseConfigured, aiProviderConfigured })
+}
+
 /** Close a connection opened by one of the two handlers below. */
 async function closeConnection(connection) {
     if (connection?.end) await connection.end().catch(() => { })
@@ -237,7 +259,17 @@ export async function GET(request) {
 
         const dbType = detectDatabaseType()
         if (dbType !== 'postgresql') {
-            return NextResponse.json({ success: false, error: 'Relational database required' }, { status: 503 })
+            const setupGroup = await loadPracticeSetupGroup(domain)
+            const groups = setupGroup ? [setupGroup] : []
+            return NextResponse.json({
+                success: true,
+                enabled: true,
+                domain,
+                groups,
+                dismissedItems: [],
+                summary: summarizePatientTasks(groups),
+                previewItems: flattenPatientTaskItems(groups, previewLimit),
+            })
         }
 
         let connection = null
@@ -245,6 +277,8 @@ export async function GET(request) {
             connection = await getDomainBoundConnection(domain)
 
             const derivedGroups = await loadTaskGroups(connection, domain)
+            const setupGroup = await loadPracticeSetupGroup(domain)
+            if (setupGroup) derivedGroups.push(setupGroup)
             const entries = await syncTaskEntries(connection, { domain, groups: derivedGroups })
             const { groups, dismissedItems } = buildTaskBoard({ groups: derivedGroups, entries })
 
@@ -323,6 +357,8 @@ export async function POST(request) {
             }
 
             const derivedGroups = await loadTaskGroups(connection, domain)
+            const setupGroup = await loadPracticeSetupGroup(domain)
+            if (setupGroup) derivedGroups.push(setupGroup)
             const entries = await syncTaskEntries(connection, { domain, groups: derivedGroups })
 
             if (!entries.some((entry) => entry.itemKey === itemKey)) {

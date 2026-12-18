@@ -9,10 +9,14 @@
 # The default setup path uses the bundled portable PostgreSQL binaries from
 # `embedded-postgres`; advanced setup can point at an existing database. The core server
 # runs on Electron's embedded Node 24 runtime, so no system Node.js is required.
+#
+# macOS builds should be run separately with --x64 and --arm64. Windows should currently
+# be built with --x64 because the embedded-postgres package has no Windows ARM64 binary.
 
 appId: app.practicemanager.desktop
 productName: Practice Manager
 copyright: Practice Manager contributors
+artifactName: Practice-Manager-${version}-${os}-${arch}.${ext}
 
 directories:
   output: release

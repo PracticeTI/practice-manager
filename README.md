@@ -206,6 +206,10 @@ npm run package:dir --workspace @practice-manager/desktop    # unpacked app, for
 npm run package --workspace @practice-manager/desktop        # dmg / zip / nsis
 ```
 
+Desktop builds are architecture-specific. macOS releases are packaged separately for
+Intel (`x64`) and Apple Silicon (`arm64`). Windows currently ships an `x64` installer;
+`embedded-postgres` has no Windows ARM64 binary in the supported package yet.
+
 The private overlay is for the hosted deployment only, so the desktop build uses the public
 core tree: `build:desktop` builds `apps/core` with the private overlay excluded (removing and
 restoring a mounted overlay around the build), then stages the Next.js standalone server
