@@ -3,6 +3,7 @@ import { getDomainBoundConnection } from '@/lib/domainScopedConnection'
 import { runOptionalDdl, whenTablesMissing } from './pgOptionalDdl.js'
 import { isTemplateLibraryTemplate } from '@/lib/templateLibrary'
 import { mergeLibraryTemplates } from '@/lib/templateLibraryServer'
+import { normalizeAssessmentTemplates } from '@/lib/assessmentTemplates'
 
 function normalizeDomainKey(value) {
     return String(value || '').trim().toLowerCase()
@@ -235,6 +236,8 @@ export async function writeReportSettingsForDomain(rawDomain, nextSettings) {
         const settingsToPersist = {
             reportTypes: Array.isArray(nextSettings?.reportTypes) ? nextSettings.reportTypes : [],
             config: nextSettings?.config && typeof nextSettings.config === 'object' ? nextSettings.config : {},
+            // Practice-wide template per assessment drafter, overridable per participant.
+            assessmentTemplates: normalizeAssessmentTemplates(nextSettings?.assessmentTemplates),
             updatedAt: new Date().toISOString(),
         }
         // Library templates are derived on read, never persisted — keep them out of
@@ -266,6 +269,19 @@ export async function writeReportSettingsForDomain(rawDomain, nextSettings) {
         if (connection?.end) {
             await connection.end().catch(() => { })
         }
+    }
+}
+
+/** Practice-wide assessment template links, one per drafter, for the queue's template resolution. */
+export async function readAssessmentTemplatesForDomain(rawDomain) {
+    const domain = normalizeDomainKey(rawDomain)
+    if (!domain) return {}
+
+    try {
+        const { settings } = await readReportSettingsForDomain(domain)
+        return normalizeAssessmentTemplates(settings?.assessmentTemplates)
+    } catch {
+        return {}
     }
 }
 

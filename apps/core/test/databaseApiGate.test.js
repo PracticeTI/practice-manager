@@ -3,9 +3,11 @@ import test from 'node:test'
 
 import {
   DATABASE_API_PUBLIC_PATHS,
+  DATABASE_API_SELF_AUTHORIZED_ROUTES,
   decideDatabaseApiAccess,
   isDatabaseApiPath,
   isPublicDatabaseApiPath,
+  isSelfAuthorizedDatabaseApiRequest,
   resolveGateMode,
 } from '../src/lib/databaseApiGate.js'
 
@@ -58,6 +60,20 @@ test('no database route is exempt from the gate', () => {
   for (const path of ['/api/database/productions', '/api/database/productions/list', '/api/database/patients']) {
     assert.equal(isPublicDatabaseApiPath(path), false, path)
   }
+})
+
+test('audio playback authorizes its own caller, and only for reads', () => {
+  const audioPath = '/api/database/patient-recordings/42/audio'
+
+  assert.deepEqual(DATABASE_API_SELF_AUTHORIZED_ROUTES, [{ path: audioPath.replace('/42', '/:id'), methods: ['GET'] }])
+  assert.equal(isSelfAuthorizedDatabaseApiRequest(audioPath, 'GET'), true)
+  assert.equal(isSelfAuthorizedDatabaseApiRequest(`${audioPath}?token=rec1.a.b`, 'GET'), true)
+  assert.equal(decideDatabaseApiAccess({ pathname: audioPath, method: 'GET' }, {}).reason, 'self-authorized')
+
+  assert.equal(isSelfAuthorizedDatabaseApiRequest(audioPath, 'POST'), false)
+  assert.equal(isSelfAuthorizedDatabaseApiRequest('/api/database/patient-recordings/42', 'GET'), false)
+  assert.equal(isSelfAuthorizedDatabaseApiRequest('/api/database/patient-recordings/42/audio/extra', 'GET'), false)
+  assert.equal(decideDatabaseApiAccess({ pathname: audioPath, method: 'DELETE' }, {}).action, 'deny')
 })
 
 test('non-database API paths stay out of the gate', () => {

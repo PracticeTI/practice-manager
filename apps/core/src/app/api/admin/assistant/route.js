@@ -17,6 +17,8 @@ import { readAiProviderModelCatalog } from '@/lib/aiProviderModelCatalog'
 import {
     DOMAIN_AI_FEATURE_ADMIN_ASSISTANT,
     aiProviderToAssistantProvider,
+    getDomainAiFeatureConfig,
+    isDomainAiFeatureConfigEmpty,
     resolveDomainAiFeaturePreset,
 } from '@/lib/domainAiFeatures'
 import {
@@ -100,6 +102,8 @@ function loadGoogleServiceAccountCredentials() {
 
 async function buildAssistantConfig(domainSettings) {
     const normalized = normalizeAssistantSettings(domainSettings)
+    const featureConfig = getDomainAiFeatureConfig(domainSettings, DOMAIN_AI_FEATURE_ADMIN_ASSISTANT)
+    const hasFeatureConfig = !isDomainAiFeatureConfigEmpty(featureConfig)
     const preset = resolveDomainAiFeaturePreset(
         DOMAIN_AI_FEATURE_ADMIN_ASSISTANT,
         domainSettings?.aiFeaturePresets
@@ -114,12 +118,18 @@ async function buildAssistantConfig(domainSettings) {
         )
     }
 
+    const featureProvider = hasFeatureConfig && featureConfig.provider
+        ? aiProviderToAssistantProvider(featureConfig.provider)
+        : ''
     const presetProvider = featureSelection
         ? aiProviderToAssistantProvider(featureSelection.provider)
         : ''
-    const provider = presetProvider || normalizeAssistantProvider(normalized.assistantProvider)
-    const model = featureSelection?.model
+    const provider = featureProvider || presetProvider || normalizeAssistantProvider(normalized.assistantProvider)
+    const featureModel = hasFeatureConfig && featureConfig.model ? featureConfig.model : ''
+    const model = featureModel
+        || featureSelection?.model
         || getDefaultAssistantModel(provider, normalized.assistantModel || domainSettings?.aiModel)
+    const featureApiKey = hasFeatureConfig ? String(featureConfig.apiKey || '').trim() : ''
 
     const config = {
         domainKey: '',
@@ -129,6 +139,8 @@ async function buildAssistantConfig(domainSettings) {
         modelTier: featureSelection?.tier || '',
         projectId: normalized.assistantProjectId,
         location: normalized.assistantLocation || ASSISTANT_PROVIDER_DEFAULTS['google-vertex'].location,
+        featureApiKey,
+        featureBaseUrl: hasFeatureConfig ? String(featureConfig.baseUrl || '').trim() : '',
         configured: false,
         reason: '',
     }
@@ -150,7 +162,7 @@ async function buildAssistantConfig(domainSettings) {
     }
 
     if (provider === 'google') {
-        if (!resolveAiProviderApiKey('gemini', { domainSettings })) {
+        if (!featureApiKey && !resolveAiProviderApiKey('gemini', { domainSettings })) {
             config.reason = 'Gemini API key is not configured (add a key in AI & Defaults or set GOOGLE_GENERATIVE_AI_API_KEY).'
             return config
         }
@@ -159,7 +171,7 @@ async function buildAssistantConfig(domainSettings) {
     }
 
     if (provider === 'claude') {
-        if (!resolveAiProviderApiKey('claude', { domainSettings })) {
+        if (!featureApiKey && !resolveAiProviderApiKey('claude', { domainSettings })) {
             config.reason = 'Claude is not configured (set ANTHROPIC_API_KEY or CLAUDE_API_KEY).'
             return config
         }
@@ -168,7 +180,7 @@ async function buildAssistantConfig(domainSettings) {
     }
 
     if (provider === 'deepseek') {
-        if (!resolveAiProviderApiKey('deepseek', { domainSettings })) {
+        if (!featureApiKey && !resolveAiProviderApiKey('deepseek', { domainSettings })) {
             config.reason = 'DeepSeek is not configured (set DEEPSEEK_API_KEY).'
             return config
         }
@@ -177,7 +189,7 @@ async function buildAssistantConfig(domainSettings) {
     }
 
     if (provider === 'openrouter') {
-        if (!resolveAiProviderApiKey('openrouter', { domainSettings })) {
+        if (!featureApiKey && !resolveAiProviderApiKey('openrouter', { domainSettings })) {
             config.reason = 'OpenRouter is not configured (set OPENROUTER_API_KEY).'
             return config
         }
@@ -185,8 +197,10 @@ async function buildAssistantConfig(domainSettings) {
         return config
     }
 
-    // openai (fallback) – key comes from the domain's existing AI config or env.
-    const openaiKey = String(domainSettings?.aiApiKey || '').trim() || String(process.env.OPENAI_API_KEY || '').trim()
+    // openai (fallback) – key comes from the feature override, the domain's existing AI config, or env.
+    const openaiKey = featureApiKey
+        || String(domainSettings?.aiApiKey || '').trim()
+        || String(process.env.OPENAI_API_KEY || '').trim()
     if (!openaiKey) {
         config.reason = 'OpenAI is not configured (add a key in AI & Defaults or set OPENAI_API_KEY).'
         return config
@@ -331,17 +345,19 @@ function buildModel({ domainSettings, config }) {
         return providerInstance(modelId)
     }
 
-    const apiKey = provider === 'openai'
+    const featureApiKey = String(config?.featureApiKey || '').trim()
+    const featureBaseUrl = String(config?.featureBaseUrl || '').trim()
+    const apiKey = featureApiKey || (provider === 'openai'
         ? String(domainSettings?.aiApiKey || '').trim() || resolveAiProviderApiKey('openai')
-        : resolveAiProviderApiKey(provider, { domainSettings })
+        : resolveAiProviderApiKey(provider, { domainSettings }))
 
     if (!apiKey) {
         throw new Error(`${getAiProviderMeta(provider).label} API key is not configured.`)
     }
 
-    const baseUrl = provider === 'openai'
+    const baseUrl = featureBaseUrl || (provider === 'openai'
         ? String(domainSettings?.aiBaseUrl || '').trim() || undefined
-        : resolveAiProviderBaseUrl(provider, { domainSettings })
+        : resolveAiProviderBaseUrl(provider, { domainSettings }))
 
     return createLanguageModel({
         provider,

@@ -15,9 +15,14 @@
     "test": "node --test \"test/**/*.test.js\"",
     "prepare:standalone": "node ../../deploy/desktop/prepare-standalone.mjs",
     "package:dir": "electron-builder --config ../../deploy/desktop/electron-builder.yml --dir",
-    "package": "electron-builder --config ../../deploy/desktop/electron-builder.yml"
+    "package": "electron-builder --config ../../deploy/desktop/electron-builder.yml",
+    "package:mac:x64": "electron-builder --config ../../deploy/desktop/electron-builder.yml --mac --x64",
+    "package:mac:arm64": "electron-builder --config ../../deploy/desktop/electron-builder.yml --mac --arm64",
+    "package:win:x64": "electron-builder --config ../../deploy/desktop/electron-builder.yml --win --x64"
   },
   "dependencies": {
+    "async-exit-hook": "^2.0.1",
+    "embedded-postgres": "^17.5.0-beta.15",
     "pg": "^8.17.2"
   },
   "main": "main/index.cjs",

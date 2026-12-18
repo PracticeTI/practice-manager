@@ -54,3 +54,14 @@ export function buildReportHeaderXml({ logoRelationshipId = '', logoExtent = nul
     return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <w:hdr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing">${logoParagraph}${textParagraph}</w:hdr>`
 }
+
+/**
+ * Build an empty first-page header.
+ *
+ * The cover carries the template's own large logo, so the running header is suppressed on page one
+ * with `<w:titlePg/>`; Word still needs a first-page header part for the section.
+ */
+export function buildEmptyReportHeaderXml() {
+    return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:hdr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:p/></w:hdr>`
+}

@@ -77,10 +77,10 @@ export async function GET(request, { params }) {
 /**
  * Move a stored file in or out of the FCA Analyst's evidence scope.
  *
- * Scope is a flag on the file row (see `analysisEvidenceDocuments`). Toggling it changes what the
- * analyst reads, so the change is only real once the analysis is regenerated: this handler queues
- * that run itself rather than leaving a silently stale analysis behind. Queueing is best-effort -
- * the flag is already written, and a queue failure must not report the toggle as failed.
+ * Scope is a flag on the file row (see `analysisEvidenceDocuments`). Scope changes are saved
+ * independently from analyst runs so a clinician can select several documents without starting a
+ * separate job for every checkbox. Callers that deliberately want a run can opt in with
+ * `queue_analysis: true`.
  */
 export async function PATCH(request, { params }) {
     const routeParams = await resolveRouteParams(params)
@@ -125,7 +125,7 @@ export async function PATCH(request, { params }) {
 
         let analysisQueued = false
         let queueError = null
-        if (body.queue_analysis !== false) {
+        if (body.queue_analysis === true) {
             try {
                 const patientResult = await connection.query(
                     'SELECT id, patient_name, metadata FROM patients WHERE id = $1 AND domain = $2 LIMIT 1',

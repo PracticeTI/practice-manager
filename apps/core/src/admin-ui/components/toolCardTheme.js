@@ -1,4 +1,4 @@
-import { History, Landmark, LayoutDashboard, Trash2 } from 'lucide-react'
+import { ArrowLeftRight, History, Landmark, LayoutDashboard, Settings2, Trash2 } from 'lucide-react'
 
 /**
  * The look of each Tools destination, keyed by the card/shortcut key in
@@ -17,6 +17,8 @@ export const TOOL_CARD_ICONS = {
     funders: Landmark,
     recycling: Trash2,
     activities: History,
+    setup: Settings2,
+    'import-export': ArrowLeftRight,
 }
 
 /**
@@ -29,4 +31,6 @@ export const TOOL_CARD_ACCENTS = {
     funders: { rail: 'from-violet-400 to-violet-600', band: 'from-violet-50', tile: 'bg-violet-600', eyebrow: 'text-violet-700', arrow: 'text-violet-600' },
     recycling: { rail: 'from-amber-400 to-amber-600', band: 'from-amber-50', tile: 'bg-amber-500', eyebrow: 'text-amber-700', arrow: 'text-amber-600' },
     activities: { rail: 'from-emerald-400 to-emerald-600', band: 'from-emerald-50', tile: 'bg-emerald-600', eyebrow: 'text-emerald-700', arrow: 'text-emerald-600' },
+    setup: { rail: 'from-indigo-400 to-indigo-600', band: 'from-indigo-50', tile: 'bg-indigo-600', eyebrow: 'text-indigo-700', arrow: 'text-indigo-600' },
+    'import-export': { rail: 'from-cyan-400 to-cyan-600', band: 'from-cyan-50', tile: 'bg-cyan-600', eyebrow: 'text-cyan-700', arrow: 'text-cyan-600' },
 }

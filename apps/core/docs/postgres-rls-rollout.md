@@ -9,15 +9,17 @@ Every table with RLS enabled now carries a policy. `src/lib/rlsPolicies.js` defi
 
 | Group | Tables | Rule |
 |-------|--------|------|
-| Tenant-scoped | `activities`, `appointments`, `forms`, `notes`, `patient_*`, `report_domain_settings`, `report_templates`, `services`, `user_feedback*`, `waitlist_*`, … | `app.current_role = 'superadmin'` or `domain = app.current_domain` |
+| Tenant-scoped | `activities`, `appointments`, `forms`, `notes`, `patient_*`, `report_domain_settings`, `report_templates`, `services`, `user_feedback_selections`, `waitlist_*`, … | `app.current_role = 'superadmin'` or `domain = app.current_domain` |
+| Feedback management | `user_feedback` | read and insert for the submitting domain; update and delete only for superadmins |
+| Superadmin write | `user_feedback_notes` | read for the submitting domain; insert, update and delete only for superadmins |
 | Shared reference | `funders`, `funder_documents` | read for everyone, writes for superadmins |
 | Directory | `allied_health_providers`, `equipment_suppliers` | one catalogue shared by every domain: read for everyone; writes for superadmins, the row's own domain, or a legacy row with no domain |
 | Directory child | `*_favorites`, `*_admin_deletions` | read for everyone (the listing shows a cross-admin `favorite_count` beside the caller's own `is_favorite`); writes require an existing parent record. Ownership is `admin_key`, not the parent's domain |
 | Service-only | `api_rate_limits`, `scheduling_rate_limits` | permissive; no tenant data, called from public routes |
-| User-scoped | `user_settings` | `username = app.current_username` **and** `domain = app.current_domain`; superadmins bypass both. Replaces the retired `admin_notification_settings` |
+| User-scoped | `user_settings` | `user_id = app.current_user_id` (or compatibility `username = app.current_username`) **and** `domain = app.current_domain`; superadmins bypass both. Replaces the retired `admin_notification_settings` |
 | Public read | `content` | read for everyone; insert/update/delete only for superadmins or the row's own (or unowned) domain |
 | Global state | `system_settings` | permissive; global key/value with no tenant column, written by unauthenticated routes |
-| Admin identity | `admin_users` | read for everyone (login and notification lookup precede any user context); writes for superadmins |
+| Admin identity | `admin_users` | read for everyone (login and notification lookup precede any user context); inserts and deletes for superadmins; updates for superadmins or the row's own `username = app.current_username` (self-service profile edits) |
 
 Every policy is issued `TO` the runtime role (`POSTGRES_RLS_RUNTIME_ROLE`, default
 `practice_manager_app`), never to `PUBLIC`. A Supabase project grants `anon` and `authenticated`
@@ -408,6 +410,7 @@ overlay sync, so their wiring has to happen in that repository.
 | RLS Check: "N tables have no policies" | A table was created by the app; `lib/supabaseRls.js` enables RLS but installs no policy (only the Tasks ledger installs its own as it creates the table) | `npm run db:prepare` |
 | `must be owner of table <queue table>` on a job request | Lazy DDL on a queue table owned by the worker, run through a constrained role | Was a bug; the upgrade is now skipped. Run `db:prepare` to apply the schema |
 | `must be owner of table service_agreement_items`, `case_usage`, `quote_items`, `patients`, `patient_files`, `activities` or a `patient_*_jobs` queue | `CREATE INDEX` / `ALTER TABLE` issued unconditionally by a table initialiser, run as the runtime role | Was a bug; those initialisers now probe the table and treat the index DDL as optional. Run `db:prepare` so the indexes exist |
+| `permission denied for schema public` from an email change or other rate-limited route | `ensureRateLimitTable` issued `CREATE TABLE IF NOT EXISTS api_rate_limits` unconditionally, run as the runtime role | Was a bug; it now probes first and only creates a missing table |
 
 The runtime still creates the settings tables when they are missing, so a freshly provisioned
 database degrades to defaults instead of throwing. That is a fallback, not the migration path: it
@@ -452,10 +455,11 @@ adopt it before the role change, or its queries will return empty results.
 - Public routes (booking, intake, waitlist offers) have no admin token. They must set
   `app.current_domain` from the resolved request host, and for offers from the domain already bound
   into the signed token.
-- Per-user values live in `user_settings`. `applySessionRlsContext` sets `app.current_username` when a
-  caller passes one (`getDomainBoundConnection(domain, { username })`), and the appSettings user helpers
-  do exactly that. Notification delivery needs to read other admins' rows, which the per-user policy
-  forbids for a browser session, so that one path runs as an operator (`getSuperAdminConnection`).
+- Per-user values live in `user_settings`. `applySessionRlsContext` sets `app.current_user_id` and the
+  compatibility `app.current_username` when a caller passes them
+  (`getDomainBoundConnection(domain, { username, userId })`), and the appSettings user helpers do exactly
+  that. Notification delivery needs to read other admins' rows, which the per-user policy forbids for a
+  browser session, so that one path runs as an operator (`getSuperAdminConnection`).
 - Tables created lazily at runtime are RLS-enabled by `src/lib/supabaseRls.js`. `task_entries` installs
   its domain policy as it creates the table ([lib/taskEntries.js](../src/lib/taskEntries.js)); any other
   table an initialiser adds still needs `npm run rls:policies` after the application has created its schema.
@@ -466,6 +470,7 @@ The API derives the domain and role from the verified admin token. PostgreSQL re
 
 - `app.current_domain`
 - `app.current_role` (`admin` or `superadmin`)
-- `app.current_username` (per-admin and per-user tables; empty string when the caller did not name one)
+- `app.current_username` (compatibility for per-user tables; empty string when the caller did not name one)
+- `app.current_user_id` (stable `users.id` for per-user tables; empty string when the caller did not name one)
 
 The `patient_files_domain_policy` permits admins only when the row domain matches `app.current_domain`. Superadmins may access all domains, while API queries still select the requested domain.

@@ -4,6 +4,8 @@ import { Fragment } from 'react'
 import { ChevronRight } from 'lucide-react'
 import AssistantAvatar from '@/admin-ui/components/AssistantAvatar'
 import InfoTooltip from '@/components/InfoTooltip'
+import ModalCloseButton from '@/components/ModalCloseButton'
+import AustralianDateInput from '@/components/AustralianDateInput'
 import { NDIS_PRICING_REGIONS, normalizeNdisPricingRegion } from '@/lib/ndisSupportCatalogue'
 import { AGENT_CARD_STYLES, ASSESSMENT_AGENT_DEFINITIONS, DEFAULT_ANALYST_AGENT_CONFIG, DEFAULT_BILLING_AGENT_CONFIG, DEFAULT_FCA_SUMMARISER_WORKER_PROMPT, DEFAULT_HSR_CREATOR_WORKER_PROMPT, DEFAULT_HSR_SUMMARISER_WORKER_PROMPT, DEFAULT_REPORTING_AGENT_CONFIG, DEFAULT_SCRIBE_AGENT_CONFIG, FCA_SUMMARY_STYLE, getReportTypeLabel, REPORTING_COMPARATIVE_OPTIONS, USE_COLORED_AGENT_CARD_BACKGROUNDS } from './patientPageConfig'
 import { AnalysisEvidenceDocumentsPanel } from './PatientPageParts'
@@ -38,6 +40,7 @@ export default function PatientOverviewTab({
     analysisEvidenceError,
     analysisEvidenceFileId,
     analysisJobLoading,
+    analysisRerunning,
     analysisJobStatus,
     billingConfig,
     billingJobLoading,
@@ -69,6 +72,8 @@ export default function PatientOverviewTab({
     onChangeOverviewDob,
     onChangeOverviewName,
     onChangeOverviewSuburb,
+    onCloseAgentSettings,
+    onRerunAnalysis,
     onToggleAgent,
     onToggleAnalysisEvidenceFile,
     openAgentSettingsKey,
@@ -79,6 +84,7 @@ export default function PatientOverviewTab({
     patientFiles,
     patientFilesLoading,
     quoteWriterConfig,
+    practiceAssessmentTemplates,
     reportTemplates,
     reportTemplatesError,
     reportJobLoading,
@@ -151,10 +157,9 @@ export default function PatientOverviewTab({
                                     </label>
                                     <label className="block">
                                         <span className="block text-xs font-medium text-gray-700">Date of birth</span>
-                                        <input
-                                            type="date"
+                                        <AustralianDateInput
                                             value={overviewDob}
-                                            onChange={(event) => onChangeOverviewDob(event.target.value)}
+                                            onChange={onChangeOverviewDob}
                                             className="mt-1 w-full rounded-md border border-gray-300 px-3 py-2 text-sm"
                                         />
                                     </label>
@@ -245,16 +250,30 @@ export default function PatientOverviewTab({
                                         const isAssessmentBuilder = agent.key === 'cansBuilder'
                                             || agent.key === 'fimBuilder'
                                             || agent.key === 'whodasBuilder'
+                                        const assessmentSummaryStyle = String(ASSESSMENT_AGENT_DEFINITIONS[agent.key]?.style || '').trim()
                                         const assessmentSummaryExists = isAssessmentBuilder
                                             && (Array.isArray(scribeSummaries) ? scribeSummaries : []).some(
                                                 (item) => item?.summaryStyle === ASSESSMENT_AGENT_DEFINITIONS[agent.key]?.style
                                             )
+                                        // The scribe status endpoint returns the patient's latest queue row,
+                                        // which may belong to another summariser. Only borrow it when it names
+                                        // this drafter's own summary style.
+                                        const latestScribeSummaryStyle = String(
+                                            scribeJobStatus?.latest?.payload?.scribeConfig?.summaryStyle
+                                            || scribeJobStatus?.latest?.payload?.summaryStyle
+                                            || ''
+                                        ).trim()
+                                        const assessmentJobStatus = isAssessmentBuilder
+                                            && scribeJobStatus
+                                            && latestScribeSummaryStyle === assessmentSummaryStyle
+                                            ? scribeJobStatus
+                                            : null
                                         const workerStatus = agent.key === 'reporting' || agent.key === 'hsrCreator'
                                             ? reportJobStatus
                                             : agent.key === 'equipmentSourcer'
                                                 ? equipmentSourcing
                                                 : isAssessmentBuilder
-                                                    ? (assessmentSummaryExists ? { statusLabel: 'Ready' } : null)
+                                                    ? (assessmentSummaryExists ? { statusLabel: 'Ready' } : assessmentJobStatus)
                                                     : agent.key === 'quoteWriter'
                                                     ? null
                                                     : agent.key === 'analyst'
@@ -268,7 +287,9 @@ export default function PatientOverviewTab({
                                             ? reportJobLoading
                                             : agent.key === 'equipmentSourcer'
                                                 ? equipmentSourcingLoading
-                                                : agent.key === 'quoteWriter' || isAssessmentBuilder
+                                                : isAssessmentBuilder
+                                                    ? scribeJobLoading
+                                                    : agent.key === 'quoteWriter'
                                                     ? false
                                                     : agent.key === 'analyst'
                                                         ? analysisJobLoading
@@ -309,7 +330,9 @@ export default function PatientOverviewTab({
                                             ? 'Not configured'
                                             : enabled
                                                 ? (resolvedStatusLabel === 'Waiting' || resolvedStatusLabel === 'waiting'
-                                                    ? (agent.key === 'fcaSummariser' ? 'Waiting' : 'Working')
+                                                    ? (agent.key === 'fcaSummariser' || (isAssessmentBuilder && !assessmentJobStatus)
+                                                        ? 'Waiting'
+                                                        : 'Working')
                                                     : resolvedStatusLabel)
                                                 : 'Inactive'
                                         const showOpenReportLink = (agent.key === 'reporting' || agent.key === 'hsrCreator') && hasFormalReport && workerStatusLabel === 'Ready'
@@ -568,7 +591,7 @@ export default function PatientOverviewTab({
                                         role="dialog"
                                         aria-modal="true"
                                         aria-label={`${settingsLabel} settings`}
-                                        onClick={() => setOpenAgentSettingsKey('')}
+                                        onClick={() => void onCloseAgentSettings()}
                                     >
                                         <div
                                             className="flex max-h-[92vh] w-full max-w-5xl flex-col overflow-hidden rounded-lg border border-gray-300 bg-white shadow-2xl"
@@ -576,13 +599,10 @@ export default function PatientOverviewTab({
                                         >
                                             <div className="flex items-center justify-between border-b border-gray-200 px-4 py-3">
                                                 <span className="text-sm font-semibold text-gray-900">{settingsLabel} settings</span>
-                                                <button
-                                                    type="button"
-                                                    onClick={() => setOpenAgentSettingsKey('')}
-                                                    className="rounded-md border border-gray-300 px-2 py-1 text-xs font-medium text-gray-600 hover:bg-gray-50"
-                                                >
-                                                    Close
-                                                </button>
+                                                <ModalCloseButton
+                                                    onClick={() => void onCloseAgentSettings()}
+                                                    ariaLabel="Close agent settings"
+                                                />
                                             </div>
 
                                             <div className="max-h-[72vh] space-y-3 overflow-y-auto p-4">
@@ -616,7 +636,15 @@ export default function PatientOverviewTab({
                                                                 onChange={(event) => onChangeAgentConfig(activeAgentSettingsKey, 'templateId', event.target.value)}
                                                                 className="mt-1 w-full rounded-md border border-gray-300 bg-white px-3 py-2 text-sm"
                                                             >
-                                                                <option value="">Select from the domain Template Library</option>
+                                                                <option value="">
+                                                                    {(() => {
+                                                                        const defaultId = String(practiceAssessmentTemplates?.[activeAgentSettingsKey] || '').trim()
+                                                                        const match = reportTemplates.find((template) => String(template?.id || '').trim() === defaultId)
+                                                                        return match?.name
+                                                                            ? `Practice default — ${match.name}`
+                                                                            : 'No template — uses the practice default when one is set'
+                                                                    })()}
+                                                                </option>
                                                                 {reportTemplates.map((template) => (
                                                                     <option key={template.id} value={template.id}>
                                                                         {template.name || `Template ${template.id}`}
@@ -934,6 +962,8 @@ export default function PatientOverviewTab({
                                                             busyId={analysisEvidenceFileId}
                                                             error={analysisEvidenceError}
                                                             onToggle={onToggleAnalysisEvidenceFile}
+                                                            onRun={onRerunAnalysis}
+                                                            running={analysisRerunning}
                                                         />
 
                                                         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">

@@ -37,7 +37,6 @@ export const TENANT_SCOPED_TABLES = [
     'service_agreement_items',
     'services',
     'task_entries',
-    'user_feedback',
     'user_feedback_selections',
     'waitlist_entries',
     'waitlist_offers',
@@ -66,6 +65,8 @@ export const PATIENT_RECORD_TABLES = [
     'patient_draft_invoices',
     'patient_equipment_sourcer_jobs',
     'patient_equipment_suggestions',
+    'patient_recording_chunks',
+    'patient_recordings',
     'patient_report_drafts',
     'patient_report_jobs',
     'patient_reports',
@@ -117,10 +118,11 @@ export const SERVICE_ONLY_TABLES = ['api_rate_limits', ...IDENTITY_TABLES]
 export const OWNER_ONLY_TABLES = ['schema_migrations']
 
 // One row per admin *in a domain*: the Admin dashboard layout and the
-// notification preferences. Both predicates are required — the username keeps
-// peers from reading each other's rows, and the domain keeps an admin's values
-// from leaking across tenants. `app.current_username` is bound by
-// `getDomainBoundConnection(domain, { username })`.
+// notification preferences. Both predicates are required — the user keeps peers
+// from reading each other's rows, and the domain keeps an admin's values from
+// leaking across tenants. `app.current_user_id` (and `app.current_username` for
+// the compatibility window) is bound by `getDomainBoundConnection(domain,
+// { username, userId })`.
 //
 // This replaced the `admin_notification_settings` per-admin table; that table is
 // retired and every reader now goes through `user_settings`.
@@ -133,6 +135,14 @@ export const USER_SCOPED_TABLES = ['user_settings']
 // (`POST /api/settings/feedback/[id]/notes` is superadmin-only); the policy is what
 // stops a compromised or miswired route from doing it through the runtime role.
 export const SUPERADMIN_WRITE_TABLES = ['user_feedback_notes']
+
+// Feedback submissions are created by the domain that sends them (POST
+// /api/admin/feedback runs as a domain-bound session) and read back by that same
+// domain, but only a superadmin may edit the body/status or delete one. The API
+// enforces that (`PATCH`/`DELETE /api/settings/feedback/[id]` are superadmin-only);
+// narrowing the update/delete policies makes the database refuse a domain-bound
+// write too.
+export const TENANT_INSERT_SUPERADMIN_WRITE_TABLES = ['user_feedback']
 
 /**
  * Role every policy is issued to.
@@ -161,8 +171,9 @@ export const GLOBAL_STATE_TABLES = ['system_settings']
 
 // Admin identities. Login resolves a username before any token, domain or
 // per-admin setting exists, and notification delivery looks up other admins'
-// addresses, so reads cannot be scoped to the current user. Writes stay
-// superadmin-only, matching the API, which already requires superadmin.
+// addresses, so reads cannot be scoped to the current user. Inserts and deletes
+// stay superadmin-only, matching the users API. An admin may update their own row
+// through the profile route, so updates also match the session's username.
 export const ADMIN_IDENTITY_TABLES = ['admin_users']
 
 export const RLS_POLICY_TABLES = [
@@ -174,6 +185,7 @@ export const RLS_POLICY_TABLES = [
     ...SERVICE_ONLY_TABLES,
     ...USER_SCOPED_TABLES,
     ...SUPERADMIN_WRITE_TABLES,
+    ...TENANT_INSERT_SUPERADMIN_WRITE_TABLES,
     ...PUBLIC_READ_TABLES,
     ...GLOBAL_STATE_TABLES,
     ...ADMIN_IDENTITY_TABLES,
@@ -393,16 +405,55 @@ function superadminWritePolicy(table, { role = DEFAULT_POLICY_ROLE } = {}) {
 }
 
 /**
- * Per-user rows inside a tenant: both the username and the domain have to match
- * the bound session. The tenant half is what `GET /api/settings/domains` already
- * relies on; the username half is what stops an admin reading a colleague's row.
+ * Tenant-readable and tenant-insertable, superadmin-updatable/deletable.
+ *
+ * Used for feedback: the domain that submitted it must be able to create and read
+ * its own rows, but editing or deleting a submission is a superadmin action. The
+ * tenant half keeps a domain-bound session to its own domain on insert and read;
+ * the update/delete policies name only the superadmin role.
+ */
+function tenantInsertSuperadminWritePolicy(table, { role = DEFAULT_POLICY_ROLE } = {}) {
+    const target = `public.${quoteIdentifier(table)}`
+    const readPolicy = quoteIdentifier(`${table}_read_policy`)
+    const predicate = tenantPredicate()
+    return [
+        `ALTER TABLE ${target} ENABLE ROW LEVEL SECURITY`,
+        ...stalePolicyNames(table).map(
+            (name) => `DROP POLICY IF EXISTS ${quoteIdentifier(name)} ON ${target}`
+        ),
+        `DROP POLICY IF EXISTS ${quoteIdentifier(`${table}_domain_policy`)} ON ${target}`,
+        `DROP POLICY IF EXISTS ${readPolicy} ON ${target}`,
+        `DROP POLICY IF EXISTS ${quoteIdentifier(`${table}_insert_policy`)} ON ${target}`,
+        `DROP POLICY IF EXISTS ${quoteIdentifier(`${table}_update_policy`)} ON ${target}`,
+        `DROP POLICY IF EXISTS ${quoteIdentifier(`${table}_delete_policy`)} ON ${target}`,
+        `CREATE POLICY ${readPolicy} ON ${target} FOR SELECT ${roleClause(role)}
+            USING (${predicate})`,
+        `CREATE POLICY ${quoteIdentifier(`${table}_insert_policy`)} ON ${target} FOR INSERT ${roleClause(role)}
+            WITH CHECK (${predicate})`,
+        `CREATE POLICY ${quoteIdentifier(`${table}_update_policy`)} ON ${target} FOR UPDATE ${roleClause(role)}
+            USING (${SUPERADMIN_PREDICATE})
+            WITH CHECK (${SUPERADMIN_PREDICATE})`,
+        `CREATE POLICY ${quoteIdentifier(`${table}_delete_policy`)} ON ${target} FOR DELETE ${roleClause(role)}
+            USING (${SUPERADMIN_PREDICATE})`,
+    ]
+}
+
+/**
+ * Per-user rows inside a tenant: both the user and the domain have to match the
+ * bound session. The tenant half is what `GET /api/settings/domains` already
+ * relies on; the user half is what stops an admin reading a colleague's row.
+ * The username clause is the compatibility predicate for old deployments/tokens
+ * while `username` is still present.
  */
 function userScopedPolicy(table, { role = DEFAULT_POLICY_ROLE } = {}) {
     const target = `public.${quoteIdentifier(table)}`
     const policyName = quoteIdentifier(`${table}_user_policy`)
     const predicate = `${SUPERADMIN_PREDICATE}
                 OR (${quoteIdentifier('domain')} = current_setting('app.current_domain', true)
-                    AND username = current_setting('app.current_username', true))`
+                    AND (
+                        ${quoteIdentifier('user_id')}::text = current_setting('app.current_user_id', true)
+                        OR ${quoteIdentifier('username')} = current_setting('app.current_username', true)
+                    ))`
     return [
         `ALTER TABLE ${target} ENABLE ROW LEVEL SECURITY`,
         `DROP POLICY IF EXISTS ${quoteIdentifier(`dev_allow_all_${table}`)} ON ${target}`,
@@ -452,6 +503,12 @@ function globalStatePolicy(table, { role = DEFAULT_POLICY_ROLE } = {}) {
     ]
 }
 
+const ADMIN_SELF_UPDATE_PREDICATE = `${SUPERADMIN_PREDICATE}
+                OR (
+                    NULLIF(current_setting('app.current_username', true), '') IS NOT NULL
+                    AND lower(username) = lower(current_setting('app.current_username', true))
+                )`
+
 function adminIdentityPolicy(table, { role = DEFAULT_POLICY_ROLE } = {}) {
     const target = `public.${quoteIdentifier(table)}`
     const readPolicy = quoteIdentifier(`${table}_read_policy`)
@@ -468,8 +525,8 @@ function adminIdentityPolicy(table, { role = DEFAULT_POLICY_ROLE } = {}) {
         `CREATE POLICY ${quoteIdentifier(`${table}_insert_policy`)} ON ${target} FOR INSERT ${roleClause(role)}
             WITH CHECK (${SUPERADMIN_PREDICATE})`,
         `CREATE POLICY ${quoteIdentifier(`${table}_update_policy`)} ON ${target} FOR UPDATE ${roleClause(role)}
-            USING (${SUPERADMIN_PREDICATE})
-            WITH CHECK (${SUPERADMIN_PREDICATE})`,
+            USING (${ADMIN_SELF_UPDATE_PREDICATE})
+            WITH CHECK (${ADMIN_SELF_UPDATE_PREDICATE})`,
         `CREATE POLICY ${quoteIdentifier(`${table}_delete_policy`)} ON ${target} FOR DELETE ${roleClause(role)}
             USING (${SUPERADMIN_PREDICATE})`,
     ]
@@ -492,6 +549,9 @@ export function buildPolicyStatements({ role = DEFAULT_POLICY_ROLE } = {}) {
         ...SERVICE_ONLY_TABLES.flatMap((table) => serviceOnlyPolicy(table, { role })),
         ...USER_SCOPED_TABLES.flatMap((table) => userScopedPolicy(table, { role })),
         ...SUPERADMIN_WRITE_TABLES.flatMap((table) => superadminWritePolicy(table, { role })),
+        ...TENANT_INSERT_SUPERADMIN_WRITE_TABLES.flatMap(
+            (table) => tenantInsertSuperadminWritePolicy(table, { role })
+        ),
         ...PUBLIC_READ_TABLES.flatMap((table) => publicReadPolicy(table, { role })),
         ...GLOBAL_STATE_TABLES.flatMap((table) => globalStatePolicy(table, { role })),
         ...ADMIN_IDENTITY_TABLES.flatMap((table) => adminIdentityPolicy(table, { role })),

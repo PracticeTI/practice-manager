@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server'
 import { isSuperAdmin, verifyAdminToken } from '@/lib/auth'
+import { resolveAdminUsernameForToken } from '@/lib/adminSessions'
 import { resolveDomainModeFromHeaders } from '@/lib/domainMode'
 import {
     getAdminDashboardCardOrder,
@@ -45,13 +46,14 @@ async function resolveLayoutScope(request, payload = null) {
         return { error: 'Unauthorized: valid admin token required', status: 401 }
     }
 
-    const username = typeof adminUser.username === 'string' ? adminUser.username.trim() : ''
+    const username = await resolveAdminUsernameForToken(adminUser)
     if (!username) {
         return { error: 'Forbidden: admin username is missing', status: 403 }
     }
 
     const adminDomain = String(adminUser.domain || '').trim().toLowerCase()
     const requestedDomain = readRequestedDomain(request)
+    const sub = adminUser.sub || null
 
     if (!isSuperAdmin(adminUser)) {
         if (!adminDomain) {
@@ -60,10 +62,11 @@ async function resolveLayoutScope(request, payload = null) {
         if (requestedDomain && requestedDomain !== adminDomain) {
             return { error: 'Forbidden: domain scope mismatch', status: 403 }
         }
-        return { username, domain: adminDomain }
+        return { sub, username, domain: adminDomain }
     }
 
     return {
+        sub,
         username,
         domain: requestedDomain || adminDomain || resolveDomainModeFromHeaders(request.headers),
     }
@@ -76,9 +79,13 @@ export async function GET(request) {
     }
 
     try {
-        const cardOrder = await getAdminDashboardCardOrder(scope.domain, scope.username)
+        const cardOrder = await getAdminDashboardCardOrder(scope.domain, {
+            userId: scope.sub,
+            username: scope.username,
+        })
         return NextResponse.json({
             success: true,
+            sub: scope.sub,
             username: scope.username,
             domain: scope.domain,
             cardOrder,
@@ -105,9 +112,14 @@ export async function PUT(request) {
     }
 
     try {
-        const savedOrder = await saveAdminDashboardCardOrder(scope.domain, scope.username, cardOrder)
+        const savedOrder = await saveAdminDashboardCardOrder(
+            scope.domain,
+            { userId: scope.sub, username: scope.username },
+            cardOrder
+        )
         return NextResponse.json({
             success: true,
+            sub: scope.sub,
             username: scope.username,
             domain: scope.domain,
             cardOrder: savedOrder,

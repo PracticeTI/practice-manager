@@ -14,6 +14,7 @@ import {
     SERVICE_ONLY_TABLES,
     SHARED_REFERENCE_TABLES,
     SUPERADMIN_WRITE_TABLES,
+    TENANT_INSERT_SUPERADMIN_WRITE_TABLES,
     TENANT_SCOPED_TABLES,
     USER_SCOPED_TABLES,
     buildGrantStatements,
@@ -81,6 +82,8 @@ const PATIENT_AUDIT_TABLES = [
     'patient_draft_invoices',
     'patient_equipment_sourcer_jobs',
     'patient_equipment_suggestions',
+    'patient_recording_chunks',
+    'patient_recordings',
     'patient_report_drafts',
     'patient_report_jobs',
     'patient_reports',
@@ -107,6 +110,7 @@ test('assigns each table to exactly one access model', () => {
         ...SERVICE_ONLY_TABLES,
         ...USER_SCOPED_TABLES,
         ...SUPERADMIN_WRITE_TABLES,
+        ...TENANT_INSERT_SUPERADMIN_WRITE_TABLES,
         ...PUBLIC_READ_TABLES,
         ...GLOBAL_STATE_TABLES,
         ...ADMIN_IDENTITY_TABLES,
@@ -205,6 +209,34 @@ test('lets a tenant read feedback notes but only a superadmin write them', () =>
     }
 })
 
+test('lets a domain submit and read feedback but only a superadmin edit or delete it', () => {
+    const statements = buildPolicyStatements()
+
+    for (const table of TENANT_INSERT_SUPERADMIN_WRITE_TABLES) {
+        const read = statements.find((statement) => statement.startsWith(`CREATE POLICY "${table}_read_policy"`))
+        assert.ok(read, `missing read policy for ${table}`)
+        assert.match(read, /FOR SELECT/)
+        assert.match(read, /app\.current_domain/)
+
+        const insert = statements.find((statement) => statement.startsWith(`CREATE POLICY "${table}_insert_policy"`))
+        assert.ok(insert, `missing insert policy for ${table}`)
+        assert.match(insert, /FOR INSERT/)
+        assert.match(insert, /app\.current_domain/)
+
+        for (const verb of ['update', 'delete']) {
+            const policy = statements.find((statement) => statement.startsWith(`CREATE POLICY "${table}_${verb}_policy"`))
+            assert.ok(policy, `missing ${verb} policy for ${table}`)
+            assert.match(policy, /current_setting\('app\.current_role', true\) = 'superadmin'/)
+            assert.doesNotMatch(policy, /app\.current_domain/)
+        }
+
+        assert.ok(
+            statements.includes(`DROP POLICY IF EXISTS "${table}_domain_policy" ON public."${table}"`),
+            'the tenant FOR ALL policy must be replaced, not left to OR in'
+        )
+    }
+})
+
 test('never forces row level security', () => {
     for (const statement of buildPolicyStatements()) {
         assert.doesNotMatch(statement, /FORCE ROW LEVEL SECURITY/)
@@ -228,7 +260,7 @@ test('keeps public content readable and its writes tenant-scoped', () => {
     }
 })
 
-test('lets any request read admin identities but only superadmins change them', () => {
+test('lets any request read admin identities, superadmins change them, and an admin update their own row', () => {
     const statements = buildPolicyStatements()
     const table = ADMIN_IDENTITY_TABLES[0]
 
@@ -242,6 +274,12 @@ test('lets any request read admin identities but only superadmins change them', 
         assert.ok(policy, `missing ${verb} policy for ${table}`)
         assert.match(policy, /current_setting\('app\.current_role', true\) = 'superadmin'/)
     }
+
+    const updatePolicy = statements.find(
+        (statement) => statement.startsWith(`CREATE POLICY "${table}_update_policy"`)
+    )
+    assert.match(updatePolicy, /app\.current_username/)
+    assert.match(updatePolicy, /lower\(username\) = lower\(current_setting\('app\.current_username', true\)\)/)
 })
 
 test('gives global state a single permissive policy', () => {
@@ -360,7 +398,8 @@ test('scopes user settings to the bound admin inside the bound domain', () => {
             (statement) => statement.startsWith(`CREATE POLICY "${table}_user_policy"`)
         )
         assert.ok(policy, `missing user policy for ${table}`)
-        assert.match(policy, /username = current_setting\('app\.current_username', true\)/)
+        assert.match(policy, /"user_id"::text = current_setting\('app\.current_user_id', true\)/)
+        assert.match(policy, /"username" = current_setting\('app\.current_username', true\)/)
         assert.match(policy, /"domain" = current_setting\('app\.current_domain', true\)/)
         assert.match(policy, /current_setting\('app\.current_role', true\) = 'superadmin'/)
         assert.match(policy, /WITH CHECK/)

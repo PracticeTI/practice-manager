@@ -5,28 +5,13 @@ import { useRouter } from 'next/navigation'
 import Link from 'next/link'
 import AdminHeader from '@/admin-ui/components/AdminHeader'
 import AssistantAvatar from '@/admin-ui/components/AssistantAvatar'
-import AssistantModelMenu from '@/admin-ui/components/AssistantModelMenu'
+import FeatureAiMenu from '@/admin-ui/components/FeatureAiMenu'
 import { getCurrentUser, getOrCreateAdminTokenForLocalhost } from '@/lib/clientAdminAuth'
 import { getEffectiveDomainMode } from '@/lib/domainMode'
 import { getDomainDisplayLabel } from '@/lib/assistantConfig'
 import AssistantChat from './AssistantChat'
 import { readStoredDefaultDomain } from '@/lib/defaultDomainPreference'
 
-
-const PROVIDER_HINTS = {
-    'google-vertex': {
-        title: 'Vertex AI is not configured yet',
-        body: 'Add a Google Cloud project ID and service-account credentials, then save Domain Settings.',
-    },
-    google: {
-        title: 'Gemini API key is not configured',
-        body: 'Set GOOGLE_GENERATIVE_AI_API_KEY so the assistant can authenticate with Google.',
-    },
-    openai: {
-        title: 'OpenAI key is not configured',
-        body: 'Add an OpenAI API key in the AI & Defaults section of Domain Settings.',
-    },
-}
 
 export default function AssistantAdminPage() {
     const router = useRouter()
@@ -156,19 +141,12 @@ export default function AssistantAdminPage() {
         }
 
         if (!configured) {
-            const hint = PROVIDER_HINTS[config?.provider] || { title: 'Assistant provider not configured', body: '' }
             return (
                 <div className="mx-auto max-w-xl py-16 text-center">
-                    <h2 className="text-lg font-semibold text-gray-900">{hint.title}</h2>
+                    <h2 className="text-lg font-semibold text-gray-900">Set up the AI Assistant</h2>
                     <p className="mt-2 text-sm text-gray-500">
-                        {config?.reason || hint.body}
+                        Choose a provider, model and API key in the ⋮ menu above, then save to start using the assistant.
                     </p>
-                    <Link
-                        href="/admin/settings/domains"
-                        className="mt-6 inline-flex items-center gap-2 rounded-lg bg-gray-900 px-4 py-2 text-sm font-medium text-white hover:bg-gray-700"
-                    >
-                        Configure in Domain Settings
-                    </Link>
                 </div>
             )
         }
@@ -197,13 +175,15 @@ export default function AssistantAdminPage() {
                                 : `General AI assistant for ${getDomainDisplayLabel(config?.domainKey, config?.displayName)}.`}
                         </p>
                     </div>
-                    {enabled && config?.model && (
-                        <AssistantModelMenu
-                            provider={config.provider}
-                            model={config.model}
-                            modelTier={config.modelTier}
+                    {enabled && config && (
+                        <FeatureAiMenu
+                            feature="adminAssistant"
                             domainKey={config.domainKey}
-                            displayName={config.displayName}
+                            initialOpen={!configured}
+                            highlight={!configured}
+                            onSaved={() => {
+                                if (typeof window !== 'undefined') window.location.reload()
+                            }}
                         />
                     )}
                 </div>

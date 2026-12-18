@@ -15,6 +15,9 @@
  *     unique index keeps blocking a reassigned mailbox from claiming the account
  *   - `auth_identities` is unique on the provider's stable subject, never on email
  *   - `user_tokens` covers email change, invite, magic link and password reset
+ *   - `users.legacy_admin_user_id` maps a backfilled admin back to its old
+ *     `admin_users.id`, and `users.username` keeps the old login key and RLS anchor
+ *     reachable until the re-key lands
  *
  * Placement: the intended homes are `packages/identity` for the model and
  * `packages/db/supabase/migrations` for the migration of record. Both are still
@@ -37,6 +40,12 @@ export const IDENTITY_TABLE_STATEMENTS = [
     `CREATE TABLE IF NOT EXISTS users (
         id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
         display_name VARCHAR(255),
+        username VARCHAR(100),
+        role VARCHAR(50),
+        domain VARCHAR(100),
+        timezone VARCHAR(100),
+        legacy_admin_user_id INTEGER,
+        session_version INTEGER NOT NULL DEFAULT 1,
         status VARCHAR(32) NOT NULL DEFAULT 'active',
         created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
         updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
@@ -78,6 +87,22 @@ export const IDENTITY_TABLE_STATEMENTS = [
 ]
 
 /**
+ * Columns added to `users` after the identity model first shipped.
+ *
+ * `CREATE TABLE IF NOT EXISTS` leaves an existing table alone, so these run on
+ * every install path to bring a database provisioned from #2 up to the shape the
+ * admin backfill needs.
+ */
+export const IDENTITY_COLUMN_STATEMENTS = [
+    'ALTER TABLE users ADD COLUMN IF NOT EXISTS username VARCHAR(100)',
+    'ALTER TABLE users ADD COLUMN IF NOT EXISTS role VARCHAR(50)',
+    'ALTER TABLE users ADD COLUMN IF NOT EXISTS domain VARCHAR(100)',
+    'ALTER TABLE users ADD COLUMN IF NOT EXISTS timezone VARCHAR(100)',
+    'ALTER TABLE users ADD COLUMN IF NOT EXISTS legacy_admin_user_id INTEGER',
+    'ALTER TABLE users ADD COLUMN IF NOT EXISTS session_version INTEGER NOT NULL DEFAULT 1',
+]
+
+/**
  * Enable row-level security on every identity table.
  *
  * This is deliberate and has to be explicit. A table created through
@@ -105,4 +130,8 @@ export const IDENTITY_INDEX_STATEMENTS = [
     'CREATE INDEX IF NOT EXISTS user_emails_user_idx ON user_emails (user_id)',
     'CREATE INDEX IF NOT EXISTS user_tokens_user_idx ON user_tokens (user_id)',
     'CREATE INDEX IF NOT EXISTS auth_identities_user_idx ON auth_identities (user_id)',
+    // `username` stays unique while it is the login key and RLS anchor; the legacy
+    // admin id makes the admin backfill re-runnable and resolves each old row.
+    'CREATE UNIQUE INDEX IF NOT EXISTS users_username_key ON users (username)',
+    'CREATE UNIQUE INDEX IF NOT EXISTS users_legacy_admin_user_id_key ON users (legacy_admin_user_id)',
 ]

@@ -2,6 +2,7 @@ import { cookies, headers } from 'next/headers'
 import { getDomainLabel, resolveDomainModeFromHeaders } from '@/lib/domainMode'
 import { ADMIN_DOMAIN_COOKIE, normalizeAdminDomainKey } from '@/lib/adminDomainCookie'
 import { getDomainSettings } from '@/lib/appSettings'
+import { isSoloEdition } from '@/lib/edition'
 import {
     BG_GRADIENT_PRESETS,
     DEFAULT_BG_GRADIENT_TREATMENT,
@@ -35,10 +36,11 @@ export async function generateMetadata() {
     const [headerStore, cookieStore] = await Promise.all([headers(), cookies()])
     const mode = resolveActiveAdminMode({ cookieStore, headerStore })
     const label = getDomainLabel(mode)
+    const solo = isSoloEdition()
 
     return {
-        title: `${label} Admin Portal`,
-        description: 'Content Management Admin Portal',
+        title: solo ? 'Practice Manager' : `${label} Admin Portal`,
+        description: solo ? 'Practice Manager' : 'Content Management Admin Portal',
         robots: {
             index: false,
             follow: false,

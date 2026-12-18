@@ -2,6 +2,26 @@ import { NextResponse } from 'next/server'
 import { isKnownAiProvider, normalizeAiProvider } from '@/lib/ai/providers'
 import { getAiProviderStatuses, probeAiProvider } from '@/lib/ai/status'
 import { readAiServiceSettings } from '@/lib/ai/serviceSettings'
+import { verifyAdminToken } from '@/lib/auth'
+import { getDomainSetting } from '@/lib/appSettings'
+import { DEFAULT_DOMAIN_KEY, resolveDomainModeFromHeaders } from '@/lib/domainMode'
+
+function normalizeDomainKey(value) {
+  return String(value || '').trim().toLowerCase()
+}
+
+async function resolveStatusDomainKey(request, searchParams) {
+  const authHeader = request.headers.get('authorization') || ''
+  const token = authHeader.startsWith('Bearer ') ? authHeader.slice('Bearer '.length).trim() : ''
+  const adminUser = token ? await verifyAdminToken(token).catch(() => null) : null
+  const assignedDomain = normalizeDomainKey(adminUser?.domain)
+  if (assignedDomain) return assignedDomain
+
+  const requestedDomain = normalizeDomainKey(searchParams?.get('domainKey'))
+  if (requestedDomain && adminUser?.role === 'superadmin') return requestedDomain
+
+  return normalizeDomainKey(resolveDomainModeFromHeaders(request.headers)) || DEFAULT_DOMAIN_KEY
+}
 
 /**
  * GET /api/ai/providers/status
@@ -16,7 +36,9 @@ export async function GET(request) {
     const shouldValidate = searchParams.get('validate') === 'true'
     const requestedProvider = String(searchParams.get('provider') || '').trim()
 
-    const statuses = getAiProviderStatuses()
+    const domainKey = await resolveStatusDomainKey(request, searchParams)
+    const domainSettings = await getDomainSetting(domainKey, 'management').catch(() => null)
+    const statuses = getAiProviderStatuses({ domainSettings })
     const services = await readAiServiceSettings().catch(() => null)
 
     if (!shouldValidate) {
@@ -39,7 +61,7 @@ export async function GET(request) {
       ? [normalizeAiProvider(requestedProvider)]
       : statuses.filter((status) => status.configured).map((status) => status.provider)
 
-    const probes = await Promise.all(targets.map((provider) => probeAiProvider(provider)))
+    const probes = await Promise.all(targets.map((provider) => probeAiProvider(provider, { domainSettings })))
 
     return NextResponse.json({
       success: true,

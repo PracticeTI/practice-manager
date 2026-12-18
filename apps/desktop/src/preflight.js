@@ -1,13 +1,12 @@
 /**
  * First-run prerequisite checks.
  *
- * A desktop install has no container runtime to hide behind: the operator supplies Node and
- * PostgreSQL, and the app's job is to say precisely what is missing and what to do about it.
- * Every check returns `{ ok, detail, fix }` so the shell can render it as a checklist and
- * the CLI can print the same thing.
+ * A desktop install has no container runtime to hide behind: the app runs its server on
+ * Electron's embedded Node.js 24 runtime and manages PostgreSQL itself (or connects to an
+ * operator-provided one), so the checks report precisely what is missing and what to do
+ * about it. Every check returns `{ ok, detail, fix }` so the shell can render it as a
+ * checklist and the CLI can print the same thing.
  */
-
-import { spawn } from 'node:child_process'
 
 import { satisfiesRange } from './version.js'
 
@@ -99,7 +98,7 @@ export async function runPreflight(options = {}) {
     ok: satisfiesRange(nodeVersion, REQUIRED_NODE_RANGE),
     required: true,
     detail: `v${nodeVersion} (requires ${REQUIRED_NODE_RANGE})`,
-    fix: 'Install a supported Node.js release, then reopen the app.',
+    fix: 'Use a Node.js runtime in the supported range, then reopen Practice Manager.',
   })
 
   const connection = describeConnectionString(readConnectionString(env))
@@ -145,7 +144,7 @@ export async function runPreflight(options = {}) {
         ? `database "${connection.database}" does not exist yet`
         : `not reachable at ${connection.url.host}: ${error?.message || 'connection failed'}`,
       fix: missingDatabase
-        ? 'Run `npm run setup --workspace @practice-manager/desktop` to create it.'
+        ? 'Reopen Practice Manager and finish setup to create it, or use Advanced options to point at another database.'
         : 'Start PostgreSQL, or correct DATABASE_URL.',
     })
   }
@@ -170,7 +169,7 @@ export async function runPreflight(options = {}) {
         ok: present,
         required: true,
         detail: present ? 'patients table present' : 'database is empty — setup has not run',
-        fix: present ? undefined : 'Run `npm run setup --workspace @practice-manager/desktop`.',
+        fix: present ? undefined : 'Reopen Practice Manager and finish the setup wizard, or use Advanced options to connect an existing database.',
       })
     } catch (error) {
       checks.push({
@@ -186,84 +185,4 @@ export async function runPreflight(options = {}) {
   }
 
   return { ok: checks.every((check) => !check.required || check.ok), checks }
-}
-
-/**
- * Version of the Node.js the operator installed, not the one Electron embeds.
- *
- * The desktop app runs the server with the system runtime (that is a stated prerequisite),
- * so the engine check has to measure that runtime. A missing `node` is a first-class
- * result, not an exception.
- *
- * @param {{ command?: string, timeoutMs?: number }} [options]
- * @returns {Promise<{ ok: boolean, version?: string, error?: string }>}
- */
-export function probeSystemNode(options = {}) {
-  const timeoutMs = options.timeoutMs || 5000
-  const candidates = options.candidates || [
-    options.command || 'node',
-    // GUI launches get a minimal PATH; these are where package managers put `node`.
-    '/opt/homebrew/bin/node',
-    '/usr/local/bin/node',
-    '/usr/bin/node',
-  ]
-
-  return probeCandidates(candidates)
-}
-
-function probeCandidates(candidates, index = 0) {
-  const command = candidates[index]
-  if (!command) return Promise.resolve({ ok: false, error: 'node was not found on PATH or in the usual install locations' })
-
-  return probeCommand(command).then((result) => {
-    if (result.ok) return result
-    if (result.error && !/not found|ENOENT/i.test(result.error)) return result
-    return probeCandidates(candidates, index + 1)
-  })
-}
-
-function probeCommand(command) {
-  const timeoutMs = 5000
-
-  return new Promise((resolve) => {
-    let settled = false
-    const finish = (result) => {
-      if (settled) return
-      settled = true
-      resolve(result)
-    }
-
-    let child
-    try {
-      child = spawn(command, ['--version'], { stdio: ['ignore', 'pipe', 'pipe'] })
-    } catch (error) {
-      finish({ ok: false, error: error?.message || 'could not run node' })
-      return
-    }
-
-    const timer = setTimeout(() => {
-      child.kill('SIGKILL')
-      finish({ ok: false, error: `node --version timed out after ${timeoutMs}ms` })
-    }, timeoutMs)
-
-    let stdout = ''
-    let stderr = ''
-    child.stdout?.on('data', (chunk) => { stdout += chunk })
-    child.stderr?.on('data', (chunk) => { stderr += chunk })
-
-    child.once('error', (error) => {
-      clearTimeout(timer)
-      finish({ ok: false, error: error?.code === 'ENOENT' ? `node was not found (${command})` : (error?.message || 'could not run node') })
-    })
-
-    child.once('close', (code) => {
-      clearTimeout(timer)
-      const version = String(stdout).trim().replace(/^v/, '')
-      if (code !== 0 || !version) {
-        finish({ ok: false, error: String(stderr).trim() || `node --version exited with ${code}` })
-        return
-      }
-      finish({ ok: true, version, path: command })
-    })
-  })
 }

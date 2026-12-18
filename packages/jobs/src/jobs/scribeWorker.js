@@ -493,7 +493,8 @@ function buildEvidenceUserInstructions(style) {
     // domain-tagged facts, and the topics would only add section-agnostic noise.
     const isOtf10 = style === OTF10_SCRIBE_SUMMARY_STYLE
     const isFca = isFcaSummaryStyle(style)
-    const suppressTopics = isOtf10 || isFca || isAssessmentSummaryStyle(style)
+    const isAssessment = isAssessmentSummaryStyle(style)
+    const suppressTopics = isOtf10 || isFca || isAssessment
     const isBrief = style === 'clinical-brief'
 
     return [
@@ -503,7 +504,9 @@ function buildEvidenceUserInstructions(style) {
         '',
         isFca ? FCA_EVIDENCE_FACT_RULES : EVIDENCE_FACT_RULES,
         '',
-        EVIDENCE_FOLLOW_UP_RULES,
+        // Assessment drafts are score sheets for the FCA builder, not summaries, so they never
+        // carry action items of their own.
+        isAssessment ? 'Return an empty array for followUps; assessment drafts do not carry action items.' : EVIDENCE_FOLLOW_UP_RULES,
         '',
         suppressTopics ? null : EVIDENCE_TOPIC_RULES,
         suppressTopics ? null : '',
@@ -515,7 +518,7 @@ function buildEvidenceUserInstructions(style) {
 }
 
 function supportsCustomTemperature(model) {
-    return !/^(gpt-5|o[13-9])/i.test(String(model || '').trim())
+    return !/^(gpt-5|gpt-6|o[13-9])/i.test(String(model || '').trim())
 }
 
 function normalizeLlmEvidenceFacts(parsed) {
@@ -594,7 +597,7 @@ async function generateTranscriptEvidenceWithOpenAi({
         return null
     }
 
-    const resolvedModel = String(model || '').trim() || process.env.REPORT_WORKER_AI_MODEL || 'gpt-4.1-mini'
+    const resolvedModel = String(model || '').trim() || process.env.REPORT_WORKER_AI_MODEL || 'gpt-6.2-sol'
     const systemPrompt = [
         EVIDENCE_SYSTEM_PROMPT_BASE,
         style === OTF10_SCRIBE_SUMMARY_STYLE ? OTF10_SYSTEM_PROMPT_FOCUS : null,
@@ -787,7 +790,8 @@ function buildTranscriptSummary(record, payload = {}, { llmEvidenceFacts = null,
     const transcriptText = cleanTranscriptText(record?.transcript_text || payload?.transcriptText || '')
     const summaryLines = buildSummarySentences(transcriptText)
     const style = String(payload?.scribeConfig?.summaryStyle || DEFAULT_SCRIBE_SUMMARY_STYLE).trim().toLowerCase() || DEFAULT_SCRIBE_SUMMARY_STYLE
-    const includeActionItems = payload?.scribeConfig?.includeActionItems !== false
+    const isAssessmentStyle = isAssessmentSummaryStyle(style)
+    const includeActionItems = payload?.scribeConfig?.includeActionItems !== false && !isAssessmentStyle
     const isOtf10Style = style === OTF10_SCRIBE_SUMMARY_STYLE
     const isFcaStyle = isFcaSummaryStyle(style)
     const usableLlmFacts = Array.isArray(llmEvidenceFacts) && llmEvidenceFacts.length > 0 ? llmEvidenceFacts : null
@@ -799,12 +803,15 @@ function buildTranscriptSummary(record, payload = {}, { llmEvidenceFacts = null,
     const topicBullets = usableLlmTopics || buildThirdPersonTopicBullets(transcriptText)
     // Keyword-matched transcript lines are unsafe as follow-ups: they surface patient beliefs and
     // symptoms as though they were agreed clinical actions. OTF10 and FCA therefore have no
-    // heuristic fallback and only use follow-ups the model actually extracted.
-    const actionItems = Array.isArray(llmFollowUps) && llmFollowUps.length > 0
-        ? llmFollowUps
-        : (isOtf10Style || isFcaStyle)
-            ? []
-            : buildActionItems(transcriptText)
+    // heuristic fallback and only use follow-ups the model actually extracted. Assessment drafts
+    // are score sheets for the FCA builder and never carry action items.
+    const actionItems = isAssessmentStyle
+        ? []
+        : Array.isArray(llmFollowUps) && llmFollowUps.length > 0
+            ? llmFollowUps
+            : (isOtf10Style || isFcaStyle)
+                ? []
+                : buildActionItems(transcriptText)
 
     let summaryText = ''
     if (isOtf10Style) {
@@ -909,10 +916,13 @@ function getScribeConfig(payload, patientMetadata) {
     // saved default, otherwise those prereq jobs silently regenerate the default-style
     // summary and the requesting report job defers forever waiting for a style it'll never see.
     const config = { ...savedConfig, ...payloadConfig }
+    const summaryStyle = String(config.summaryStyle || DEFAULT_SCRIBE_SUMMARY_STYLE).trim() || DEFAULT_SCRIBE_SUMMARY_STYLE
 
     return {
-        summaryStyle: String(config.summaryStyle || DEFAULT_SCRIBE_SUMMARY_STYLE).trim() || DEFAULT_SCRIBE_SUMMARY_STYLE,
-        includeActionItems: config.includeActionItems !== false,
+        summaryStyle,
+        // Assessment drafts (CANS/FIM/WHODAS) are score sheets consumed by the FCA builder, not
+        // summaries: they have no action items setting and must not carry follow-ups.
+        includeActionItems: !isAssessmentSummaryStyle(summaryStyle) && config.includeActionItems !== false,
         additionalInstructions: String(config.additionalInstructions || '').trim(),
         workerPrompt: String(config.workerPrompt || '').trim()
             || (isOtf10 ? DEFAULT_HSR_SUMMARISER_WORKER_PROMPT : isFca ? DEFAULT_FCA_SUMMARISER_WORKER_PROMPT : assessmentDefinition?.prompt || ''),
@@ -1470,8 +1480,20 @@ function buildSummaryGenerationFingerprint({ transcriptText, scribeConfig, aiUsa
     })).digest('hex')
 }
 
-function buildSummaryGenerationLockKey(domain, transcriptionId, summaryStyle) {
-    return `scribe:${String(domain || '').trim().toLowerCase()}:${Number(transcriptionId) || 0}:${String(summaryStyle || DEFAULT_SCRIBE_SUMMARY_STYLE).trim().toLowerCase()}`
+/**
+ * Whether a queued job would only rewrite the summary that is already stored.
+ *
+ * An explicit re-draft request (a clinician asking again from the report builder) outranks the
+ * "nothing has changed" short circuit, otherwise the request would complete without producing
+ * anything and the clinician would wait for a draft that never appears.
+ */
+function shouldSkipDuplicateSummary({ storedFingerprint, generationFingerprint, forceRedraft }) {
+    if (forceRedraft === true) return false
+    if (!storedFingerprint) return false
+    return storedFingerprint === generationFingerprint
+}
+
+function buildSummaryGenerationLockKey(domain, transcriptionId, summaryStyle) {    return `scribe:${String(domain || '').trim().toLowerCase()}:${Number(transcriptionId) || 0}:${String(summaryStyle || DEFAULT_SCRIBE_SUMMARY_STYLE).trim().toLowerCase()}`
 }
 
 async function tryAcquireSummaryGenerationLock(connection, dbType, lockKey) {
@@ -1618,7 +1640,7 @@ async function generateAssessmentDraft({
     const resolvedApiKey = resolveChatApiKey({ provider: normalizedProvider, model, apiKey })
     if (!resolvedApiKey || isUnsupportedChatProvider(normalizedProvider)) return ''
 
-    const resolvedModel = String(model || '').trim() || process.env.REPORT_WORKER_AI_MODEL || 'gpt-4.1-mini'
+    const resolvedModel = String(model || '').trim() || process.env.REPORT_WORKER_AI_MODEL || 'gpt-6.2-sol'
     const systemPrompt = [
         'You are an occupational therapist preparing a draft standardised assessment for clinician review.',
         'Use only explicit evidence from the transcript. Never invent scores, observations, diagnoses, or assistance levels.',
@@ -1852,7 +1874,13 @@ async function processScribeJobLocally(connection, dbType, summariesTable, row, 
             Number(record.id),
             scribeConfig.summaryStyle
         )
-        if (storedFingerprint === generationFingerprint) {
+        // A clinician can ask for another draft of an unchanged transcript, so an explicit request
+        // outranks the "nothing has changed" short circuit.
+        if (shouldSkipDuplicateSummary({
+            storedFingerprint,
+            generationFingerprint,
+            forceRedraft: payload?.forceRedraft === true,
+        })) {
             return { skipped: true, reason: 'duplicate-generation-completed' }
         }
 
@@ -2191,6 +2219,7 @@ export const __testOnly = {
     supportsCustomTemperature,
     buildSummaryGenerationFingerprint,
     buildSummaryGenerationLockKey,
+    shouldSkipDuplicateSummary,
     buildAssessmentFallbackDraft,
     getScribeConfig,
     loadAssessmentTemplate,

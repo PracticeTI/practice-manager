@@ -63,6 +63,14 @@ export function buildServerEnv(baseEnv = process.env, { port } = {}) {
   return env
 }
 
+/**
+ * Environment for running Electron's own binary as a plain Node runtime (`ELECTRON_RUN_AS_NODE`).
+ * The desktop app uses its embedded Node 24 this way, so no system Node.js is required.
+ */
+export function embeddedNodeEnv(baseEnv = process.env) {
+  return { ...baseEnv, ELECTRON_RUN_AS_NODE: '1' }
+}
+
 /** The command that starts the built core app on `port`. */
 export function resolveServerCommand({ repoRoot = REPO_ROOT, port, env = process.env, standaloneDir = null, nodePath = null } = {}) {
   const nodeCommand = nodePath || (process.platform === 'win32' ? 'node.exe' : 'node')
@@ -86,7 +94,28 @@ export function resolveServerCommand({ repoRoot = REPO_ROOT, port, env = process
   }
 }
 
-/** First port at or above `startPort` that nothing is listening on. */
+function isAcceptingConnections(host, port, timeoutMs = 400) {
+  return new Promise((resolve) => {
+    const socket = net.connect({ host, port })
+    const finish = (value) => {
+      socket.destroy()
+      resolve(value)
+    }
+    socket.setTimeout(timeoutMs)
+    socket.once('connect', () => finish(true))
+    socket.once('timeout', () => finish(false))
+    socket.once('error', () => finish(false))
+  })
+}
+
+/**
+ * First port at or above `startPort` that nothing is listening on.
+ *
+ * Binding alone is not enough on macOS: a process listening on an IPv6 wildcard can
+ * leave IPv4 loopback bindable while still answering connections to 127.0.0.1. If
+ * that happens, the desktop shell's health check would hit the other server, so a
+ * port is only free when nothing accepts connections there either.
+ */
 export async function findFreePort(startPort = 3000, { host = '127.0.0.1', attempts = 50 } = {}) {
   for (let port = startPort; port < startPort + attempts; port += 1) {
     const free = await new Promise((resolve) => {
@@ -96,7 +125,7 @@ export async function findFreePort(startPort = 3000, { host = '127.0.0.1', attem
       server.listen(port, host)
     })
 
-    if (free) return port
+    if (free && !(await isAcceptingConnections(host, port))) return port
   }
 
   throw new Error(`No free port between ${startPort} and ${startPort + attempts - 1}`)

@@ -2,8 +2,8 @@
  * Core content schema.
  *
  * These are the tables the public site and admin content screens assume exist from the
- * very first request: settings, content, content relationships, and the billing account
- * table. They were previously created only by the operator route
+ * very first request: settings, content, and the billing account table. They were
+ * previously created only by the operator route
  * `POST /api/database/create-tables`, which a fresh install never calls — so the bootstrap
  * and that route now share one statement list.
  *
@@ -57,19 +57,6 @@ export function coreSchemaStatements() {
     `CREATE INDEX IF NOT EXISTS content_slug_idx ON content(slug)`,
     `CREATE INDEX IF NOT EXISTS content_status_idx ON content(status)`,
     `CREATE INDEX IF NOT EXISTS content_published_at_idx ON content(published_at)`,
-    `CREATE TABLE IF NOT EXISTS content_relationships (
-      id SERIAL PRIMARY KEY,
-      source_id INTEGER NOT NULL REFERENCES content(id) ON DELETE CASCADE,
-      target_id INTEGER NOT NULL REFERENCES content(id) ON DELETE CASCADE,
-      relationship_type VARCHAR(50) NOT NULL,
-      role VARCHAR(255),
-      position INTEGER,
-      created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
-      UNIQUE(source_id, target_id, relationship_type)
-    )`,
-    `CREATE INDEX IF NOT EXISTS content_rel_source_idx ON content_relationships(source_id)`,
-    `CREATE INDEX IF NOT EXISTS content_rel_target_idx ON content_relationships(target_id)`,
-    `CREATE INDEX IF NOT EXISTS content_rel_type_idx ON content_relationships(relationship_type)`,
     `CREATE TABLE IF NOT EXISTS billing (
       id SERIAL PRIMARY KEY,
       domain VARCHAR(100) NOT NULL,

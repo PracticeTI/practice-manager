@@ -153,9 +153,48 @@ test('non-OTF10 styles keep heuristic action items', () => {
     assert.ok(summary.actionItems.length > 0)
 })
 
+test('assessment drafts do not generate or store action items', () => {
+    const transcriptText = [
+        "OT: Let's agree on this week's plan: seated shower setup every day.",
+        'Patient: My fatigue is worse after morning tasks.',
+    ].join('\n')
+
+    const summary = __testOnly.buildTranscriptSummary(
+        { transcript_text: transcriptText },
+        { scribeConfig: { summaryStyle: 'cans-draft', includeActionItems: true } },
+        { llmFollowUps: ['Occupational therapist to arrange a home safety review.'] }
+    )
+
+    assert.deepEqual(summary.actionItems, [])
+    assert.equal(summary.sourceStats.actionItemCount, 0)
+    assert.ok(!summary.summaryText.includes('Follow-up:'))
+})
+
+test('assessment drafts ask the model for no follow-ups', () => {
+    const instructions = __testOnly.buildEvidenceUserInstructions('cans-draft')
+
+    assert.match(instructions, /Return an empty array for followUps/)
+    assert.doesNotMatch(instructions, /Rules for followUps:/)
+    // Summariser styles still request them.
+    assert.match(__testOnly.buildEvidenceUserInstructions('topic-bullets-third-person'), /Rules for followUps:/)
+    assert.match(__testOnly.buildEvidenceUserInstructions('fca-functional-capacity'), /Rules for followUps:/)
+})
+
+test('getScribeConfig forces action items off for assessment styles', () => {
+    const config = __testOnly.getScribeConfig(
+        { scribeConfig: { summaryStyle: 'fim-draft', includeActionItems: true } },
+        {}
+    )
+
+    assert.equal(config.summaryStyle, 'fim-draft')
+    assert.equal(config.includeActionItems, false)
+})
+
 test('reasoning models do not receive a custom temperature', () => {
     assert.equal(__testOnly.supportsCustomTemperature('gpt-5.5'), false)
     assert.equal(__testOnly.supportsCustomTemperature('gpt-5-mini'), false)
+    assert.equal(__testOnly.supportsCustomTemperature('gpt-6.2-sol'), false)
+    assert.equal(__testOnly.supportsCustomTemperature('gpt-6.3-astra'), false)
     assert.equal(__testOnly.supportsCustomTemperature('o3'), false)
     assert.equal(__testOnly.supportsCustomTemperature('gpt-4.1-mini'), true)
 })
@@ -273,6 +312,17 @@ test('summary generation fingerprints distinguish transcript and HSR prompt chan
     assert.notEqual(__testOnly.buildSummaryGenerationFingerprint({ ...base, transcriptText: `${base.transcriptText} Patient: Showering also requires assistance.` }), fingerprint)
     assert.notEqual(__testOnly.buildSummaryGenerationFingerprint({ ...base, scribeConfig: { ...base.scribeConfig, workerPrompt: 'Use a revised HSR prompt.' } }), fingerprint)
     assert.equal(__testOnly.buildSummaryGenerationLockKey('example', 17, 'otf10-home-services'), 'scribe:example:17:otf10-home-services')
+})
+
+test('an explicit re-draft request outranks the unchanged-fingerprint skip', () => {
+    const fingerprint = { storedFingerprint: 'abc', generationFingerprint: 'abc' }
+
+    // The background path still skips work that would only rewrite the same summary.
+    assert.equal(__testOnly.shouldSkipDuplicateSummary(fingerprint), true)
+    assert.equal(__testOnly.shouldSkipDuplicateSummary({ ...fingerprint, forceRedraft: true }), false)
+    // Nothing stored yet, or a changed transcript, always generates.
+    assert.equal(__testOnly.shouldSkipDuplicateSummary({ storedFingerprint: null, generationFingerprint: 'abc' }), false)
+    assert.equal(__testOnly.shouldSkipDuplicateSummary({ storedFingerprint: 'abc', generationFingerprint: 'def' }), false)
 })
 
 for (const [style, agentKey, configKey] of [

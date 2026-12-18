@@ -2,11 +2,12 @@
 
 import { useEffect, useMemo, useState } from 'react'
 import { useRouter } from 'next/navigation'
-import { ArrowUpRight, Wrench } from 'lucide-react'
+import { ChevronRight } from 'lucide-react'
 import AdminHeader from '@/admin-ui/components/AdminHeader'
 import { TOOL_CARD_ACCENTS, TOOL_CARD_ICONS } from '@/admin-ui/components/toolCardTheme'
 import { getCurrentUser, getOrCreateAdminTokenForLocalhost } from '@/lib/clientAdminAuth'
 import { DEFAULT_DOMAIN_MODE, getEffectiveDomainMode } from '@/lib/domainMode'
+import SetupRequiredModal from '@/admin-ui/components/SetupRequiredModal'
 import { filterRecentContentUpdates } from '@/lib/adminDashboardUtils'
 import { isToolsPageFeatureEnabled } from '@/lib/domainFeatureFlags'
 import { buildAdminToolsCards } from '@/lib/adminToolsCards'
@@ -51,6 +52,8 @@ export default function ToolsAdminPage() {
     const [recentRecyclingItems, setRecentRecyclingItems] = useState([])
     const [recentAuditActivities, setRecentAuditActivities] = useState([])
     const [recyclingEnabled, setRecyclingEnabled] = useState(false)
+    const [setupOpen, setSetupOpen] = useState(false)
+    const [databaseConfigured, setDatabaseConfigured] = useState(null)
     const [refreshTicker, setRefreshTicker] = useState(() => Date.now())
 
     useEffect(() => {
@@ -154,6 +157,21 @@ export default function ToolsAdminPage() {
                 setRecyclingEnabled(recyclingEnabledForDomain)
                 setIsAuthenticated(true)
 
+                if (new URLSearchParams(window.location.search).get('setup') === '1') {
+                    setSetupOpen(true)
+                }
+
+                const databaseResponse = await fetch('/api/database/check', {
+                    headers: { Authorization: `Bearer ${token}` },
+                    cache: 'no-store',
+                })
+                const databaseData = await databaseResponse.json().catch(() => ({}))
+                if (!cancelled) {
+                    setDatabaseConfigured(databaseResponse.ok && typeof databaseData?.configured === 'boolean'
+                        ? databaseData.configured
+                        : null)
+                }
+
                 await loadTools({ domainKey, recyclingEnabledForDomain })
             } catch {
                 if (!cancelled) router.replace('/admin')
@@ -193,30 +211,26 @@ export default function ToolsAdminPage() {
     return (
         <div className="min-h-screen bg-slate-100">
             <AdminHeader title="Tools" brandingDomainKey={activeDomain} />
+            <SetupRequiredModal
+                isOpen={setupOpen}
+                onClose={() => setSetupOpen(false)}
+                databaseConfigured={databaseConfigured}
+                domainKey={activeDomain}
+                onConfigured={() => setSetupOpen(false)}
+            />
 
             <main className="mx-auto max-w-7xl px-4 py-8">
-                <div className="mb-6 flex items-start gap-3">
-                    <span className="mt-0.5 inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 shadow-sm">
-                        <Wrench className="h-4 w-4" strokeWidth={1.9} aria-hidden="true" />
-                    </span>
-                    <div>
-                        <h1 className="text-xl font-bold tracking-tight text-gray-900">Tools</h1>
-                        <p className="text-sm text-gray-600">
-                            Maintenance and content surfaces for {activeDomain}, kept separate from the main Admin dashboard.
-                        </p>
-                    </div>
-                </div>
-
                 <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-4">
                     {visibleCards.map((card) => {
                         const Icon = TOOL_CARD_ICONS[card.key]
                         const accent = TOOL_CARD_ACCENTS[card.key]
                         const previewItems = card.items.slice(0, TOOL_CARD_PREVIEW_LIMIT)
+                        const isCompact = card.size === 'compact'
 
                         return (
                             <article
                                 key={card.key}
-                                className="group relative flex flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-[0_12px_30px_-24px_rgba(15,23,42,0.5)] transition-all duration-200 hover:-translate-y-0.5 hover:border-slate-300 hover:shadow-[0_18px_36px_-24px_rgba(15,23,42,0.45)]"
+                                className={`group relative flex flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-[0_12px_30px_-24px_rgba(15,23,42,0.5)] transition-all duration-200 hover:-translate-y-0.5 hover:border-slate-300 hover:shadow-[0_18px_36px_-24px_rgba(15,23,42,0.45)] ${isCompact ? 'min-h-32' : ''}`}
                             >
                                 <span className={`absolute inset-x-0 top-0 h-1 bg-gradient-to-r ${accent.rail}`} aria-hidden="true" />
 
@@ -225,45 +239,56 @@ export default function ToolsAdminPage() {
                                         {Icon && <Icon className="h-4 w-4" strokeWidth={1.9} aria-hidden="true" />}
                                     </span>
                                     <div className="min-w-0 flex-1">
-                                        <p className={`text-[10px] font-semibold uppercase tracking-[0.2em] ${accent.eyebrow}`}>Tool</p>
                                         <h2 className="truncate text-base font-semibold text-slate-900">{card.title}</h2>
                                     </div>
+                                    {card.actionDisabled ? (
+                                        <span className="mt-1 text-xs font-medium text-slate-400">Coming soon</span>
+                                    ) : (
+                                        <button
+                                            type="button"
+                                            onClick={() => {
+                                                if (card.action === 'openSetup') {
+                                                    setSetupOpen(true)
+                                                } else if (card.actionHref) {
+                                                    router.push(card.actionHref)
+                                                }
+                                            }}
+                                            className="mt-1 inline-flex shrink-0 items-center text-xs font-medium text-slate-600 transition-colors hover:text-slate-900"
+                                            title={`${card.actionLabel || 'Open'} ${card.title}`}
+                                            aria-label={`${card.actionLabel || 'Open'} ${card.title}`}
+                                        >
+                                            <span>{card.actionLabel || 'Open'}</span>
+                                            <ChevronRight className="ml-1 h-4 w-4" aria-hidden="true" />
+                                        </button>
+                                    )}
                                 </div>
 
-                                <p className="px-5 text-xs leading-relaxed text-slate-600">{card.description}</p>
+                                <p className="flex-1 px-5 text-xs leading-relaxed text-slate-600">{card.description}</p>
 
-                                <div className="mt-4 flex-1 px-5">
-                                    <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-slate-400">{card.recentLabel}</p>
-                                    <div className="mt-2 space-y-1.5">
-                                        {previewItems.map((item) => (
-                                            <a
-                                                key={item.key}
-                                                href={item.href}
-                                                className="block rounded-lg border border-slate-200 bg-slate-50/80 px-3 py-2 transition-colors hover:border-slate-300 hover:bg-white"
-                                            >
-                                                <span className="block truncate text-sm font-medium text-slate-900">{item.primary}</span>
-                                                <span className="mt-0.5 block truncate text-xs text-slate-500">{item.secondary}</span>
-                                            </a>
-                                        ))}
+                                {!isCompact && (
+                                    <div className="mt-4 flex-1 px-5">
+                                        <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-slate-400">{card.recentLabel}</p>
+                                        <div className="mt-2 space-y-1.5">
+                                            {previewItems.map((item) => (
+                                                <a
+                                                    key={item.key}
+                                                    href={item.href}
+                                                    className="block rounded-lg border border-slate-200 bg-slate-50/80 px-3 py-2 transition-colors hover:border-slate-300 hover:bg-white"
+                                                >
+                                                    <span className="block truncate text-sm font-medium text-slate-900">{item.primary}</span>
+                                                    <span className="mt-0.5 block truncate text-xs text-slate-500">{item.secondary}</span>
+                                                </a>
+                                            ))}
 
-                                        {previewItems.length === 0 && (
-                                            <p className="rounded-lg border border-dashed border-slate-200 px-3 py-2 text-xs text-slate-500">
-                                                {card.emptyLabel}
-                                            </p>
-                                        )}
+                                            {previewItems.length === 0 && (
+                                                <p className="rounded-lg border border-dashed border-slate-200 px-3 py-2 text-xs text-slate-500">
+                                                    {card.emptyLabel}
+                                                </p>
+                                            )}
+                                        </div>
                                     </div>
-                                </div>
+                                )}
 
-                                <div className="mt-5 border-t border-slate-100 px-5 py-3">
-                                    <button
-                                        type="button"
-                                        onClick={() => router.push(card.actionHref)}
-                                        className="inline-flex w-full items-center justify-between text-sm font-medium text-slate-700 transition-colors hover:text-slate-900"
-                                    >
-                                        <span>Open {card.title}</span>
-                                        <ArrowUpRight className={`h-4 w-4 ${accent.arrow}`} aria-hidden="true" />
-                                    </button>
-                                </div>
                             </article>
                         )
                     })}

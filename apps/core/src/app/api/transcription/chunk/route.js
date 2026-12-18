@@ -6,10 +6,17 @@ import { ensurePatientTranscriptionsTable } from '@/lib/patientTranscriptionsTab
 import { enqueuePatientScribeJob, isScribeAgentEnabled } from '@/lib/patientScribeQueue'
 import { enqueueAssessmentSummaryJobs } from '@/lib/patientTranscriptSummaries'
 import { transcribeAudio } from '@/lib/ai/transcribe'
+import { resolveAiProviderApiKey } from '@/lib/ai/credentials'
 import { AI_SERVICE_TRANSCRIPTION } from '@/lib/ai/services'
 import { readAiServiceSelection } from '@/lib/ai/serviceSettings'
+import { getDomainSetting } from '@/lib/appSettings'
+import {
+    DOMAIN_AI_FEATURE_TRANSCRIPTION,
+    getDomainAiFeatureConfig,
+    isDomainAiFeatureConfigEmpty,
+} from '@/lib/domainAiFeatures'
 
-const DEFAULT_TRANSCRIPTION_MODEL = process.env.OPENAI_TRANSCRIPTION_MODEL || 'gpt-4o-mini-transcribe'
+const DEFAULT_TRANSCRIPTION_MODEL = process.env.OPENAI_TRANSCRIPTION_MODEL || 'gpt-transcribe'
 
 function parseInteger(rawValue) {
     const parsed = Number.parseInt(String(rawValue || ''), 10)
@@ -163,6 +170,8 @@ async function requestChunkTranscription(file, mimeType, language = '', selectio
         language,
         provider: selection?.provider,
         model: selection?.model,
+        apiKey: selection?.apiKey,
+        baseUrl: selection?.baseUrl,
     })
 
     if (!result.ok) {
@@ -244,7 +253,26 @@ export async function POST(request) {
         let transcriptionModel = ''
         try {
             const transcriptionSelection = await readAiServiceSelection(AI_SERVICE_TRANSCRIPTION).catch(() => null)
-            const transcription = await requestChunkTranscription(chunk, audioMimeType, language, transcriptionSelection)
+            const domainSettings = await getDomainSetting(context.domain, 'management').catch(() => null)
+            const featureConfig = getDomainAiFeatureConfig(domainSettings, DOMAIN_AI_FEATURE_TRANSCRIPTION)
+            const hasFeatureConfig = !isDomainAiFeatureConfigEmpty(featureConfig)
+            const selectionProvider = hasFeatureConfig
+                ? (featureConfig.provider || transcriptionSelection?.provider)
+                : transcriptionSelection?.provider
+            const selection = {
+                provider: selectionProvider,
+                model: hasFeatureConfig
+                    ? (featureConfig.model || (featureConfig.provider ? '' : transcriptionSelection?.model))
+                    : transcriptionSelection?.model,
+                apiKey: (hasFeatureConfig ? featureConfig.apiKey : '')
+                    || resolveAiProviderApiKey(selectionProvider, { domainSettings }),
+                baseUrl: (hasFeatureConfig ? featureConfig.baseUrl : '')
+                    || (String(domainSettings?.aiVendor || '').trim().toLowerCase() === String(selectionProvider || '').trim().toLowerCase()
+                        ? String(domainSettings?.aiBaseUrl || '').trim()
+                        : '')
+                    || transcriptionSelection?.baseUrl,
+            }
+            const transcription = await requestChunkTranscription(chunk, audioMimeType, language, selection)
             deltaText = String(transcription?.text || '').trim()
             transcriptionProvider = transcription?.provider || ''
             transcriptionModel = transcription?.model || ''

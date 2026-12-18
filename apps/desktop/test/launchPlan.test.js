@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 
 import {
     buildServerEnv,
+    embeddedNodeEnv,
     findFreePort,
     hasProductionBuild,
     resolveServerCommand,
@@ -19,6 +20,25 @@ test('the spawned server always runs inline workers', () => {
     assert.equal(env.PATH, '/usr/bin', 'inherits the operator environment')
     // The desktop app is the solo edition, so its root route opens the admin portal.
     assert.equal(env.PRACTICE_MANAGER_EDITION, 'solo')
+})
+
+test('runs the server on Electron\'s embedded Node runtime', () => {
+    const env = embeddedNodeEnv({ PATH: '/usr/bin', DATABASE_URL: 'postgresql://localhost/app' })
+
+    assert.equal(env.ELECTRON_RUN_AS_NODE, '1')
+    assert.equal(env.PATH, '/usr/bin')
+    assert.equal(env.DATABASE_URL, 'postgresql://localhost/app')
+
+    const plan = resolveServerCommand({
+        port: 3210,
+        env,
+        standaloneDir: '/Resources/app/standalone',
+        nodePath: '/Applications/Practice Manager.app/Contents/MacOS/Practice Manager',
+    })
+    assert.equal(plan.command, '/Applications/Practice Manager.app/Contents/MacOS/Practice Manager')
+    assert.deepEqual(plan.args, ['server.js'])
+    assert.equal(plan.options.env.ELECTRON_RUN_AS_NODE, '1')
+    assert.equal(plan.options.env.INLINE_WORKERS, 'true')
 })
 
 test('an explicit worker flag wins over the default', () => {

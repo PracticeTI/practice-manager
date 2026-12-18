@@ -28,7 +28,7 @@ export async function GET(request) {
             listAdminNotifications({ domain: scope.domain, limit }),
             // The marker uses the feed's own scope, so a fleet-wide feed keeps a
             // fleet-wide read position.
-            getAdminNotificationLastSeenAt(scope.username, { domain: scope.domain }),
+            getAdminNotificationLastSeenAt(scope.username, { domain: scope.domain, userId: scope.sub }),
         ])
 
         const lastSeenTime = lastSeenAt ? new Date(lastSeenAt).getTime() : 0
@@ -38,6 +38,7 @@ export async function GET(request) {
 
         return NextResponse.json({
             domain: scope.domain,
+            sub: scope.sub || null,
             username: scope.username,
             lastSeenAt,
             unreadCount,
@@ -65,7 +66,10 @@ export async function POST(request) {
     }
 
     try {
-        const lastSeenAt = await markAdminNotificationsSeen(scope.username, new Date(), { domain: scope.domain })
+        const lastSeenAt = await markAdminNotificationsSeen(scope.username, new Date(), {
+            domain: scope.domain,
+            userId: scope.sub,
+        })
         return NextResponse.json({ success: true, lastSeenAt })
     } catch (error) {
         console.error('Mark admin notifications seen error:', error)

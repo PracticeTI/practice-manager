@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server'
 import { isSuperAdmin, verifyAdminToken } from '@/lib/auth'
 import { getAllDomainSettings, getDomainSetting } from '@/lib/appSettings'
 import { getDefaultWebsiteFeatureFlag } from '@/lib/domainFeatureFlags'
+import { sanitizeDomainAiFeatureConfigs, sanitizeDomainAiProviderApiKeys } from '@/lib/domainAiFeatures'
 
 
 function normalizeDomainKey(value) {
@@ -11,12 +12,16 @@ function normalizeDomainKey(value) {
 function sanitizeDomainForResponse(domainSettings) {
     const source = domainSettings && typeof domainSettings === 'object' ? domainSettings : {}
     const apiKey = String(source.aiApiKey || '').trim()
-    return {
+    const response = {
         ...source,
         hasAiApiKey: apiKey.length > 0,
         aiApiKeyMasked: apiKey ? `${apiKey.slice(0, 4)}***${apiKey.slice(-4)}` : '',
         aiApiKey: '',
+        aiProviderApiKeyStatus: sanitizeDomainAiProviderApiKeys(source.aiProviderApiKeys),
+        aiFeatureConfigs: sanitizeDomainAiFeatureConfigs(source.aiFeatureConfigs),
     }
+    delete response.aiProviderApiKeys
+    return response
 }
 
 function sanitizeDomainsMapForResponse(domains) {

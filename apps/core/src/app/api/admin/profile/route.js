@@ -1,6 +1,14 @@
 import { NextResponse } from 'next/server'
 import { verifyAdminToken, unauthorizedResponse } from '@/lib/auth.js'
-import { findAdminUserByUsername, updateAdminUser, normalizeAdminUserProfile } from '@/lib/adminUsers.js'
+import { findAdminUserForTokenUser, updateAdminUser, normalizeAdminUserProfile } from '@/lib/adminUsers.js'
+import { ADMIN_ROLE_SUPERADMIN, normalizeAdminRole } from '@/lib/adminRoles.js'
+import { getDomainBoundConnection, getSuperAdminConnection } from '@/lib/domainScopedConnection.js'
+import {
+    applyAdminEmailState,
+    getAdminEmailState,
+    requestAdminEmailChange,
+    resolveRequestOrigin,
+} from '@/lib/identityEmails.js'
 
 /**
  * User-level settings for the signed-in admin.
@@ -24,25 +32,27 @@ async function resolveProfileRecord(request) {
     const user = await verifyAdminToken(auth.replace('Bearer ', ''))
     if (!user) return { response: unauthorizedResponse('Invalid or missing auth token') }
 
-    const username = typeof user.username === 'string' ? user.username.trim() : ''
-    if (!username) return { error: 'This session has no stored profile', status: 404 }
-
     // The primary superadmin (ADMIN_USERNAME / ADMIN_PASSWORD) and the bypass
-    // principals authenticate without an `admin_users` row.
-    const record = await findAdminUserByUsername(username)
+    // principals authenticate without an `admin_users` row. Prefer the stable
+    // `sub` claim and fall back to `username` for older tokens.
+    const record = await findAdminUserForTokenUser(user)
     if (!record) return { error: 'This session has no stored profile', status: 404 }
 
     return { user, record }
 }
 
-function toProfile(record) {
+function toProfile(record, emailState = null) {
+    const decorated = emailState ? applyAdminEmailState(record, emailState) : record
     return {
-        username: record.username,
-        role: record.role,
-        domain: record.domain,
-        email: record.email,
-        timezone: record.timezone,
-        created_at: record.created_at,
+        username: decorated.username,
+        role: decorated.role,
+        domain: decorated.domain,
+        email: decorated.email,
+        emailStatus: decorated.emailStatus ?? null,
+        pendingEmail: decorated.pendingEmail ?? null,
+        emails: decorated.emails ?? [],
+        timezone: decorated.timezone,
+        created_at: decorated.created_at,
     }
 }
 
@@ -54,7 +64,8 @@ export async function GET(request) {
             return NextResponse.json({ error: resolved.error }, { status: resolved.status })
         }
 
-        return NextResponse.json({ profile: toProfile(resolved.record) })
+        const emailState = await getAdminEmailState(resolved.record).catch(() => null)
+        return NextResponse.json({ profile: toProfile(resolved.record, emailState) })
     } catch (error) {
         console.error('Load admin profile error:', error)
         return NextResponse.json({ error: error.message }, { status: 500 })
@@ -82,12 +93,61 @@ export async function PATCH(request) {
             return NextResponse.json({ error: 'No profile fields to update' }, { status: 400 })
         }
 
-        const updated = await updateAdminUser(resolved.record.id, profile)
-        if (!updated) {
-            return NextResponse.json({ error: 'This session has no stored profile' }, { status: 404 })
+        let emailChange = null
+        if (isPresent(profile, 'email')) {
+            if (!profile.email) {
+                return NextResponse.json({ error: 'Email address is required' }, { status: 400 })
+            }
+
+            const change = await requestAdminEmailChange({
+                admin: resolved.record,
+                newEmail: profile.email,
+                origin: resolveRequestOrigin(request),
+            })
+            if (change.error) {
+                return NextResponse.json({ error: change.error }, { status: change.status || 400 })
+            }
+            if (change.pending) {
+                emailChange = {
+                    status: 'pending',
+                    address: change.address,
+                    expiresAt: change.expiresAt,
+                    message: `Verification sent to ${change.address}. Your current address stays active until the new one is verified.`,
+                }
+            }
         }
 
-        return NextResponse.json({ profile: toProfile(updated) })
+        const fields = {}
+        if (isPresent(profile, 'timezone')) fields.timezone = profile.timezone
+
+        let updated = resolved.record
+        if (Object.keys(fields).length > 0) {
+            const isSuperAdminRecord = normalizeAdminRole(resolved.record.role) === ADMIN_ROLE_SUPERADMIN
+            if (!isSuperAdminRecord && !resolved.record.domain) {
+                return NextResponse.json({ error: 'Admin account has no domain scope' }, { status: 403 })
+            }
+
+            const connection = isSuperAdminRecord
+                ? await getSuperAdminConnection()
+                : await getDomainBoundConnection(resolved.record.domain, {
+                    username: resolved.record.username,
+                    userId: resolved.user?.sub || null,
+                })
+            try {
+                updated = await updateAdminUser(resolved.record.id, fields, { connection })
+            } finally {
+                await connection.end?.().catch(() => { })
+            }
+            if (!updated) {
+                return NextResponse.json({ error: 'This session has no stored profile' }, { status: 404 })
+            }
+        }
+
+        const emailState = await getAdminEmailState(updated).catch(() => null)
+        return NextResponse.json({
+            profile: toProfile(updated, emailState),
+            ...(emailChange ? { emailChange } : {}),
+        })
     } catch (error) {
         console.error('Update admin profile error:', error)
         return NextResponse.json({ error: error.message }, { status: 500 })

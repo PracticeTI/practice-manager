@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react'
 import Image from 'next/image'
 import PageContentArticle from '@/components/PageContentArticle'
+import ModalCloseButton from '@/components/ModalCloseButton'
 import PageBlocksEditor from '@/admin-ui/components/PageBlocksEditor'
 import SmartPageEditor from '@/admin-ui/components/SmartPageEditor'
 import { getDomainPageStyles } from '@/lib/domainPageStyles'
@@ -369,12 +370,7 @@ export default function ContentModal({
                                 </svg>
                             </button>
                         )}
-                        <button
-                            onClick={onClose}
-                            className="text-gray-400 hover:text-gray-600 text-2xl leading-none"
-                        >
-                            ×
-                        </button>
+                        <ModalCloseButton onClick={onClose} ariaLabel="Close content editor" />
                     </div>
                 </div>
 
@@ -896,14 +892,14 @@ export default function ContentModal({
                 </div>
 
                 {/* Footer */}
-                <div className="border-t border-gray-200 px-6 py-4 flex justify-end gap-3 bg-gray-50">
-                    <button
-                        onClick={onClose}
-                        className="px-4 py-2 admin-btn font-medium"
-                    >
-                        {isReadOnly ? 'Close' : 'Cancel'}
-                    </button>
-                    {!isReadOnly && (
+                {!isReadOnly && (
+                    <div className="border-t border-gray-200 px-6 py-4 flex justify-end gap-3 bg-gray-50">
+                        <button
+                            onClick={onClose}
+                            className="px-4 py-2 admin-btn font-medium"
+                        >
+                            Cancel
+                        </button>
                         <button
                             onClick={onSave}
                             disabled={isSaving}
@@ -911,8 +907,8 @@ export default function ContentModal({
                         >
                             {isSaving ? 'Saving...' : 'Save Changes'}
                         </button>
-                    )}
-                </div>
+                    </div>
+                )}
             </div>
         </div>
     )

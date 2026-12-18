@@ -7,13 +7,22 @@ import {
     DEFAULT_FCA_SUMMARISER_WORKER_PROMPT,
     compareInactiveAgentCardsByFunder,
     isAgentActiveForPatient,
+    isAgentCardInPlaceWindow,
     normalizePatientAgents,
+    sortPatientAgentCards,
 } from '../src/app/admin/patients/patientPageConfig.js'
 import {
     ASSESSMENT_AGENT_STYLES,
     assessmentAgentConfigSignature,
     isAssessmentSummariserEnabled,
+    resolvePatientAgentsKey,
 } from '../src/lib/patientTranscriptSummaries.js'
+import {
+    ASSESSMENT_TEMPLATE_AGENT_KEYS,
+    DEFAULT_ASSESSMENT_TEMPLATES,
+    normalizeAssessmentTemplates,
+    resolveAssessmentTemplateId,
+} from '../src/lib/assessmentTemplates.js'
 import {
     DEFAULT_WORKER_VISIBILITY,
     normalizeWorkerVisibility,
@@ -105,6 +114,16 @@ test('assessment enablement and config changes read camelCase and legacy records
     )
 })
 
+test('switching an assessment agent on writes to the key the participant already uses', () => {
+    // An older record keeps its toggles under `agents`; writing `patientAgents` beside it would
+    // hide every agent the legacy record does not repeat.
+    assert.equal(resolvePatientAgentsKey({ agents: { scribe: true } }), 'agents')
+    assert.equal(resolvePatientAgentsKey({ patientAgents: { scribe: true } }), 'patientAgents')
+    assert.equal(resolvePatientAgentsKey({ patientAgents: {}, agents: { scribe: true } }), 'patientAgents')
+    assert.equal(resolvePatientAgentsKey({}), 'patientAgents')
+    assert.equal(resolvePatientAgentsKey(null), 'patientAgents')
+})
+
 test('inactive agent cards lead with helpers associated with the patient funder', () => {
     const cards = [
         { key: 'general', label: 'Transcript Summariser' },
@@ -135,4 +154,58 @@ test('inactive agent cards retain grouped alphabetical order for other funders',
         cards.toSorted((left, right) => compareInactiveAgentCardsByFunder(left, right, 'WorkCover')).map((card) => card.key),
         ['general-a', 'general-b', 'ndis', 'tac']
     )
+})
+
+test('switched-off agent cards hold their normal slot during the placement override', () => {
+    const cards = [
+        { key: 'billing', label: 'Billing' },
+        { key: 'hsrSummariser', label: 'HSR Summariser', style: 'tacHelper' },
+        { key: 'scribe', label: 'Transcript Summariser' },
+    ]
+    const isActive = (agent) => agent.key === 'hsrSummariser'
+
+    // Default ordering hoists the one switched-on card above the inactive group.
+    assert.deepEqual(
+        sortPatientAgentCards(cards, { isActive }).map((agent) => agent.key),
+        ['hsrSummariser', 'billing', 'scribe']
+    )
+    // Pinned in place, it stays where its card type and label put it.
+    assert.deepEqual(
+        sortPatientAgentCards(cards, { isActive, keepInPlace: true }).map((agent) => agent.key),
+        ['billing', 'scribe', 'hsrSummariser']
+    )
+})
+
+test('the placement override follows the viewer local day', () => {
+    assert.equal(isAgentCardInPlaceWindow(new Date(2026, 11, 10, 23, 59, 59)), true)
+    assert.equal(isAgentCardInPlaceWindow(new Date(2026, 11, 11, 23, 59, 59)), true)
+    assert.equal(isAgentCardInPlaceWindow(new Date(2026, 11, 12, 0, 0, 1)), false)
+    assert.equal(isAgentCardInPlaceWindow(new Date('not-a-date')), false)
+})
+
+test('assessment template defaults cover every drafter and drop unknown keys', () => {
+    assert.deepEqual(Object.keys(DEFAULT_ASSESSMENT_TEMPLATES).sort(), [...ASSESSMENT_TEMPLATE_AGENT_KEYS].sort())
+    assert.deepEqual(
+        normalizeAssessmentTemplates({ fimBuilder: ' library:fim.md ', scribe: 'nope' }),
+        { cansBuilder: '', fimBuilder: 'library:fim.md', whodasBuilder: '' }
+    )
+})
+
+test('an assessment template resolves from the participant, then the practice, then nothing', () => {
+    const practiceDefaults = { fimBuilder: 'library:fim.md', cansBuilder: '' }
+
+    // The participant's own link wins over the practice default.
+    assert.equal(
+        resolveAssessmentTemplateId({
+            agentKey: 'fimBuilder',
+            patientAgents: { fimBuilderConfig: { templateId: 'library:funder-fim.md' } },
+            practiceDefaults,
+        }),
+        'library:funder-fim.md'
+    )
+    // No participant link, so the practice default applies to every participant.
+    assert.equal(resolveAssessmentTemplateId({ agentKey: 'fimBuilder', patientAgents: {}, practiceDefaults }), 'library:fim.md')
+    // Nothing linked anywhere stays empty so the caller can ask rather than guess.
+    assert.equal(resolveAssessmentTemplateId({ agentKey: 'cansBuilder', patientAgents: {}, practiceDefaults }), '')
+    assert.equal(resolveAssessmentTemplateId({ agentKey: 'whodasBuilder', practiceDefaults: undefined }), '')
 })

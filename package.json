@@ -15,6 +15,7 @@
     "prepare": "node scripts/install-git-hooks.mjs",
     "dev": "npm run dev --workspace @practice-manager/core",
     "build": "npm run build --workspace @practice-manager/core",
+    "build:desktop": "node deploy/desktop/build-standalone.mjs",
     "start": "npm run start --workspace @practice-manager/core",
     "dev:runtime": "npm run dev --workspace @practice-manager/runtime",
     "build:runtime": "npm run build --workspace @practice-manager/runtime",

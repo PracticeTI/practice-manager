@@ -1,6 +1,6 @@
 # Licensing decisions
 
-Last updated: 2026-11-20
+Last updated: 2026-12-17
 
 The positions below are the project's licence and intellectual-property decisions, each recorded
 with the date it was taken. The policy they produce is in [../licensing.md](../licensing.md) and
@@ -18,6 +18,7 @@ replaced rather than appearing without history.
 | 2026-11-10 | Charge for operating the software, not for clinical function | [product-commitments.md](../product-commitments.md) |
 | 2026-11-10 | Third-party and customer assets excluded from the licence grant | [licensing.md](../licensing.md) §1 |
 | 2026-11-17 | Mark-specific trademark terms maintained outside this repository; the public document states only the general rule | [licensing.md](../licensing.md) §3 |
+| 2026-12-17 | Upgrade prompts move to Admin → Managed on solo installs (Admin → Settings on hosted); the free/paid rule is unchanged | [product-commitments.md](../product-commitments.md), *Operational commitments* |
 
 ## Outstanding work
 

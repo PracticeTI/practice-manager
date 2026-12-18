@@ -1,7 +1,6 @@
 # Practice Manager
 
-Practice Manager is an open-source project for managing the day-to-day work of
-health and allied-health practices.
+Practice Manager is an open-source project for managing allied-health practices.
 
 ![Practice Manager admin dashboard](docs/images/admin-dashboard.png)
 
@@ -140,21 +139,46 @@ and practice-level files that belong to no patient — and is opt-in per domain
 serverless filesystem is ephemeral. Details, key layout and the full variable list:
 [docs/file-storage.md](docs/file-storage.md).
 
-## Desktop prerequisites
+## Desktop setup
 
-Solo (Desktop) does not bundle or require Docker. The desktop app expects the operator
-to have installed:
+Solo (Desktop) does not bundle or require Docker, and the installer targets **macOS and
+Windows** only. On first launch the app opens a setup wizard:
 
-- **Node.js** matching `engines` in the relevant `package.json` (currently
-  `>=22.13.0 <23 || >=24`).
-- **PostgreSQL**, running locally and reachable over a normal connection URL.
-- **Redis** only if the operator enables queue-backed workers instead of inline jobs.
+- **Local database (default, recommended)** — Practice Manager runs a private PostgreSQL
+  cluster with the bundled portable binaries (`embedded-postgres`), stored under the app's
+  userData directory and listening on loopback only. No separate PostgreSQL install is
+  needed; the shell starts and stops the cluster with the app and applies pending migrations
+  on every launch.
+- **Advanced options** — connect to an existing PostgreSQL server by connection string
+  (optionally creating the database), or follow the Supabase free-plan guide. The guide
+  recommends the **Australia (Sydney) — `ap-southeast-2`** region for data residency; the
+  region cannot be changed after the project is created. Use the session pooler connection
+  string (port 5432), not the transaction pooler (6543), for migrations.
 
-`apps/desktop/preflight` probes both prerequisites on launch and reports actionable
-failures; `apps/desktop/setup` guides the first run through creating the database,
-applying migrations from `packages/db/supabase/migrations`, and saving the connection string.
+The wizard generates a JWT secret and a real superadmin identity — a generated handle/email
+(`admin-<id>@desktop.local`) and random password (there is no account form to fill in) — and
+applies `packages/db/supabase/migrations` from the bundled copy. It seeds the account into
+`admin_users`, `users`, `user_emails` and `user_credentials`; the desktop window signs itself in
+automatically with that email and password through `/api/auth/login`, the same identity login
+hosted deployments use. No `ADMIN_USERNAME` / `ADMIN_PASSWORD` environment variables are passed
+to the server. Settings live under the app's userData directory (`settings.json`, owner-only
+permissions; local cluster settings in `local-postgres.json`).
 
-Both run without Electron, so they can be used over a support call:
+For emergency access, `ADMIN_USERNAME` and `ADMIN_PASSWORD` remain an opt-in break-glass when
+both are explicitly set in the server environment; hosted preview/production and desktop do not
+set them. On Solo, the generated superadmin credentials live in `settings.json`; if that file is
+lost, delete it (keep `local-postgres.json`) and reopen the app to run setup again — it creates a
+new superadmin identity without touching existing data. On a hosted or self-hosted database, run
+the superadmin seed against the database, or temporarily set the break-glass environment
+variables.
+
+No Node.js or PostgreSQL installation is required: the core server runs on **Electron's
+embedded Node 24 runtime** (spawned with `ELECTRON_RUN_AS_NODE=1`), and the default database
+option manages its own PostgreSQL cluster. **Redis** is only needed if the operator enables
+queue-backed workers instead of inline jobs.
+
+`apps/desktop/preflight` checks the runtime and database on launch and reports actionable
+failures. The CLI helpers run without Electron, so they can be used over a support call:
 
 ```bash
 npm run preflight --workspace @practice-manager/desktop          # checklist, exit 1 on failure
@@ -162,37 +186,46 @@ npm run preflight --workspace @practice-manager/desktop -- --json # same, for th
 npm run setup --workspace @practice-manager/desktop              # create the database, apply the schema
 ```
 
-`setup` creates the database when it is missing and then runs the core app's
-`db:init` (which applies `packages/db/supabase/migrations`), so `preflight` afterwards passes
-end to end.
+`setup` creates the database when it is missing and then runs the shared migration runner
+(`apps/core/src/lib/migrations.js`), so `preflight` afterwards passes end to end.
 
 The Electron shell (`npm start --workspace @practice-manager/desktop`) runs the same
-preflight before it opens a window: an unsupported Node, an unreachable database or an
+preflight before it opens a window: an unsupported runtime, an unreachable database or an
 unbuilt app each produce a dialog naming the fix instead of a blank window. When the checks
 pass it starts the self-contained server on a free loopback port with
-`INLINE_WORKERS=true`, waits for `/api/health`, then loads it. `npm run serve --workspace
-@practice-manager/desktop` does the same without a window (`-- --once` exits as soon as
-health answers), which is how the automated check exercises the launch path.
+`INLINE_WORKERS=true` (using Electron's embedded Node 24 runtime), waits for `/api/health`,
+then loads it. `npm run serve --workspace @practice-manager/desktop` does the same without a
+window (`-- --once` exits as soon as health answers), which is how the automated check
+exercises the launch path.
 
 ### Packaging
 
 ```bash
-npm run build
-npm run prepare:standalone --workspace @practice-manager/desktop
+npm run build:desktop
 npm run package:dir --workspace @practice-manager/desktop    # unpacked app, for testing
-npm run package --workspace @practice-manager/desktop        # dmg / zip / nsis / AppImage
+npm run package --workspace @practice-manager/desktop        # dmg / zip / nsis
 ```
 
-`prepare:standalone` stages the Next.js standalone server (app code, traced `node_modules`,
-static assets, `public/`, report templates) under `deploy/desktop/.stage/standalone`, which
-`electron-builder` ships as `resources/app/standalone`. The Electron bundle contains only
-the shell — Node.js and PostgreSQL stay operator-supplied and are never bundled.
+Desktop builds are architecture-specific. macOS releases are packaged separately for
+Intel (`x64`) and Apple Silicon (`arm64`). Windows currently ships an `x64` installer;
+`embedded-postgres` has no Windows ARM64 binary in the supported package yet.
 
-The packaged app resolves its server from `Contents/Resources/app/standalone`, and finds
-`node` through `PATH` or the usual package-manager locations (`/opt/homebrew/bin`,
-`/usr/local/bin`, `/usr/bin`), because a Finder launch does not inherit a shell's `PATH`.
-Releases still need an application icon and macOS signing/notarisation; local builds are
-unsigned.
+The private overlay is for the hosted deployment only, so the desktop build uses the public
+core tree: `build:desktop` builds `apps/core` with the private overlay excluded (removing and
+restoring a mounted overlay around the build), then stages the Next.js standalone server
+(app code, traced `node_modules`, static assets, `public/`, report templates) plus the
+migration SQL and runner under `deploy/desktop/.stage/standalone`, which `electron-builder`
+ships as `resources/app/standalone`. A clean public checkout can also use `npm run build`
+followed by `npm run prepare:standalone --workspace @practice-manager/desktop`. The Electron
+bundle contains the shell, the setup wizard and the portable PostgreSQL binaries for the
+local-database option; the core server runs on Electron's embedded Node 24 runtime, so no
+system Node.js is required.
+
+The packaged app resolves its server from `Contents/Resources/app/standalone` and spawns it
+with its own executable (`ELECTRON_RUN_AS_NODE=1`), so a Finder/Start Menu launch needs
+nothing on `PATH`. Releases still need an application icon and paid signing/notarisation;
+local builds are ad-hoc signed on macOS and trigger the usual Gatekeeper/SmartScreen
+warnings.
 
 ## Inline workers
 
@@ -286,11 +319,28 @@ dispatches to whichever vendor is configured instead of hardcoding an endpoint.
 
 | Provider | Key env vars | Default model |
 |----------|--------------|---------------|
-| OpenAI | `OPENAI_API_KEY` | `gpt-4.1-mini` |
-| Claude (Anthropic) | `CLAUDE_API_KEY` or `ANTHROPIC_API_KEY` | `claude-sonnet-4-20250514` |
-| Gemini (Google) | `GEMINI_API_KEY` or `GOOGLE_GENERATIVE_AI_API_KEY` | `gemini-2.5-flash` |
-| DeepSeek | `DEEPSEEK_API_KEY` | `deepseek-chat` |
-| OpenRouter | `OPENROUTER_API_KEY` | `minimax/minimax-m3.1-flash` |
+| OpenAI | `OPENAI_API_KEY` | `gpt-6.2-sol` |
+| Claude (Anthropic) | `CLAUDE_API_KEY` or `ANTHROPIC_API_KEY` | `claude-sonnet-5-5` |
+| Gemini (Google) | `GEMINI_API_KEY` or `GOOGLE_GENERATIVE_AI_API_KEY` | `gemini-4-hydrogen` |
+| DeepSeek | `DEEPSEEK_API_KEY` | `deepseek-flash` |
+| OpenRouter | `OPENROUTER_API_KEY` | `minimax/minimax-m4` |
+
+OpenAI and OpenRouter can cover the Assistant, reporting/analysis/scribe jobs, web search and
+transcription from one key. Gemini supports those three services on paper, but the jobs worker has
+no Gemini chat transport yet. OpenRouter's transcription catalogue includes hosted and open-weight
+speech models (for example `openai/gpt-transcribe`, `elevenlabs/scribe-v2-medical`,
+`nvidia/nemotron-3.5-transcribe`, `qwen/qwen3-asr-1.7b`). Claude has no transcription, and DeepSeek
+has neither web search nor transcription. Per-service choices live in Admin → Settings → AI
+services, seeded from `AI_WEB_SEARCH_PROVIDER` and `AI_TRANSCRIPTION_PROVIDER`.
+
+The dashboard setup prompt also offers a guided AI setup that saves to the database without editing
+environment variables or restarting: pick OpenAI or OpenRouter as one provider for every feature,
+or use the advanced option to choose a provider/model per service (chat, web search, transcription)
+with a key for each provider used. `/api/ai/setup` writes the domain vendor/model/assistant settings,
+clears stale per-feature overrides so the setup applies everywhere, stores provider keys in
+`domain_settings.aiProviderApiKeys` (masked on read), and saves the service selections. Keys saved
+in the domain are resolved for web search, live transcription and queued report/analysis/scribe
+jobs as well as direct chat calls.
 
 Selection order is per-domain setting -> `AI_PROVIDER` -> OpenAI. Model selection is
 per-domain -> provider `*_MODEL` -> `AI_MODEL` -> provider default.
@@ -305,6 +355,12 @@ Admin → Settings → API Integrations). A feature with no preset inherits the 
 vendor/model; the Admin AI Assistant instead falls back to its own assistant settings, which can
 still use Google Vertex AI. The domain API key and base URL are only sent to the vendor they were
 saved for; other providers use their environment key.
+
+Each feature page also has a kebab menu that saves a per-feature provider, model, base URL and API
+key override to `domain_settings.aiFeatureConfigs` via `/api/settings/feature-ai` (assistant,
+reports, analysis, transcript transcription and summarisation). Worker jobs and live transcription
+resolve the override before the domain/report defaults; the stored key is never returned by reads
+and is preserved on a full domain-settings save unless explicitly replaced.
 
 A model id that belongs to another vendor (for example `claude-*` with `openai`) is rejected
 before the request is sent. OpenRouter accepts model ids from its full catalog (for example

@@ -194,7 +194,7 @@ const SOURCE_DEFS = [
     },
     {
         id: 'booking_contact',
-        step: 8,
+        step: 3,
         label: 'Booking contact',
         sensitivity: PARTICIPANT_SOURCE_SENSITIVITY.IDENTITY,
         keys: ['booking_contact'],
@@ -275,6 +275,29 @@ function clinicalProfileValues(metadata, acceptedLabels) {
         .filter((entry) => labels.has(normalizeAnswerKey(entry?.label)))
         .map((entry) => formatAnswerValue(entry?.value))
         .filter(Boolean)
+}
+
+/**
+ * Pronouns recorded on the participant record, so the Current Facts step can prefill them. The
+ * clinician still confirms the value before an FCA report can be queued.
+ */
+export function resolveStoredParticipantPronouns(patient) {
+    const source = safeObject(patient)
+    const metadata = safeObject(source.metadata)
+    const profileValues = clinicalProfileValues(metadata, ['Pronouns', 'Participant pronouns', 'Preferred pronouns'])
+    if (profileValues.length > 0) return profileValues[0]
+
+    const direct = cleanText(source.pronouns)
+        || cleanText(metadata.pronouns)
+        || cleanText(safeObject(metadata.splosePatient).pronouns)
+    if (direct) return direct
+
+    return readAnswer({
+        answers: safeObject(metadata.sploseAnswers),
+        labels: safeObject(metadata.sploseLabelledAnswers),
+        splosePatient: safeObject(metadata.splosePatient),
+        metadata,
+    }, ['pronouns', 'participant_pronouns', 'preferred_pronouns'], ['Pronouns', 'Participant pronouns', 'Preferred pronouns'])
 }
 
 /**

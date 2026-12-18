@@ -351,7 +351,9 @@ export function getCurrentUser() {
         const padded = base64 + '='.repeat((4 - (base64.length % 4)) % 4)
         const payload = JSON.parse(atob(padded))
         return {
+            sub: payload.sub || null,
             username: payload.username || null,
+            subject: payload.sub || payload.username || null,
             role: payload.role || 'admin',
             domain: payload.domain || null,
             simulated: payload.simulated === true,

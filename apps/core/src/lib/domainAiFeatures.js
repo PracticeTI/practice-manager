@@ -10,6 +10,7 @@
 // Client-safe: no process.env reads and no server-only imports.
 
 import {
+    AI_PROVIDER_IDS,
     getAiProviderLabel,
     normalizeAiProvider,
 } from './ai/providers.js'
@@ -24,12 +25,20 @@ export const DOMAIN_AI_FEATURE_INTAKE_ASSISTANT = 'intakeAssistant'
 export const DOMAIN_AI_FEATURE_BOOKING_ASSISTANT = 'bookingAssistant'
 export const DOMAIN_AI_FEATURE_QUOTE_WRITER = 'quoteWriter'
 export const DOMAIN_AI_FEATURE_ADMIN_ASSISTANT = 'adminAssistant'
+export const DOMAIN_AI_FEATURE_REPORTING = 'reporting'
+export const DOMAIN_AI_FEATURE_ANALYSIS = 'analysis'
+export const DOMAIN_AI_FEATURE_SCRIBE = 'scribe'
+export const DOMAIN_AI_FEATURE_TRANSCRIPTION = 'transcription'
 
 export const DOMAIN_AI_FEATURE_KEYS = [
     DOMAIN_AI_FEATURE_INTAKE_ASSISTANT,
     DOMAIN_AI_FEATURE_BOOKING_ASSISTANT,
     DOMAIN_AI_FEATURE_QUOTE_WRITER,
     DOMAIN_AI_FEATURE_ADMIN_ASSISTANT,
+    DOMAIN_AI_FEATURE_REPORTING,
+    DOMAIN_AI_FEATURE_ANALYSIS,
+    DOMAIN_AI_FEATURE_SCRIBE,
+    DOMAIN_AI_FEATURE_TRANSCRIPTION,
 ]
 
 export const DOMAIN_AI_FEATURE_META = {
@@ -48,6 +57,22 @@ export const DOMAIN_AI_FEATURE_META = {
     [DOMAIN_AI_FEATURE_ADMIN_ASSISTANT]: {
         label: 'Admin AI Assistant',
         description: 'Admin assistant chat.',
+    },
+    [DOMAIN_AI_FEATURE_REPORTING]: {
+        label: 'Reporting',
+        description: 'Formal report writing and drafting.',
+    },
+    [DOMAIN_AI_FEATURE_ANALYSIS]: {
+        label: 'FCA Analyst',
+        description: 'Analysis and intervention recommendations.',
+    },
+    [DOMAIN_AI_FEATURE_SCRIBE]: {
+        label: 'Transcript Summariser',
+        description: 'Transcript summaries and assessment drafting.',
+    },
+    [DOMAIN_AI_FEATURE_TRANSCRIPTION]: {
+        label: 'Transcription',
+        description: 'Live session audio to text.',
     },
 }
 
@@ -93,6 +118,173 @@ export function normalizeDomainAiFeaturePresets(input) {
 
     for (const feature of DOMAIN_AI_FEATURE_KEYS) {
         result[feature] = normalizeFeaturePreset(source[feature])
+    }
+
+    return result
+}
+
+/**
+ * Per-feature model/API-key overrides saved in the domain settings record.
+ *
+ * Unlike the provider/tier presets above, an override can name a free-text
+ * model, its own base URL, and its own API key. A blank field inherits that
+ * dimension from the domain/report settings for the feature.
+ */
+function normalizeFeatureBaseUrl(value) {
+    const raw = normalizeString(value)
+    if (!raw) return ''
+
+    try {
+        const parsed = new URL(raw)
+        if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return ''
+        return parsed.href.replace(/\/+$/, '')
+    } catch {
+        return ''
+    }
+}
+
+function normalizeFeatureConfig(input) {
+    const source = input && typeof input === 'object' ? input : {}
+    return {
+        provider: normalizeAiProvider(source.provider, ''),
+        model: normalizeString(source.model),
+        baseUrl: normalizeFeatureBaseUrl(source.baseUrl),
+        apiKey: normalizeString(source.apiKey),
+    }
+}
+
+export function normalizeDomainAiFeatureConfigs(input) {
+    const source = input && typeof input === 'object' ? input : {}
+    const result = {}
+
+    for (const feature of DOMAIN_AI_FEATURE_KEYS) {
+        result[feature] = normalizeFeatureConfig(source[feature])
+    }
+
+    return result
+}
+
+/**
+ * Merge an incoming config map over the stored one, keeping stored API keys
+ * unless the incoming map supplies a non-empty replacement. Public reads
+ * return sanitized configs (no raw key), so a full-settings save can never
+ * erase a key it never saw.
+ */
+export function mergeDomainAiFeatureConfigs(incoming, existing) {
+    const next = normalizeDomainAiFeatureConfigs(incoming)
+    const previous = normalizeDomainAiFeatureConfigs(existing)
+
+    for (const feature of DOMAIN_AI_FEATURE_KEYS) {
+        if (!next[feature].apiKey && previous[feature].apiKey) {
+            next[feature].apiKey = previous[feature].apiKey
+        }
+    }
+
+    return next
+}
+
+export function isDomainAiFeatureConfigEmpty(config) {
+    if (!config || typeof config !== 'object') return true
+    return !config.provider && !config.model && !config.baseUrl && !config.apiKey
+}
+
+/**
+ * Domain-level API keys keyed by provider. This lets a domain configure more
+ * than one vendor (for example, OpenAI for chat and OpenRouter for
+ * transcription) without a key being sent to the wrong provider.
+ */
+export function normalizeDomainAiProviderApiKeys(input) {
+    const source = input && typeof input === 'object' ? input : {}
+    const result = {}
+
+    for (const provider of AI_PROVIDER_IDS) {
+        const key = normalizeString(source[provider])
+        if (key) result[provider] = key
+    }
+
+    return result
+}
+
+/** Keep stored provider keys and apply non-empty replacements from `incoming`. */
+export function mergeDomainAiProviderApiKeys(existing, incoming) {
+    const next = { ...normalizeDomainAiProviderApiKeys(existing) }
+    const source = incoming && typeof incoming === 'object' ? incoming : {}
+
+    for (const provider of AI_PROVIDER_IDS) {
+        const key = normalizeString(source[provider])
+        if (key) next[provider] = key
+    }
+
+    return normalizeDomainAiProviderApiKeys(next)
+}
+
+export function sanitizeDomainAiProviderApiKeys(input) {
+    const normalized = normalizeDomainAiProviderApiKeys(input)
+    const result = {}
+
+    for (const provider of AI_PROVIDER_IDS) {
+        result[provider] = {
+            hasApiKey: Boolean(normalized[provider]),
+            apiKeyMasked: maskFeatureApiKey(normalized[provider]),
+        }
+    }
+
+    return result
+}
+
+export function getDomainAiProviderApiKey(domainSettings, provider) {
+    const key = normalizeAiProvider(provider, '')
+    if (!key) return ''
+    return normalizeDomainAiProviderApiKeys(domainSettings?.aiProviderApiKeys)[key] || ''
+}
+
+/**
+ * Providers that have a per-feature API key saved. Used by status checks so a
+ * feature configured from its own menu counts as a configured provider.
+ */
+export function listDomainAiFeatureKeyProviders(domainSettings) {
+    const configs = normalizeDomainAiFeatureConfigs(domainSettings?.aiFeatureConfigs)
+    const fallbackVendor = normalizeAiProvider(domainSettings?.aiVendor, '')
+    const providers = new Set()
+
+    for (const feature of DOMAIN_AI_FEATURE_KEYS) {
+        const config = configs[feature]
+        if (!config.apiKey) continue
+        const provider = config.provider || fallbackVendor
+        if (provider) providers.add(provider)
+    }
+
+    return [...providers]
+}
+
+export function getDomainAiFeatureConfig(domainSettings, feature) {
+    const key = normalizeDomainAiFeatureKey(feature)
+    if (!key) return null
+    const source = domainSettings && typeof domainSettings === 'object' ? domainSettings.aiFeatureConfigs : null
+    return normalizeDomainAiFeatureConfigs(source)[key]
+}
+
+function maskFeatureApiKey(value) {
+    const raw = normalizeString(value)
+    if (!raw) return ''
+    if (raw.length <= 8) return '********'
+    return `${raw.slice(0, 4)}${'*'.repeat(Math.max(raw.length - 6, 4))}${raw.slice(-2)}`
+}
+
+export function sanitizeDomainAiFeatureConfigs(input) {
+    const normalized = normalizeDomainAiFeatureConfigs(input)
+    const result = {}
+
+    for (const feature of DOMAIN_AI_FEATURE_KEYS) {
+        const config = normalized[feature]
+        result[feature] = {
+            provider: config.provider,
+            model: config.model,
+            baseUrl: config.baseUrl,
+            apiKey: '',
+            hasApiKey: Boolean(config.apiKey),
+            apiKeyMasked: maskFeatureApiKey(config.apiKey),
+        }
     }
 
     return result

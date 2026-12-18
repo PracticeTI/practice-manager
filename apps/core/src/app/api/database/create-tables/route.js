@@ -65,7 +65,7 @@ export async function POST(request) {
     return NextResponse.json({
       success: true,
       message: 'Tables created successfully',
-      tables: ['system_settings', 'domain_settings', 'content', 'content_relationships', 'billing'],
+      tables: ['system_settings', 'domain_settings', 'content', 'billing'],
       verification: verificationResult
     })
 

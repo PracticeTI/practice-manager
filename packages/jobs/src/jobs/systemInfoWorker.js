@@ -30,13 +30,16 @@ async function writeHealthRecord(connection, dbType, key, value, intervalSeconds
         const intervalGate = forceRun
             ? ''
             : `WHERE system_settings.updated_at <= NOW() - ($3 * INTERVAL '1 second')`
+        const values = forceRun
+            ? [key, serialized]
+            : [key, serialized, intervalSeconds]
         const result = await connection.query(
             `INSERT INTO system_settings (key, value, created_at, updated_at)
              VALUES ($1, $2, NOW(), NOW())
              ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()
              ${intervalGate}
              RETURNING key`,
-            [key, serialized, intervalSeconds]
+            values
         )
         return (result.rows || []).length > 0
     }

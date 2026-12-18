@@ -79,10 +79,9 @@ export const DOMAIN_DIRECTORY_FEATURE_FLAG_KEYS = [
 /**
  * Dashboard cards that only exist for a domain with the Patients entity on.
  *
- * The API persists the `...CardEnabled` members as
- * `patientsEnabled === true && value !== false` (an absent key means ON) and
- * `patientBillingEnabled` as opt-in (`=== true`, absent means OFF). Either way an
- * absent key carries a meaning, so a full-record save must not invent a value for
+ * The API persists every member as `patientsEnabled === true && value !== false`:
+ * an absent key means ON, matching `getDefaultDomainFeatureSettings`. An absent
+ * key still carries a meaning, so a full-record save must not invent a value for
  * one: the settings form therefore sends only the flags the user actually touched
  * and the API preserves the stored value for the rest. Without that, a form that
  * had defaulted or gone stale on a flag could silently retire a card on save.
@@ -197,11 +196,11 @@ export function getDefaultDomainFeatureFlags(domainKey, env = process.env) {
  * Feature settings used when creating a domain and when the default domain has
  * no saved settings. This is the hard-coded launch state shown in Features.
  */
-export function getDefaultDomainFeatureSettings() {
+export function getDefaultDomainFeatureSettings(env = process.env) {
     return {
         homePageBlockEditorEnabled: false,
         recentUpdatesEnabled: false,
-        ...getDefaultDomainFeatureFlags('default'),
+        ...getDefaultDomainFeatureFlags('default', env),
         // Files stay in the database unless a practice chooses another backend.
         fileStorageBackend: DEFAULT_FILE_STORAGE_BACKEND,
         patientsEnabled: true,
@@ -224,6 +223,24 @@ export function getDefaultDomainFeatureSettings() {
         [WORKER_VISIBILITY_KEY]: { ...DEFAULT_WORKER_VISIBILITY },
         homepagePalette: { enabled: false, editMode: false },
     }
+}
+
+/**
+ * Default feature settings for a domain in the admin portal.
+ *
+ * The runtime edition is only known on the server, so callers pass the
+ * `websiteEnabledDefault` the domains API reported; without it the local
+ * environment decides (tests, server renders).
+ */
+export function resolveDomainFeatureSettings(savedSettings, { websiteEnabledDefault } = {}) {
+    const defaults = getDefaultDomainFeatureSettings()
+    if (typeof websiteEnabledDefault === 'boolean') {
+        defaults[WEBSITE_FEATURE_FLAG_KEY] = websiteEnabledDefault
+    }
+    const saved = savedSettings && typeof savedSettings === 'object' && !Array.isArray(savedSettings)
+        ? savedSettings
+        : {}
+    return { ...defaults, ...saved }
 }
 
 /**

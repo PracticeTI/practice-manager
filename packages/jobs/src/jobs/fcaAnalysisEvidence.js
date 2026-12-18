@@ -494,7 +494,7 @@ export function normalizeAnalysisEvidencePayload(raw, { recommendationBounds, ad
 }
 
 /** Last-resort model. A job must never reach this - see `resolveAnalysisEvidenceModel`. */
-export const FCA_ANALYSIS_FALLBACK_MODEL = 'gpt-5-mini'
+export const FCA_ANALYSIS_FALLBACK_MODEL = 'gpt-6.2-sol'
 
 /**
  * Which model the analyst runs on.

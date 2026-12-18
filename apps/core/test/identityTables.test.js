@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 
-import { IDENTITY_TABLES } from '../src/lib/identitySchema.js'
+import { IDENTITY_INDEX_STATEMENTS, IDENTITY_TABLES } from '../src/lib/identitySchema.js'
 import { ensureIdentityTables } from '../src/lib/identityTables.js'
 
 /** A connection that records statements and answers the existence probe. */
@@ -37,7 +37,13 @@ test('creates every table, index, RLS switch and policy when the model is missin
     const connection = fakeConnection({ present: false })
 
     assert.deepEqual(await ensureIdentityTables(connection), IDENTITY_TABLES)
-    assert.equal(ddlCount(connection), IDENTITY_TABLES.length + 4 + IDENTITY_TABLES.length + 4 * IDENTITY_TABLES.length)
+    assert.equal(
+        ddlCount(connection),
+        IDENTITY_TABLES.length +
+        IDENTITY_INDEX_STATEMENTS.length +
+        IDENTITY_TABLES.length +
+        4 * IDENTITY_TABLES.length
+    )
 
     // RLS is switched on explicitly, so the runtime and `db:prepare` agree even
     // though the wrapped client would have enabled it as a side effect.

@@ -2,8 +2,8 @@
  * Electron main process.
  *
  * Thin on purpose: it decides *whether* the app may start, then hands the work to the
- * launch plan. The server runs on the operator's installed Node.js (a stated prerequisite),
- * not on Electron's embedded runtime, so the preflight check measures the system binary.
+ * launch plan. The core server runs on Electron's embedded Node 24 runtime (spawned with
+ * `ELECTRON_RUN_AS_NODE=1`), so no system Node.js is required.
  *
  * CommonJS because Electron's ESM main-process support still has rough edges; the shared
  * modules are ESM and are loaded with dynamic `import()`.
@@ -13,8 +13,17 @@ const path = require('node:path')
 
 const { app, BrowserWindow, dialog, ipcMain, shell } = require('electron')
 
-const launched = { child: null, baseUrl: null }
+const launched = { child: null, baseUrl: null, localPostgres: null, adminToken: '', adminUsername: '' }
 let mainWindow = null
+let setupWindow = null
+let closingSetupForBoot = false
+let shuttingDown = false
+
+const SUPPORTED_SETUP_PLATFORMS = new Set(['darwin', 'win32'])
+
+function configDir() {
+  return process.env.PM_CONFIG_DIR || app.getPath('userData')
+}
 
 function formatChecks(checks) {
   return checks
@@ -27,15 +36,47 @@ function formatChecks(checks) {
 }
 
 async function stopWithError(title, message) {
+  console.error(`[shell] ${title}: ${message}`)
   await dialog.showMessageBox({ type: 'error', title, message: title, detail: message, buttons: ['Quit'] })
+
+  const postgres = launched.localPostgres
+  launched.localPostgres = null
+  if (postgres) {
+    try {
+      const { stopLocalPostgres } = await import('../src/localPostgres.js')
+      await stopLocalPostgres(postgres)
+    } catch {
+      // Exiting anyway; the cluster may already be stopped.
+    }
+  }
+  await stopServer()
   app.exit(1)
 }
 
 function stopServer() {
-  if (launched.child && !launched.child.killed) {
-    launched.child.kill('SIGTERM')
-    launched.child = null
-  }
+  const child = launched.child
+  launched.child = null
+  if (!child || child.exitCode !== null || child.signalCode !== null) return Promise.resolve()
+
+  return new Promise((resolve) => {
+    let settled = false
+    const finish = () => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      resolve()
+    }
+    const timer = setTimeout(() => {
+      try { child.kill('SIGKILL') } catch {}
+      finish()
+    }, 2000)
+    child.once('exit', finish)
+    try {
+      child.kill('SIGTERM')
+    } catch {
+      finish()
+    }
+  })
 }
 
 async function createWindow(baseUrl) {
@@ -55,8 +96,6 @@ async function createWindow(baseUrl) {
     },
   })
 
-  ipcMain.handle('pm:info', () => ({ baseUrl, version: app.getVersion() }))
-
   mainWindow.once('ready-to-show', () => mainWindow.show())
   mainWindow.on('closed', () => {
     mainWindow = null
@@ -68,6 +107,20 @@ async function createWindow(baseUrl) {
     return { action: 'deny' }
   })
 
+  if (launched.adminToken) {
+    try {
+      await mainWindow.webContents.session.cookies.set({
+        url: baseUrl,
+        name: 'admin_presence_v1',
+        value: '1',
+        path: '/',
+        sameSite: 'lax',
+      })
+    } catch (error) {
+      console.error(`[shell] could not set admin presence cookie: ${error?.message || error}`)
+    }
+  }
+
   await mainWindow.loadURL(baseUrl)
   console.log(`[shell] window loaded ${baseUrl}`)
 
@@ -78,30 +131,113 @@ async function createWindow(baseUrl) {
   }
 }
 
-async function boot() {
-  const { probeSystemNode, runPreflight } = await import('../src/preflight.js')
-  const { resolveStandaloneDir, startCoreServer } = await import('./launchPlan.js')
+async function applyDatabaseSchema(connectionString) {
+  const { applySchema } = await import('../src/schema.js')
+  const { resolveStandaloneDir } = await import('./launchPlan.js')
+  const dir = resolveStandaloneDir({
+    resourcesPath: app.isPackaged ? process.resourcesPath : undefined,
+  })
+  return applySchema({
+    connectionString,
+    standaloneDir: dir,
+    log: (line) => console.log(`[schema] ${line}`),
+  })
+}
 
-  const node = await probeSystemNode()
-  if (!node.ok) {
+async function ensureLocalDatabase(config) {
+  if (launched.localPostgres) {
+    return config.database.connectionString
+  }
+
+  const { startLocalPostgres } = await import('../src/localPostgres.js')
+  const started = await startLocalPostgres({
+    settings: config.database.local,
+    onLog: (line) => {
+      const text = String(line).trim()
+      if (text) console.log(`[pg] ${text}`)
+    },
+  })
+  launched.localPostgres = started.instance
+  return started.connectionString
+}
+
+async function boot() {
+  const { configToEnv, readConfig, writeConfig } = await import('../src/config.js')
+  const { runPreflight } = await import('../src/preflight.js')
+  const { embeddedNodeEnv, resolveStandaloneDir, startCoreServer } = await import('./launchPlan.js')
+
+  let config
+  try {
+    config = await readConfig({ configDir: configDir() })
+  } catch (error) {
     await stopWithError(
-      'Node.js is required',
-      `Practice Manager runs its server with your installed Node.js.\n\n${node.error}\n\nInstall Node.js 22 or 24, then reopen the app.`
+      'Settings could not be read',
+      `${error?.message || String(error)}\n\nDelete the settings file and reopen Practice Manager to run setup again.`
     )
     return
   }
 
-  const preflight = await runPreflight({ nodeVersion: node.version })
+  // Development escape hatch: a checkout that exports DATABASE_URL can skip the wizard.
+  if (!config && process.env.DATABASE_URL) {
+    const { buildConfig } = await import('../src/firstRun.js')
+    config = buildConfig({
+      database: { mode: 'external', connectionString: process.env.DATABASE_URL },
+      jwtSecret: process.env.JWT_SECRET,
+    })
+  }
+
+  if (!config) {
+    openSetupWindow()
+    return
+  }
+
+  let settingsNeedWrite = false
+  if (config.admin && (!config.admin.email || !config.admin.username || !config.admin.password)) {
+    const { upgradeLegacyAdminCredentials } = await import('../src/firstRun.js')
+    const upgraded = upgradeLegacyAdminCredentials(config)
+    if (upgraded?.admin?.email && upgraded?.admin?.username && upgraded?.admin?.password) {
+      config = upgraded
+      settingsNeedWrite = true
+    }
+  }
+
+  if (!config.admin?.email || !config.admin?.username || !config.admin?.password) {
+    await stopWithError(
+      'Settings need updating',
+      'This settings file is missing administrator sign-in details. Delete the settings file and reopen Practice Manager to run setup again.'
+    )
+    return
+  }
+
+  let envOverrides
+  try {
+    let connectionString = config.database?.connectionString
+    if (config.database?.mode === 'local') {
+      connectionString = await ensureLocalDatabase(config)
+    }
+    envOverrides = configToEnv({ ...config, database: { ...config.database, connectionString } })
+    await applyDatabaseSchema(connectionString)
+    const { ensureDesktopSuperadmin } = await import('../src/adminAccount.js')
+    await ensureDesktopSuperadmin({ connectionString, admin: config.admin })
+    if (settingsNeedWrite) {
+      await writeConfig({ configDir: configDir(), config })
+    }
+  } catch (error) {
+    await stopWithError('The database is not ready', error?.message || String(error))
+    return
+  }
+
+  const preflight = await runPreflight({ nodeVersion: process.versions.node, env: { ...process.env, ...envOverrides } })
   if (!preflight.ok) {
     await stopWithError('Setup is incomplete', formatChecks(preflight.checks))
     return
   }
 
-  const standaloneDir = resolveStandaloneDir({
+  const appStandaloneDir = resolveStandaloneDir({
     resourcesPath: app.isPackaged ? process.resourcesPath : undefined,
   })
 
-  if (!standaloneDir) {
+  if (!appStandaloneDir) {
     await stopWithError(
       'Build missing',
       'The application has not been built yet.\n\nRun: npm run build, then npm run prepare:standalone --workspace @practice-manager/desktop'
@@ -109,12 +245,13 @@ async function boot() {
     return
   }
 
-  console.log(`[shell] server root ${standaloneDir}`)
+  console.log(`[shell] server root ${appStandaloneDir}`)
 
   const started = await startCoreServer({
-    standaloneDir,
-    // Use the same binary the checks just validated, not whatever `node` resolves to later.
-    nodePath: node.path,
+    standaloneDir: appStandaloneDir,
+    // Run the core server on Electron's embedded Node 24 runtime instead of a system node.
+    nodePath: process.execPath,
+    env: embeddedNodeEnv({ ...process.env, ...envOverrides }),
     onOutput: (line) => console.log(`[core] ${line}`),
   })
   if (!started.ok) {
@@ -124,21 +261,284 @@ async function boot() {
 
   launched.child = started.child
   launched.baseUrl = started.baseUrl
+  launched.adminToken = ''
+  launched.adminUsername = ''
+
+  if (config.admin?.email && config.admin?.password) {
+    try {
+      const signedIn = await signInForDesktop(started.baseUrl, config.admin)
+      launched.adminToken = signedIn.token
+      launched.adminUsername = signedIn.username
+      console.log('[shell] automatic sign-in ready')
+    } catch (error) {
+      console.error(`[shell] automatic sign-in failed: ${error?.message || error}`)
+    }
+  }
 
   await createWindow(started.baseUrl)
+}
+
+async function signInForDesktop(baseUrl, admin, { attempts = 20, delayMs = 500 } = {}) {
+  let lastError = null
+
+  for (let attempt = 0; attempt < attempts; attempt += 1) {
+    try {
+      const response = await fetch(`${baseUrl}/api/auth/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: admin.email, password: admin.password }),
+      })
+      if (!response.ok) throw new Error(`login returned HTTP ${response.status}`)
+      const payload = await response.json()
+      if (!payload?.token) throw new Error('login response did not include a token')
+      return {
+        token: payload.token,
+        username: payload.username || admin.username || '',
+      }
+    } catch (error) {
+      lastError = error
+      if (attempt < attempts - 1) {
+        await new Promise((resolve) => setTimeout(resolve, delayMs))
+      }
+    }
+  }
+
+  throw lastError || new Error('login failed')
+}
+
+function sendSetupProgress(message) {
+  if (setupWindow && !setupWindow.isDestroyed()) {
+    setupWindow.webContents.send('pm-setup:progress', message)
+  }
+}
+
+function openSetupWindow() {
+  if (setupWindow && !setupWindow.isDestroyed()) {
+    setupWindow.focus()
+    return
+  }
+
+  setupWindow = new BrowserWindow({
+    width: 760,
+    height: 720,
+    minWidth: 680,
+    minHeight: 600,
+    title: 'Practice Manager — Setup',
+    backgroundColor: '#f2f5f8',
+    show: false,
+    webPreferences: {
+      preload: path.join(__dirname, '..', 'preload', 'setup.cjs'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+    },
+  })
+
+  setupWindow.setMenuBarVisibility(false)
+  setupWindow.once('ready-to-show', () => setupWindow?.show())
+  setupWindow.on('closed', () => {
+    setupWindow = null
+    if (closingSetupForBoot) {
+      closingSetupForBoot = false
+      return
+    }
+    if (!mainWindow && !launched.baseUrl) app.quit()
+  })
+
+  setupWindow.loadFile(path.join(__dirname, '..', 'setup', 'index.html'))
+}
+
+function closeSetupWindow() {
+  if (!setupWindow || setupWindow.isDestroyed()) return
+  closingSetupForBoot = true
+  setupWindow.close()
+  setupWindow = null
+}
+
+async function handleLocalSetup(payload) {
+  let startedLocal = false
+  try {
+    const { readLocalSettings, writeConfig, writeLocalSettings } = await import('../src/config.js')
+    const { createLocalSettings, startLocalPostgres, stopLocalPostgres } = await import('../src/localPostgres.js')
+    const { buildConfig } = await import('../src/firstRun.js')
+
+    const dir = configDir()
+
+    let settings = await readLocalSettings({ configDir: dir })
+    if (!settings) {
+      settings = await createLocalSettings({ configDir: dir })
+      await writeLocalSettings({ configDir: dir, settings })
+    }
+
+    sendSetupProgress('Preparing local PostgreSQL…')
+    const started = await startLocalPostgres({
+      settings,
+      onProgress: sendSetupProgress,
+      onLog: (line) => {
+        const text = String(line).trim()
+        if (text) console.log(`[pg] ${text}`)
+      },
+    })
+    launched.localPostgres = started.instance
+    startedLocal = true
+
+    sendSetupProgress('Applying database schema…')
+    await applyDatabaseSchema(started.connectionString)
+
+    const config = buildConfig({
+      database: { mode: 'local', connectionString: started.connectionString, local: settings },
+    })
+
+    sendSetupProgress('Creating your administrator account…')
+    const { ensureDesktopSuperadmin } = await import('../src/adminAccount.js')
+    await ensureDesktopSuperadmin({ connectionString: started.connectionString, admin: config.admin })
+
+    sendSetupProgress('Saving settings…')
+    await writeConfig({ configDir: dir, config })
+    sendSetupProgress('Setup complete')
+    return { ok: true }
+  } catch (error) {
+    if (startedLocal) {
+      const { stopLocalPostgres } = await import('../src/localPostgres.js')
+      await stopLocalPostgres(launched.localPostgres)
+      launched.localPostgres = null
+    }
+    return { ok: false, error: error?.message || String(error) }
+  }
+}
+
+async function handleAdvancedSetup(payload) {
+  try {
+    const { writeConfig } = await import('../src/config.js')
+    const { stopLocalPostgres } = await import('../src/localPostgres.js')
+    const { buildConfig, prepareExternalDatabase } = await import('../src/firstRun.js')
+
+    const mode = payload?.mode === 'supabase' ? 'supabase' : 'external'
+    const connectionString = String(payload?.connectionString || '').trim()
+    if (!connectionString) throw new Error('Paste a database connection string.')
+
+    sendSetupProgress('Checking database connection…')
+    await prepareExternalDatabase({
+      connectionString,
+      mode,
+      createDatabase: Boolean(payload?.createDatabase),
+      log: sendSetupProgress,
+    })
+
+    sendSetupProgress('Applying database schema…')
+    await applyDatabaseSchema(connectionString)
+
+    const config = buildConfig({ database: { mode, connectionString } })
+
+    sendSetupProgress('Creating your administrator account…')
+    const { ensureDesktopSuperadmin } = await import('../src/adminAccount.js')
+    await ensureDesktopSuperadmin({ connectionString, admin: config.admin })
+
+    if (launched.localPostgres) {
+      await stopLocalPostgres(launched.localPostgres)
+      launched.localPostgres = null
+    }
+
+    sendSetupProgress('Saving settings…')
+    await writeConfig({ configDir: configDir(), config })
+    sendSetupProgress('Setup complete')
+    return { ok: true }
+  } catch (error) {
+    return { ok: false, error: error?.message || String(error) }
+  }
+}
+
+function registerSetupIpc() {
+  ipcMain.handle('pm:info', () => ({ baseUrl: launched.baseUrl, version: app.getVersion() }))
+
+  ipcMain.on('pm:info-sync', (event) => {
+    event.returnValue = {
+      baseUrl: launched.baseUrl || '',
+      version: app.getVersion(),
+      adminToken: launched.adminToken || '',
+      adminUsername: launched.adminUsername || '',
+    }
+  })
+
+  ipcMain.handle('pm:admin-credentials', async (event, updates) => {
+    const senderUrl = event.senderFrame?.url || ''
+    if (!launched.baseUrl || !senderUrl.startsWith(launched.baseUrl)) {
+      return { ok: false, error: 'Blocked origin' }
+    }
+    try {
+      const { readConfig, writeConfig } = await import('../src/config.js')
+      const current = await readConfig({ configDir: configDir() })
+      if (!current?.admin) return { ok: false, error: 'No desktop administrator settings' }
+      if (typeof updates?.password === 'string' && updates.password) {
+        current.admin.password = updates.password
+      }
+      if (typeof updates?.email === 'string' && updates.email.trim()) {
+        current.admin.email = updates.email.trim().toLowerCase()
+      }
+      await writeConfig({ configDir: configDir(), config: current })
+      return { ok: true }
+    } catch (error) {
+      return { ok: false, error: error?.message || String(error) }
+    }
+  })
+
+  ipcMain.handle('pm-setup:get-state', async () => {
+    const { localDataDir } = await import('../src/localPostgres.js')
+    return {
+      platform: process.platform,
+      supported: SUPPORTED_SETUP_PLATFORMS.has(process.platform),
+      dataDir: localDataDir(configDir()),
+    }
+  })
+
+  ipcMain.handle('pm-setup:test-connection', async (_event, payload) => {
+    const { testDatabaseConnection } = await import('../src/firstRun.js')
+    return testDatabaseConnection({ connectionString: payload?.connectionString })
+  })
+
+  ipcMain.handle('pm-setup:local', async (_event, payload) => handleLocalSetup(payload))
+  ipcMain.handle('pm-setup:advanced', async (_event, payload) => handleAdvancedSetup(payload))
+
+  ipcMain.handle('pm-setup:open-external', async (_event, url) => {
+    try {
+      const parsed = new URL(String(url))
+      if (parsed.protocol !== 'https:' || parsed.hostname !== 'supabase.com') {
+        return { ok: false, error: 'Blocked URL' }
+      }
+      await shell.openExternal(parsed.toString())
+      return { ok: true }
+    } catch {
+      return { ok: false, error: 'Blocked URL' }
+    }
+  })
+
+  ipcMain.handle('pm-setup:finish', async () => {
+    closeSetupWindow()
+    boot().catch((error) => {
+      stopWithError('The app could not start', error?.message || String(error))
+    })
+    return { ok: true }
+  })
+
+  ipcMain.handle('pm-setup:quit', () => {
+    app.quit()
+    return { ok: true }
+  })
 }
 
 if (!app.requestSingleInstanceLock()) {
   app.quit()
 } else {
   app.on('second-instance', () => {
-    if (mainWindow) {
-      if (mainWindow.isMinimized()) mainWindow.restore()
-      mainWindow.focus()
+    const target = mainWindow || setupWindow
+    if (target && !target.isDestroyed()) {
+      if (target.isMinimized()) target.restore()
+      target.focus()
     }
   })
 
   app.whenReady().then(() => {
+    registerSetupIpc()
     boot().catch((error) => {
       stopWithError('The app could not start', error?.message || String(error))
     })
@@ -150,6 +550,33 @@ if (!app.requestSingleInstanceLock()) {
     }
   })
 
-  app.on('window-all-closed', () => app.quit())
-  app.on('before-quit', stopServer)
+  app.on('window-all-closed', () => {
+    if (!shuttingDown) app.quit()
+  })
+
+  app.on('before-quit', (event) => {
+    if (shuttingDown) return
+    shuttingDown = true
+    event.preventDefault()
+
+    // Close the renderer first so the core server can drain its open connections.
+    for (const window of BrowserWindow.getAllWindows()) {
+      if (!window.isDestroyed()) window.destroy()
+    }
+
+    const postgres = launched.localPostgres
+    launched.localPostgres = null
+    const serverStopped = stopServer()
+    const databaseStopped = postgres
+      ? import('../src/localPostgres.js')
+          .then(({ stopLocalPostgres }) => stopLocalPostgres(postgres))
+          .catch((error) => console.error(`[shell] local database shutdown failed: ${error?.message || error}`))
+      : Promise.resolve()
+
+    Promise.all([serverStopped, databaseStopped]).finally(() => {
+      // Windows, the core server and the cluster are all down; exit directly because the
+      // original quit was interrupted by preventDefault above.
+      app.exit(0)
+    })
+  })
 }

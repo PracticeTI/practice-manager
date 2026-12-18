@@ -1,8 +1,10 @@
 'use client'
 
+import { useEffect, useState } from 'react'
 import { ArrowDown } from 'lucide-react'
-import ReactMarkdown from 'react-markdown'
-import remarkGfm from 'remark-gfm'
+import AssessmentMarkdownPreview from '@/admin-ui/components/AssessmentMarkdownPreview'
+import FeatureAiMenu from '@/admin-ui/components/FeatureAiMenu'
+import ModalCloseButton from '@/components/ModalCloseButton'
 import { formatMicrophonePermissionLabel } from './patientMedia'
 import { describeSummaryStyleLabel } from './patientPageConfig'
 import { TranscriptRowsDisplay } from './PatientPageParts'
@@ -10,29 +12,118 @@ import { formatDraftTimestamp } from './patientUtils'
 
 const ASSESSMENT_SUMMARY_STYLES = new Set(['cans-draft', 'fim-draft', 'whodas-draft'])
 
-const ASSESSMENT_MARKDOWN_COMPONENTS = {
-    h1: ({ children }) => <h1 className="mt-5 text-xl font-bold text-gray-900 first:mt-0">{children}</h1>,
-    h2: ({ children }) => <h2 className="mt-5 border-b border-gray-200 pb-1 text-lg font-bold text-gray-900 first:mt-0">{children}</h2>,
-    h3: ({ children }) => <h3 className="mt-4 text-base font-semibold text-gray-900 first:mt-0">{children}</h3>,
-    p: ({ children }) => <p className="mt-2 text-sm leading-6 text-gray-800 first:mt-0">{children}</p>,
-    ul: ({ children }) => <ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-gray-800">{children}</ul>,
-    ol: ({ children }) => <ol className="mt-2 list-decimal space-y-1 pl-5 text-sm text-gray-800">{children}</ol>,
-    table: ({ children }) => (
-        <div className="mt-3 overflow-x-auto">
-            <table className="w-full border-collapse border border-gray-300 text-sm text-gray-800">{children}</table>
-        </div>
-    ),
-    thead: ({ children }) => <thead className="bg-gray-100">{children}</thead>,
-    th: ({ children }) => <th className="border border-gray-300 px-3 py-2 text-left font-semibold align-top">{children}</th>,
-    td: ({ children }) => <td className="border border-gray-300 px-3 py-2 align-top">{children}</td>,
+function AssessmentSummaryContent({ text }) {
+    return <AssessmentMarkdownPreview text={text} className="mt-3" />
 }
 
-function AssessmentSummaryContent({ text }) {
+/**
+ * Playback for the archived original of a live transcription.
+ *
+ * The element streams from the recording route, which supports byte ranges, so
+ * seeking does not download the whole file first. The URL is short-lived and scoped
+ * to this recording, because an `<audio>` tag cannot send an auth header.
+ *
+ * Recordings are Opus in WebM. Some Chromium builds (including the VS Code
+ * integrated browser) carry an MP3/WAV decoder but no Opus decoder, so the element
+ * fails with MEDIA_ERR_SRC_NOT_SUPPORTED. That is a browser limitation rather than a
+ * broken recording, so the fallback says so and offers the file for download.
+ */
+function RecordingPlayback({ recordingId, resolveRecordingAudioUrl }) {
+    const normalizedId = String(recordingId || '').trim()
+    const canResolve = Boolean(normalizedId) && typeof resolveRecordingAudioUrl === 'function'
+    const [audioUrl, setAudioUrl] = useState('')
+    const [mimeType, setMimeType] = useState('')
+    const [error, setError] = useState('')
+    const [loading, setLoading] = useState(canResolve)
+    const [playbackErrorCode, setPlaybackErrorCode] = useState(0)
+    const [reloadToken, setReloadToken] = useState(0)
+
+    useEffect(() => {
+        if (!canResolve) return undefined
+
+        let cancelled = false
+        Promise.resolve(resolveRecordingAudioUrl(normalizedId))
+            .then((result) => {
+                if (cancelled) return
+                const resolvedUrl = typeof result === 'string' ? result : String(result?.url || '')
+                setAudioUrl(resolvedUrl)
+                setMimeType(String(result?.mimeType || ''))
+                setPlaybackErrorCode(0)
+                setError('')
+                setLoading(false)
+            })
+            .catch((loadError) => {
+                if (cancelled) return
+                setError(loadError?.message || 'The recording is not available')
+                setLoading(false)
+            })
+
+        return () => {
+            cancelled = true
+        }
+    }, [canResolve, normalizedId, resolveRecordingAudioUrl, reloadToken])
+
+    if (!normalizedId) return null
+
+    const unsupported = playbackErrorCode === 4
+    const filename = `recording-${normalizedId}.${String(mimeType).includes('mp4') ? 'm4a' : String(mimeType).includes('mpeg') ? 'mp3' : 'webm'}`
+    const retry = () => {
+        setError('')
+        setLoading(true)
+        setReloadToken((value) => value + 1)
+    }
+
     return (
-        <div className="mt-3">
-            <ReactMarkdown remarkPlugins={[remarkGfm]} components={ASSESSMENT_MARKDOWN_COMPONENTS}>
-                {String(text || '')}
-            </ReactMarkdown>
+        <div className="mt-3 rounded-md border border-gray-200 bg-gray-50 p-3">
+            <p className="text-xs font-semibold uppercase tracking-wide text-gray-500">Original recording</p>
+            {!canResolve && <p className="mt-2 text-xs text-red-700">This recording cannot be played in this view.</p>}
+            {canResolve && loading && <p className="mt-2 text-xs text-gray-500">Loading recording…</p>}
+            {canResolve && !loading && error && (
+                <div className="mt-2 space-y-2">
+                    <p className="text-xs text-red-700">{error}</p>
+                    <button
+                        type="button"
+                        onClick={retry}
+                        className="rounded-md border border-gray-300 bg-white px-2.5 py-1 text-xs font-medium text-gray-700 hover:bg-gray-50"
+                    >
+                        Retry
+                    </button>
+                </div>
+            )}
+            {audioUrl && !unsupported && !error && (
+                <audio
+                    controls
+                    preload="metadata"
+                    src={audioUrl}
+                    className="mt-2 w-full"
+                    onError={(event) => setPlaybackErrorCode(Number(event?.currentTarget?.error?.code) || 1)}
+                />
+            )}
+            {audioUrl && (unsupported || playbackErrorCode > 0) && (
+                <div className="mt-2 space-y-2">
+                    <p className="text-xs text-gray-600">
+                        {unsupported
+                            ? 'This browser cannot decode Opus audio, which is how recordings are stored. Download the file and open it in another player, or open this page in Chrome, Edge or Safari.'
+                            : 'The recording could not be loaded in this browser. The link may have expired.'}
+                    </p>
+                    <div className="flex flex-wrap items-center gap-2">
+                        <a
+                            href={audioUrl}
+                            download={filename}
+                            className="inline-flex rounded-md border border-gray-300 bg-white px-2.5 py-1 text-xs font-medium text-gray-700 hover:bg-gray-50"
+                        >
+                            Download recording
+                        </a>
+                        <button
+                            type="button"
+                            onClick={retry}
+                            className="rounded-md border border-gray-300 bg-white px-2.5 py-1 text-xs font-medium text-gray-700 hover:bg-gray-50"
+                        >
+                            Retry
+                        </button>
+                    </div>
+                </div>
+            )}
         </div>
     )
 }
@@ -61,6 +152,7 @@ export default function PatientTranscriptsTab({
     recorderPermission,
     recorderReady,
     recorderSupported,
+    resolveRecordingAudioUrl,
     scribeJobLoading,
     scribeJobStatus,
     scribeSummary,
@@ -135,6 +227,7 @@ export default function PatientTranscriptsTab({
                                     >
                                         {recorderActive ? 'Stop Recording' : 'Start Recording'}
                                     </button>
+                                    <FeatureAiMenu feature="transcription" />
                                 </div>
                             </div>
 
@@ -202,6 +295,11 @@ export default function PatientTranscriptsTab({
                                         Created {selectedTranscriptRecord?.created_at ? new Date(selectedTranscriptRecord.created_at).toLocaleString() : 'N/A'}
                                         {' '}• Status {String(selectedTranscriptRecord?.status || '-').trim() || '-'}
                                     </p>
+                                    <RecordingPlayback
+                                        key={selectedTranscriptRecord?.recording_id || 'no-recording'}
+                                        recordingId={selectedTranscriptRecord?.recording_id}
+                                        resolveRecordingAudioUrl={resolveRecordingAudioUrl}
+                                    />
                                     <p className="mt-1 text-xs text-gray-500">Transcript text is shown one utterance per row.</p>
                                     <div className="mt-2 max-h-[520px] overflow-y-auto rounded-md border border-gray-300 px-3 py-2">
                                         <TranscriptRowsDisplay transcript={selectedTranscriptRows} />
@@ -247,6 +345,7 @@ export default function PatientTranscriptsTab({
                                             >
                                                 {scribeSummaryLoading || scribeJobLoading ? 'Refreshing...' : 'Refresh'}
                                             </button>
+                                            <FeatureAiMenu feature="scribe" />
                                             <details className="relative inline-block">
                                                 <summary
                                                     className="list-none cursor-pointer rounded-md border border-gray-300 bg-white px-2.5 py-1.5 text-sm font-semibold text-gray-700 hover:bg-gray-50"
@@ -439,13 +538,10 @@ export default function PatientTranscriptsTab({
                                             >
                                                 <div className="flex items-center justify-between border-b border-gray-200 px-4 py-3">
                                                     <span className="text-sm font-semibold text-gray-900">{selectedSummaryLabel} worker prompt</span>
-                                                    <button
-                                                        type="button"
+                                                    <ModalCloseButton
                                                         onClick={() => setShowSummaryPrompt(false)}
-                                                        className="rounded-md border border-gray-300 px-2 py-1 text-xs font-medium text-gray-600 hover:bg-gray-50"
-                                                    >
-                                                        Close
-                                                    </button>
+                                                        ariaLabel="Close worker prompt"
+                                                    />
                                                 </div>
                                                 <div className="overflow-auto p-4">
                                                     <pre className="whitespace-pre-wrap break-words overflow-x-hidden rounded-md border border-gray-200 bg-gray-50 p-4 text-xs text-gray-800">{scribeWorkerPrompt || 'No worker prompt is recorded for this summary.'}</pre>
@@ -468,13 +564,10 @@ export default function PatientTranscriptsTab({
                                             >
                                                 <div className="flex items-center justify-between border-b border-gray-200 px-4 py-3">
                                                     <span className="text-sm font-semibold text-gray-900">{selectedSummaryLabel} metadata</span>
-                                                    <button
-                                                        type="button"
+                                                    <ModalCloseButton
                                                         onClick={() => setShowSummaryMetadata(false)}
-                                                        className="rounded-md border border-gray-300 px-2 py-1 text-xs font-medium text-gray-600 hover:bg-gray-50"
-                                                    >
-                                                        Close
-                                                    </button>
+                                                        ariaLabel="Close summary metadata"
+                                                    />
                                                 </div>
                                                 <div className="overflow-auto p-4">
                                                     <pre className="whitespace-pre-wrap break-words overflow-x-hidden rounded-md border border-gray-200 bg-gray-50 p-4 text-xs text-gray-800">{JSON.stringify(selectedSummary, null, 2)}</pre>

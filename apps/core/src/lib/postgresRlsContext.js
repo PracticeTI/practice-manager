@@ -6,6 +6,10 @@ function normalizeUsername(value) {
     return typeof value === 'string' ? value.trim().toLowerCase().slice(0, 100) : ''
 }
 
+function normalizeUserId(value) {
+    return typeof value === 'string' ? value.trim().toLowerCase() : ''
+}
+
 function normalizeRole(value) {
     return value === 'superadmin' ? 'superadmin' : 'admin'
 }
@@ -30,6 +34,7 @@ export async function withPostgresRlsContext(connection, context, operation) {
 
     const role = normalizeRole(context?.role)
     const username = normalizeUsername(context?.username)
+    const userId = normalizeUserId(context?.userId ?? context?.user_id)
     const runtimeRole = resolveRuntimeRole()
 
     await connection.query('BEGIN')
@@ -40,8 +45,9 @@ export async function withPostgresRlsContext(connection, context, operation) {
         await connection.query(
             `SELECT set_config('app.current_domain', $1, true),
               set_config('app.current_role', $2, true),
-              set_config('app.current_username', $3, true)`,
-            [domain, role, username]
+              set_config('app.current_username', $3, true),
+              set_config('app.current_user_id', $4, true)`,
+            [domain, role, username, userId]
         )
         const result = await operation(connection)
         await connection.query('COMMIT')
@@ -65,13 +71,15 @@ export async function withPostgresRlsContext(connection, context, operation) {
  * The role is always `admin`: a superadmin acting inside a domain is still bound
  * to that domain, so no browser session is ever cross-tenant at the database.
  *
- * `username` binds `app.current_username` for tables scoped to one admin (see
- * `USER_SCOPED_TABLES` in lib/rlsPolicies.js). Omit it for tenant-only work; the
- * setting is then the empty string, which matches no username.
+ * `username` and `userId` bind `app.current_username` / `app.current_user_id` for
+ * tables scoped to one admin (see `USER_SCOPED_TABLES` in lib/rlsPolicies.js).
+ * Both are bound so a half-migrated deployment (old username-only predicate or
+ * new user_id predicate) works. Omit them for tenant-only work; each setting is
+ * then the empty string, which matches no row.
  *
  * @param {{ query: Function }} connection
- * @param {{ domain: string, username?: string }} context
- * @returns {Promise<{ domain: string, role: string, username: string, runtimeRole: string }>}
+ * @param {{ domain: string, username?: string, userId?: string }} context
+ * @returns {Promise<{ domain: string, role: string, username: string, userId: string, runtimeRole: string }>}
  */
 export async function applySessionRlsContext(connection, context) {
     if (!connection?.query) throw new Error('A PostgreSQL connection is required')
@@ -80,6 +88,7 @@ export async function applySessionRlsContext(connection, context) {
     if (!domain) throw new Error('A domain is required for RLS database access')
 
     const username = normalizeUsername(context?.username)
+    const userId = normalizeUserId(context?.userId ?? context?.user_id)
 
     // Always `admin`: a superadmin acting inside a domain is bound to that domain
     // as well, so no session is cross-tenant at the database. Superadmin bypass is
@@ -94,11 +103,12 @@ export async function applySessionRlsContext(connection, context) {
     await connection.query(
         `SELECT set_config('app.current_domain', $1, false),
           set_config('app.current_role', $2, false),
-          set_config('app.current_username', $3, false)`,
-        [domain, role, username]
+          set_config('app.current_username', $3, false),
+          set_config('app.current_user_id', $4, false)`,
+        [domain, role, username, userId]
     )
 
-    return { domain, role, username, runtimeRole }
+    return { domain, role, username, userId, runtimeRole }
 }
 
 /**
@@ -121,7 +131,8 @@ export async function applySuperAdminSessionContext(connection) {
     await connection.query(
         `SELECT set_config('app.current_domain', '', false),
           set_config('app.current_role', 'superadmin', false),
-          set_config('app.current_username', '', false)`
+          set_config('app.current_username', '', false),
+          set_config('app.current_user_id', '', false)`
     )
 
     return { role: 'superadmin', runtimeRole }

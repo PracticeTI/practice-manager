@@ -41,7 +41,7 @@ honour the retired `asenticWorkerVisibility` settings key.
 `npm run dev` serves the app on http://localhost:3000 — public site at `/`, admin at
 `/admin`, routes under `/api/*`.
 
-## Content and relationships
+## Content
 
-Content uses a unified `content` table plus a `content_relationships` junction table;
-helpers live in `src/lib/contentNode.js` and `src/lib/contentRelationships.js`.
+Content uses a unified `content` table; helpers live in `src/lib/contentNode.js`
+and `src/lib/contentRelationships.js`.

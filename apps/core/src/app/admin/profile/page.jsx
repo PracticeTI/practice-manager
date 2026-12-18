@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import AdminHeader from '@/admin-ui/components/AdminHeader'
-import { getOrCreateAdminTokenForLocalhost, getCurrentUser } from '@/lib/clientAdminAuth'
+import { getOrCreateAdminTokenForLocalhost, getCurrentUser, persistAdminSession } from '@/lib/clientAdminAuth'
 import { getAdminRoleLabel } from '@/lib/adminRoles'
 
 const TIME_ZONE_OPTIONS = (() => {
@@ -26,6 +26,12 @@ export default function AdminProfilePage() {
     const [saveSuccess, setSaveSuccess] = useState('')
     const [saving, setSaving] = useState(false)
     const [isSuperAdmin, setIsSuperAdmin] = useState(false)
+    const [currentPassword, setCurrentPassword] = useState('')
+    const [newPassword, setNewPassword] = useState('')
+    const [confirmPassword, setConfirmPassword] = useState('')
+    const [passwordError, setPasswordError] = useState('')
+    const [passwordSuccess, setPasswordSuccess] = useState('')
+    const [changingPassword, setChangingPassword] = useState(false)
 
     useEffect(() => {
         let cancelled = false
@@ -77,16 +83,18 @@ export default function AdminProfilePage() {
         const token = window.localStorage.getItem('adminToken')
 
         try {
+            const payload = { timezone: timezone.trim() }
+            if (email.trim().toLowerCase() !== String(profile?.email || '').trim().toLowerCase()) {
+                payload.email = email.trim()
+            }
+
             const response = await fetch('/api/admin/profile', {
                 method: 'PATCH',
                 headers: {
                     'Content-Type': 'application/json',
                     Authorization: `Bearer ${token}`,
                 },
-                body: JSON.stringify({
-                    email: email.trim(),
-                    timezone: timezone.trim(),
-                }),
+                body: JSON.stringify(payload),
             })
             const data = await response.json().catch(() => ({}))
 
@@ -98,11 +106,61 @@ export default function AdminProfilePage() {
             setProfile(data.profile || profile)
             setEmail(data.profile?.email || '')
             setTimezone(data.profile?.timezone || '')
-            setSaveSuccess('Your settings were saved.')
+            setSaveSuccess(data.emailChange?.message || 'Your settings were saved.')
         } catch (error) {
             setSaveError(error.message)
         } finally {
             setSaving(false)
+        }
+    }
+
+    async function handlePasswordChange(event) {
+        event.preventDefault()
+        setPasswordError('')
+        setPasswordSuccess('')
+
+        if (newPassword.length < 6) {
+            setPasswordError('Password must be at least 6 characters')
+            return
+        }
+        if (newPassword !== confirmPassword) {
+            setPasswordError('Passwords do not match')
+            return
+        }
+
+        setChangingPassword(true)
+        const token = window.localStorage.getItem('adminToken')
+
+        try {
+            const response = await fetch('/api/admin/profile/password', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    Authorization: `Bearer ${token}`,
+                },
+                body: JSON.stringify({ currentPassword, newPassword, confirmPassword }),
+            })
+            const data = await response.json().catch(() => ({}))
+            if (!response.ok) {
+                setPasswordError(data.error || 'Failed to change password')
+                return
+            }
+            if (data.token) {
+                persistAdminSession(data.token, data.username || profile?.username)
+            }
+            if (typeof window !== 'undefined' && window.practiceManager?.updateAdminCredentials) {
+                await window.practiceManager
+                    .updateAdminCredentials({ password: newPassword })
+                    .catch(() => {})
+            }
+            setCurrentPassword('')
+            setNewPassword('')
+            setConfirmPassword('')
+            setPasswordSuccess(data.message || 'Password updated. Other sessions have been signed out.')
+        } catch (error) {
+            setPasswordError(error.message)
+        } finally {
+            setChangingPassword(false)
         }
     }
 
@@ -155,6 +213,13 @@ export default function AdminProfilePage() {
                             </div>
                         </dl>
 
+                        {profile?.pendingEmail && (
+                            <p className="mb-4 text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded px-3 py-2">
+                                Pending verification for <span className="font-mono">{profile.pendingEmail}</span>. Your current
+                                address stays active until the new one is verified.
+                            </p>
+                        )}
+
                         <form onSubmit={handleSave} className="space-y-4">
                             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                                 <div>
@@ -168,6 +233,10 @@ export default function AdminProfilePage() {
                                         autoComplete="email"
                                         className="w-full px-3 py-2 text-sm border border-gray-300 rounded focus:outline-none focus:ring-1 focus:ring-gray-400"
                                     />
+                                    <p className="mt-1 text-xs text-gray-500">
+                                        Changing this address sends a verification link to the new address. The current address
+                                        keeps working until verification completes.
+                                    </p>
                                 </div>
                                 <div>
                                     <label htmlFor="admin-profile-timezone" className="block text-xs font-medium text-gray-700 mb-1">Timezone</label>
@@ -205,6 +274,69 @@ export default function AdminProfilePage() {
                                 {saving ? 'Saving…' : 'Save settings'}
                             </button>
                         </form>
+
+                        <div className="mt-8 pt-6 border-t border-gray-100">
+                            <h3 className="text-sm font-semibold text-gray-900 mb-1">Change password</h3>
+                            <p className="text-xs text-gray-500 mb-4">
+                                Changing your password signs out all other sessions but keeps this one signed in.
+                            </p>
+                            <form onSubmit={handlePasswordChange} className="space-y-4">
+                                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                                    <div>
+                                        <label htmlFor="admin-current-password" className="block text-xs font-medium text-gray-700 mb-1">Current password</label>
+                                        <input
+                                            id="admin-current-password"
+                                            type="password"
+                                            value={currentPassword}
+                                            onChange={event => setCurrentPassword(event.target.value)}
+                                            autoComplete="current-password"
+                                            className="w-full px-3 py-2 text-sm border border-gray-300 rounded focus:outline-none focus:ring-1 focus:ring-gray-400"
+                                            required
+                                        />
+                                    </div>
+                                    <div>
+                                        <label htmlFor="admin-new-password" className="block text-xs font-medium text-gray-700 mb-1">New password</label>
+                                        <input
+                                            id="admin-new-password"
+                                            type="password"
+                                            value={newPassword}
+                                            onChange={event => setNewPassword(event.target.value)}
+                                            placeholder="At least 6 characters"
+                                            autoComplete="new-password"
+                                            className="w-full px-3 py-2 text-sm border border-gray-300 rounded focus:outline-none focus:ring-1 focus:ring-gray-400"
+                                            required
+                                        />
+                                    </div>
+                                    <div>
+                                        <label htmlFor="admin-confirm-password" className="block text-xs font-medium text-gray-700 mb-1">Confirm password</label>
+                                        <input
+                                            id="admin-confirm-password"
+                                            type="password"
+                                            value={confirmPassword}
+                                            onChange={event => setConfirmPassword(event.target.value)}
+                                            autoComplete="new-password"
+                                            className="w-full px-3 py-2 text-sm border border-gray-300 rounded focus:outline-none focus:ring-1 focus:ring-gray-400"
+                                            required
+                                        />
+                                    </div>
+                                </div>
+
+                                {passwordError && (
+                                    <p className="text-xs text-red-600 bg-red-50 border border-red-200 rounded px-3 py-2">{passwordError}</p>
+                                )}
+                                {passwordSuccess && (
+                                    <p className="text-xs text-green-700 bg-green-50 border border-green-200 rounded px-3 py-2">{passwordSuccess}</p>
+                                )}
+
+                                <button
+                                    type="submit"
+                                    disabled={changingPassword}
+                                    className="px-4 py-2 bg-gray-900 text-white text-sm font-medium rounded hover:bg-gray-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                                >
+                                    {changingPassword ? 'Updating…' : 'Update password'}
+                                </button>
+                            </form>
+                        </div>
                     </section>
                 )}
             </main>

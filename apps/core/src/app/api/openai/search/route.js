@@ -2,6 +2,18 @@ import { NextResponse } from 'next/server'
 import { generateWebSearch } from '@/lib/ai/webSearch'
 import { AI_SERVICE_WEB_SEARCH } from '@/lib/ai/services'
 import { readAiServiceSelection } from '@/lib/ai/serviceSettings'
+import { verifyAdminToken } from '@/lib/auth'
+import { getDomainSetting } from '@/lib/appSettings'
+import { DEFAULT_DOMAIN_KEY, resolveDomainModeFromHeaders } from '@/lib/domainMode'
+
+async function resolveRequestDomainKey(request) {
+  const authHeader = request.headers.get('authorization') || ''
+  const token = authHeader.startsWith('Bearer ') ? authHeader.slice('Bearer '.length).trim() : ''
+  const adminUser = token ? await verifyAdminToken(token).catch(() => null) : null
+  const assignedDomain = String(adminUser?.domain || '').trim().toLowerCase()
+  if (assignedDomain) return assignedDomain
+  return String(resolveDomainModeFromHeaders(request.headers) || DEFAULT_DOMAIN_KEY).trim().toLowerCase()
+}
 
 const SEARCH_SYSTEM_PROMPT = 'You are a research assistant. Use the web search tool to find current, factual information. Follow the user\'s instructions carefully regarding format, number of results, and content requirements. Include specific sources and citations as requested.'
 
@@ -11,7 +23,7 @@ const SEARCH_SYSTEM_PROMPT = 'You are a research assistant. Use the web search t
  *
  * Body: { query, provider?, model? }
  * The provider defaults to the configured "Web search" service provider
- * (OpenAI, Claude or Gemini), not necessarily the chat provider.
+ * (OpenAI, Claude, Gemini or OpenRouter), not necessarily the chat provider.
  */
 export async function POST(request) {
   try {
@@ -26,6 +38,8 @@ export async function POST(request) {
     }
 
     const selection = await readAiServiceSelection(AI_SERVICE_WEB_SEARCH).catch(() => null)
+    const domainKey = await resolveRequestDomainKey(request)
+    const domainSettings = await getDomainSetting(domainKey, 'management').catch(() => null)
     const provider = typeof body?.provider === 'string' && body.provider.trim()
       ? body.provider.trim()
       : selection?.provider
@@ -43,6 +57,7 @@ export async function POST(request) {
         system: SEARCH_SYSTEM_PROMPT,
         provider,
         model,
+        domainSettings,
         signal: controller.signal,
       })
 

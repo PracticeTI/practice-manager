@@ -4,19 +4,32 @@ import test from 'node:test'
 import {
     DEFAULT_DOMAIN_AI_FEATURE_PRESETS,
     DOMAIN_AI_FEATURE_ADMIN_ASSISTANT,
+    DOMAIN_AI_FEATURE_ANALYSIS,
     DOMAIN_AI_FEATURE_BOOKING_ASSISTANT,
     DOMAIN_AI_FEATURE_INTAKE_ASSISTANT,
     DOMAIN_AI_FEATURE_KEYS,
     DOMAIN_AI_FEATURE_QUOTE_WRITER,
+    DOMAIN_AI_FEATURE_REPORTING,
+    DOMAIN_AI_FEATURE_SCRIBE,
+    DOMAIN_AI_FEATURE_TRANSCRIPTION,
     aiProviderToAssistantProvider,
     assistantProviderToAiProvider,
     buildDomainAiPresetOptions,
     findDomainAiPresetValue,
+    getDomainAiFeatureConfig,
     getDomainAiPresetValue,
+    getDomainAiProviderApiKey,
+    isDomainAiFeatureConfigEmpty,
+    mergeDomainAiFeatureConfigs,
+    mergeDomainAiProviderApiKeys,
+    normalizeDomainAiFeatureConfigs,
     normalizeDomainAiFeaturePresets,
+    normalizeDomainAiProviderApiKeys,
     parseDomainAiPresetValue,
     resolveDomainAiFeaturePreset,
     resolveDomainAiFeatureSelection,
+    sanitizeDomainAiFeatureConfigs,
+    sanitizeDomainAiProviderApiKeys,
 } from '../src/lib/domainAiFeatures.js'
 import { DEFAULT_REPORT_AI_PROVIDER_MODELS } from '../src/lib/reportAiProviders.js'
 
@@ -30,8 +43,86 @@ test('every domain AI feature starts on the domain default', () => {
         [DOMAIN_AI_FEATURE_BOOKING_ASSISTANT]: { provider: '', tier: '' },
         [DOMAIN_AI_FEATURE_QUOTE_WRITER]: { provider: '', tier: '' },
         [DOMAIN_AI_FEATURE_ADMIN_ASSISTANT]: { provider: '', tier: '' },
+        [DOMAIN_AI_FEATURE_REPORTING]: { provider: '', tier: '' },
+        [DOMAIN_AI_FEATURE_ANALYSIS]: { provider: '', tier: '' },
+        [DOMAIN_AI_FEATURE_SCRIBE]: { provider: '', tier: '' },
+        [DOMAIN_AI_FEATURE_TRANSCRIPTION]: { provider: '', tier: '' },
     })
     assert.deepEqual(DOMAIN_AI_FEATURE_KEYS, Object.keys(DEFAULT_DOMAIN_AI_FEATURE_PRESETS))
+})
+
+test('per-feature model and API-key overrides normalize and mask the key', () => {
+    const normalized = normalizeDomainAiFeatureConfigs({
+        reporting: {
+            provider: 'anthropic',
+            model: ' claude-fable-5-2 ',
+            baseUrl: 'https://gateway.example.test/v1/',
+            apiKey: 'sk-report-12345678',
+        },
+        analysis: { provider: 'mystery', baseUrl: 'ftp://invalid' },
+        unknownFeature: { provider: 'openai', model: 'ignored' },
+    })
+
+    assert.deepEqual(normalized[DOMAIN_AI_FEATURE_REPORTING], {
+        provider: 'claude',
+        model: 'claude-fable-5-2',
+        baseUrl: 'https://gateway.example.test/v1',
+        apiKey: 'sk-report-12345678',
+    })
+    assert.deepEqual(normalized[DOMAIN_AI_FEATURE_ANALYSIS], {
+        provider: '',
+        model: '',
+        baseUrl: '',
+        apiKey: '',
+    })
+    assert.equal('unknownFeature' in normalized, false)
+
+    const sanitized = sanitizeDomainAiFeatureConfigs(normalized)
+    assert.equal(sanitized[DOMAIN_AI_FEATURE_REPORTING].apiKey, '')
+    assert.equal(sanitized[DOMAIN_AI_FEATURE_REPORTING].hasApiKey, true)
+    assert.match(sanitized[DOMAIN_AI_FEATURE_REPORTING].apiKeyMasked, /^sk-r\*+78$/)
+    assert.equal(sanitized[DOMAIN_AI_FEATURE_ANALYSIS].hasApiKey, false)
+})
+
+test('merging per-feature configs preserves stored API keys unless replaced', () => {
+    const existing = {
+        reporting: { provider: 'openai', model: 'gpt-6.2-sol', apiKey: 'sk-existing-key' },
+    }
+
+    const preserved = mergeDomainAiFeatureConfigs({
+        reporting: { provider: 'claude', model: 'claude-sonnet-5-5', apiKey: '' },
+    }, existing)
+    assert.equal(preserved[DOMAIN_AI_FEATURE_REPORTING].provider, 'claude')
+    assert.equal(preserved[DOMAIN_AI_FEATURE_REPORTING].apiKey, 'sk-existing-key')
+
+    const replaced = mergeDomainAiFeatureConfigs({
+        reporting: { provider: 'openai', apiKey: 'sk-new-key' },
+    }, existing)
+    assert.equal(replaced[DOMAIN_AI_FEATURE_REPORTING].apiKey, 'sk-new-key')
+})
+
+test('feature config lookup reads from domain settings and detects empty overrides', () => {
+    const settings = {
+        aiFeatureConfigs: {
+            transcription: {
+                provider: 'openrouter',
+                model: 'openai/whisper-large-v3',
+                apiKey: 'or-feature-key',
+            },
+        },
+    }
+
+    const transcription = getDomainAiFeatureConfig(settings, DOMAIN_AI_FEATURE_TRANSCRIPTION)
+    assert.deepEqual(transcription, {
+        provider: 'openrouter',
+        model: 'openai/whisper-large-v3',
+        baseUrl: '',
+        apiKey: 'or-feature-key',
+    })
+    assert.equal(isDomainAiFeatureConfigEmpty(transcription), false)
+
+    const analysis = getDomainAiFeatureConfig(settings, DOMAIN_AI_FEATURE_ANALYSIS)
+    assert.equal(isDomainAiFeatureConfigEmpty(analysis), true)
 })
 
 test('normalizes presets and rejects half-written or unknown values', () => {
@@ -134,4 +225,31 @@ test('assistant providers map onto the catalog provider ids', () => {
     assert.equal(aiProviderToAssistantProvider('gemini'), 'google')
     assert.equal(aiProviderToAssistantProvider('openrouter'), 'openrouter')
     assert.equal(aiProviderToAssistantProvider('mystery'), '')
+})
+
+test('per-provider domain keys normalize, mask and merge without leaking keys', () => {
+    const normalized = normalizeDomainAiProviderApiKeys({
+        openai: ' sk-openai ',
+        openrouter: 'sk-or-openrouter',
+        claude: '',
+        unknown: 'ignored',
+    })
+    assert.deepEqual(normalized, { openai: 'sk-openai', openrouter: 'sk-or-openrouter' })
+    assert.equal(getDomainAiProviderApiKey({ aiProviderApiKeys: normalized }, 'openrouter'), 'sk-or-openrouter')
+    assert.equal(getDomainAiProviderApiKey({ aiProviderApiKeys: normalized }, 'claude'), '')
+
+    const merged = mergeDomainAiProviderApiKeys(
+        { openai: 'existing-openai', deepseek: 'keep-deepseek' },
+        { openrouter: 'new-openrouter', openai: '' }
+    )
+    assert.deepEqual(merged, {
+        openai: 'existing-openai',
+        deepseek: 'keep-deepseek',
+        openrouter: 'new-openrouter',
+    })
+
+    const sanitized = sanitizeDomainAiProviderApiKeys(normalized)
+    assert.deepEqual(sanitized.openai, { hasApiKey: true, apiKeyMasked: 'sk-o****ai' })
+    assert.deepEqual(sanitized.claude, { hasApiKey: false, apiKeyMasked: '' })
+    assert.equal('apiKey' in sanitized.openai, false)
 })

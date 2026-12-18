@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { joinNoteText } from '@/lib/notes'
-import { REPORT_WORDS_PER_PAGE_ESTIMATE } from '@/lib/reportPageMetrics'
+import { estimateReportPages, reportAppendixWordCounts } from '@/lib/reportPageMetrics'
 import { getOrCreateAdminTokenForLocalhost } from '@/lib/clientAdminAuth'
 import {
     buildAttachmentRows,
@@ -15,7 +15,18 @@ import {
     serializeAttachmentContext,
     toAttachmentEntry,
 } from '@/lib/fcaAttachments'
+import { FCA_USER_PROMPT_TEMPLATE_DEFAULT, FCA_VOICE_PROMPT_DEFAULT } from '@/lib/fcaPromptDefaults'
+import { buildFcaFrontPagesPreviewMarkdown, formatAppointmentHistoryLines, formatAustralianDate, resolveFcaCoverDefaults } from '@/lib/fcaReportTemplate'
+import { buildReportBranding } from '@/lib/reportBranding'
+import { markdownToReportHtml } from '@/lib/reportMarkdownHtml'
+import A4PagedReport from '@/components/A4PagedReport'
+import AustralianDateInput from '@/components/AustralianDateInput'
+import ModalCloseButton from '@/components/ModalCloseButton'
+import { FcaPromptSettingsDialog } from '@/admin-ui/components/FcaPromptSetupModal.jsx'
+import FcaReportContextModal from '@/admin-ui/components/FcaReportContextModal.jsx'
 import { buildFcaQueueSummary } from './fcaQueueSummary.js'
+import { WORKER_DEFINITIONS } from '@/lib/aiWorkers'
+import AssessmentMarkdownPreview from '@/admin-ui/components/AssessmentMarkdownPreview'
 import {
     buildFcaReferenceSourceMetadata,
     FCA_REFERENCE_DOCUMENTS,
@@ -24,16 +35,21 @@ import {
 } from '@/lib/fcaReferenceDocuments'
 import {
     buildConcernPrefill,
+    concernSuggestionKey,
     extractConcernLabels,
     extractConcernsFromAnalysisPayload,
     mergeConcernSuggestions,
+    pendingConcernSuggestions,
 } from './fcaConcernSuggestions.js'
 import {
     extractAddressedInterventionsFromAnalysisPayload,
     extractInterventionRecommendationsFromAnalysisPayload,
+    interventionSuggestionKey,
     mergeInterventionSuggestions,
+    pendingInterventionSuggestions,
 } from './fcaInterventionSuggestions.js'
 import { extractIntakeGoals, padGoalsForEditing } from './fcaIntakeGoals.js'
+import { autoLinkAssessmentSheets, draftTimestamp } from './fcaAssessmentSheets.js'
 import {
     buildParticipantIdentityBlock,
     buildParticipantSources,
@@ -41,6 +57,7 @@ import {
     normalizeParticipantSourceSelection,
     participantSourcesForStep,
     resolveParticipantSourceText,
+    resolveStoredParticipantPronouns,
     setParticipantSourceIncluded,
 } from './fcaParticipantSources.js'
 import ParticipantSourcesPanel from './ParticipantSourcesPanel.jsx'
@@ -58,6 +75,9 @@ import {
 // The worker defers the job until the summaries exist, so this is a courtesy wait, not a gate.
 const QUEUE_SUMMARY_WAIT_SECONDS = 90
 const SUMMARY_POLL_INTERVAL_MS = 5000
+/** The cover plus the report-details page: the pages that carry the participant's details. */
+const FRONT_PAGES_PREVIEW_COUNT = 2
+const NDIS_FCA_REPORT_TYPE_ID = 'ndis-functional-capacity-assessment'
 
 const STEPS = [
     { id: 'intro', label: 'Start', title: 'NDIS Functional Capacity Assessment Builder' },
@@ -67,11 +87,57 @@ const STEPS = [
     { id: 'diagnosis', label: 'Diagnosis', title: 'Diagnosis Information' },
     { id: 'interventions', label: 'Interventions', title: 'Interventions & Supports' },
     { id: 'goals', label: 'Goals', title: 'Goals & Objectives' },
-    { id: 'additional-notes', label: 'Report Focus', title: 'Report Focus' },
+    { id: 'current-facts', label: 'Current Facts', title: 'Current Facts & Request' },
+    { id: 'assessments', label: 'Assessments', title: 'Standardised Assessments' },
     { id: 'attachments', label: 'Files', title: 'Attachments & Supporting Documents' },
     { id: 'transcripts', label: 'Transcripts', title: 'Transcripts & Summaries' },
     { id: 'review', label: 'Review', title: 'Review & Queue Your Report' },
 ]
+
+// The standardised assessments a report can quote. The drafts are transcript summaries in these
+// styles, written by the matching drafter agent; the builder can also link or upload a score sheet
+// from the participant's files.
+const ASSESSMENT_INSTRUMENTS = [
+    { key: 'whodas', instrument: 'WHODAS 2.0', summaryStyle: 'whodas-draft', workerKey: 'whodasBuilder', hint: 'WHO Disability Assessment Schedule' },
+    { key: 'cans', instrument: 'CANS', summaryStyle: 'cans-draft', workerKey: 'cansBuilder', hint: 'Care and Needs Scale' },
+    { key: 'fim', instrument: 'FIM', summaryStyle: 'fim-draft', workerKey: 'fimBuilder', hint: 'Functional Independence Measure' },
+]
+
+/**
+ * The agent that writes an instrument's draft, named the way the practice sees it on the patient
+ * card, so a linked sheet says where it came from rather than only which instrument it is.
+ */
+function assessmentDraftAuthor(item) {
+    const worker = WORKER_DEFINITIONS.find((entry) => entry.key === item?.workerKey)
+    return worker?.label || `${item?.instrument || 'Assessment'} draft`
+}
+
+const ASSESSMENT_SHEET_MAX_CHARS = 8000
+
+/** When a draft was written, to the minute: a participant can have several drafts from one day. */
+function describeAssessmentDraftTime(draft) {
+    const created = draft?.createdAt || draft?.updatedAt
+    if (!created) return ''
+    const date = new Date(created)
+    if (Number.isNaN(date.getTime())) return ''
+    return `${date.toLocaleDateString()}, ${date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`
+}
+
+/** The opening of a draft, so drafts written the same day can be told apart. */
+function describeAssessmentDraftGist(draft, max = 90) {
+    // Drafts open with a participant detail table, which says nothing about the draft's content, so
+    // table rows, table dividers and headings are skipped before taking the first text.
+    const text = String(draft?.summaryText || '')
+        .split('\n')
+        .map((line) => line.trim())
+        .filter((line) => line && !line.startsWith('|') && !line.startsWith('#') && !/^[-:|\s]+$/.test(line))
+        .join(' ')
+        .replace(/[*_`>]/g, '')
+        .replace(/\s+/g, ' ')
+        .trim()
+    if (!text) return ''
+    return text.length > max ? `${text.slice(0, max)}…` : text
+}
 
 const COMMON_CONCERNS = [
     'Mobility limitations',
@@ -107,13 +173,37 @@ const COMMON_GOALS = [
     'Reduce reliance on informal supports through targeted capacity building',
 ]
 
-const ADHD_FRIENDLY_TIPS = [
-    '✓ Save progress frequently',
-    '✓ Each section can be edited later',
-    '✓ Focus on one area at a time',
-    '✓ Take breaks between sections',
-    '✓ Auto-filled suggestions are editable',
-]
+// The background and diagnosis summaries open at about six rows instead of sixteen, then grow with
+// what the record already supplies, up to a height that still leaves the page readable.
+const SUMMARY_FIELD_MIN_HEIGHT_PX = 144
+const SUMMARY_FIELD_MAX_HEIGHT_PX = 360
+
+function SummaryTextarea({ value, onChange, placeholder }) {
+    const textareaRef = useRef(null)
+
+    useEffect(() => {
+        const element = textareaRef.current
+        if (!element) return
+        element.style.height = 'auto'
+        const nextHeight = Math.min(
+            Math.max(element.scrollHeight, SUMMARY_FIELD_MIN_HEIGHT_PX),
+            SUMMARY_FIELD_MAX_HEIGHT_PX
+        )
+        element.style.height = `${nextHeight}px`
+        element.style.overflowY = element.scrollHeight > SUMMARY_FIELD_MAX_HEIGHT_PX ? 'auto' : 'hidden'
+    }, [value])
+
+    return (
+        <textarea
+            ref={textareaRef}
+            value={value}
+            onChange={onChange}
+            rows={6}
+            placeholder={placeholder}
+            className="w-full px-4 py-3 rounded-md border border-gray-300 focus:ring-2 focus:ring-blue-500 focus:border-transparent font-mono text-sm resize-none"
+        />
+    )
+}
 
 const DEFAULT_FORM_DATA = {
     participantName: '',
@@ -135,15 +225,36 @@ const DEFAULT_FORM_DATA = {
     backgroundSummary: '',
     concerns: ['', '', ''],
     diagnosisSummary: '',
+    // Report-details (page 2) fields collected on the Current Facts step.
+    secondaryDisability: '',
+    currentNdisPlan: '',
+    supportRequested: '',
+    informalSupport: '',
+    planManagement: '',
     interventions: ['', '', ''],
     currentInterventions: ['', '', ''],
     recommendedInterventions: ['', '', ''],
     goals: ['', '', ''],
+    participantPronouns: '',
+    currentSupportSchedule: '',
+    currentHospitalStatus: '',
+    feedingAssistance: '',
+    homeModificationStatus: '',
+    communicationStatus: '',
+    equipmentStatus: '',
+    transferAssistance: '',
+    bedAndPositioning: '',
+    fallsHistory: '',
+    fundingRequests: [{ support: '', currentSchedule: '', requestedSchedule: '', rationale: '' }],
+    assessmentStatuses: {},
+    assessorName: '',
+    assessorCredentials: '',
+    signatureDate: '',
+    // Why the report is being requested. Appears on the cover; pre-filled from the practice's
+    // report settings and editable for this report run.
+    reportPurpose: '',
     // Report shape, chosen on the review step: how long the worker writes each section.
     reportStyle: 'standard',
-    // Clinician steering notes. Direction for emphasis only - see the worker's
-    // `resolveFcaSteeringNotes`. They are never report copy and never scored as evidence.
-    additionalNotes: '',
     transcriptSummaryReview: '',
     // Transcripts step: which stored transcripts feed the report, and any clinician rewrites of their
     // FCA summaries. Read back by the worker as the transcript evidence selection.
@@ -153,39 +264,6 @@ const DEFAULT_FORM_DATA = {
     attachmentFiles: [],
     attachmentContext: '',
 }
-
-const FCA_OPENAI_SYSTEM_PROMPT_TEMPLATE = [
-    'You are an expert occupational therapist writing FCA report sections for NDIS plan review.',
-    'Use only the supplied participant evidence; approved language stems are loose style guidance, never facts.',
-    'Do not invent diagnoses, scores, dates, medications, incidents, support hours, or assessment findings.',
-    'Write in professional Australian clinical English: specific, measured, readable, and grounded in real-world function.',
-    'Aim for about {{MIN_WORDS}} words, but evidence takes priority over length; never pad or repeat content to reach a target.',
-    'The report shell supplies the cover page and starts every numbered section on a new A4 page. Do not add a cover page, a second title, page-break markup, or a horizontal rule yourself.',
-].join(' ')
-
-const FCA_OPENAI_USER_PROMPT_TEMPLATE = [
-    'Section: {{SECTION_TITLE}}',
-    '',
-    // Kept identical to the worker's default so the Payload Preview shows what is actually sent.
-    'Participant: {{PATIENT_NAME}}',
-    '',
-    'Practice: {{PRACTICE_NAME}}',
-    '',
-    'Evidence:',
-    '- {{EVIDENCE_LINES_OR_NO_DIRECT_EVIDENCE}}',
-    '',
-    'Approved language stems (style guidance only):',
-    '- {{APPROVED_SNIPPETS_OR_NONE}}',
-    '',
-    'Output requirements: link each relevant functional impact to practical support implications; attribute sources only as specifically as the evidence permits.',
-    'Evidence may include [Evidence source: ...] labels. Use these to distinguish input categories, but do not copy the labels into the report or treat them as proof of who observed or said something.',
-    'Write in the assessing OT’s clinical voice. Use first person for the OT’s assessment or observations only when the evidence explicitly identifies them; otherwise attribute reports to the named source when available and never invent a speaker.',
-    'Do not claim direct observation, a formal assessment, family or support-worker report, or a clinical-record finding unless the evidence identifies that source.',
-    'Separate current supports from requested supports. State exact hours and schedules only when the evidence supplies them. Include standardised measures only when instrument and result are explicitly documented; preserve scores and comparisons exactly.',
-    'Boxed callouts: open a blockquote with [!summary], [!evidence], [!finding], [!recommendation] or [!opinion]; the system guidance says when each applies. Put the lead-in label in bold at the start of the box, and keep tables and lists outside it.',
-    'Keep the section title as the main heading and use the provided topic headings as level-three headings when supported by evidence. Format the opening executive-summary recommendation as a short standalone callout; use concise lists or tables when they improve scanning. State each finding once, and avoid stock phrases, repetition, filler, template notices, and raw context dumps.',
-    'Layout: the template supplies the cover page and the report assembler starts every numbered section on a new A4 page. Do not add a cover page, duplicate title, page-break markup, or "---" separators to the section body.',
-].join('\n')
 
 // Report styles, mirroring the worker (two/src/lib/jobs/fcaReportGeneration.js). The review step's
 // length estimate is computed from the same targets the worker writes each section to.
@@ -200,15 +278,11 @@ const FCA_REPORT_STYLES = [
     {
         id: 'extended',
         label: 'Extended',
-        bodyWordMultiplier: 2.2,
+        bodyWordMultiplier: 2.3,
         summaryMinWords: 1000,
         description: 'Expanded evidence and funding rationale for complex or contested plans, with section summaries and key findings boxed.',
     },
 ]
-
-// The length estimate uses the same page metrics the preview paginates with, so "about N A4 pages"
-// and the page the report actually lays out do not disagree because of a stray constant.
-const FCA_WORDS_PER_PAGE = REPORT_WORDS_PER_PAGE_ESTIMATE
 
 const FCA_SECTION_PROMPT_PLAN = [
     // Leads every report, in both styles, for the NDIA planner who may read only this section.
@@ -229,10 +303,10 @@ const FCA_SECTION_PROMPT_PLAN = [
     {
         id: 'participant-context',
         title: 'Participant Context and Living Situation',
-        minWords: 420,
+        minWords: 450,
         subheadings: ['Living arrangements and informal supports', 'Current funded support and carer context'],
     },
-    { id: 'medical-background', title: 'Clinical Background and Relevant History', minWords: 540 },
+    { id: 'medical-background', title: 'Clinical Background and Relevant History', minWords: 480 },
     {
         id: 'change-of-circumstances',
         title: 'Change of Circumstances Since the Last Plan Review',
@@ -248,19 +322,19 @@ const FCA_SECTION_PROMPT_PLAN = [
     {
         id: 'current-functioning',
         title: 'Current Functional Presentation',
-        minWords: 660,
+        minWords: 480,
         subheadings: ['Mobility and transfers', 'Communication and cognition', 'Learning, self-management and social interaction'],
     },
     {
         id: 'adl-personal-care',
         title: 'Personal Care and Activities of Daily Living',
-        minWords: 660,
+        minWords: 480,
         subheadings: ['Personal care', 'Continence and toileting', 'Eating, swallowing and medication'],
     },
     {
         id: 'domestic-community',
         title: 'Domestic Function and Community Participation',
-        minWords: 570,
+        minWords: 450,
         subheadings: ['Domestic activities', 'Community access and participation'],
     },
     {
@@ -278,7 +352,7 @@ const FCA_SECTION_PROMPT_PLAN = [
     {
         id: 'risk-safeguarding',
         title: 'Risk Profile and Safeguarding Considerations',
-        minWords: 540,
+        minWords: 480,
         subheadings: ['Specific risks and incidents', 'Supervision needs and limits of equipment', 'Informal support sustainability'],
     },
     {
@@ -309,7 +383,7 @@ const FCA_SECTION_PROMPT_PLAN = [
     {
         id: 'recommendations-funding',
         title: 'Recommendations and Funding Rationale',
-        minWords: 780,
+        minWords: 480,
         subheadings: ['Requested support and hours', 'Assistive technology and home modifications', 'Therapeutic supports and review'],
     },
     { id: 'rationale-conclusion', title: 'Conclusion and Review Recommendations', minWords: 360 },
@@ -335,9 +409,10 @@ function buildFcaSectionPlan(styleValue) {
 }
 
 /** Approximate finished length for the chosen style, shown on the review step. */
-function estimateFcaReportLength(styleValue) {
-    const words = buildFcaSectionPlan(styleValue).reduce((total, section) => total + section.minWords, 0)
-    return { words, pages: Math.max(1, Math.ceil(words / FCA_WORDS_PER_PAGE)) }
+function estimateFcaReportLength(styleValue, estimateOptions = {}) {
+    const sectionPlan = buildFcaSectionPlan(styleValue)
+    const words = sectionPlan.reduce((total, section) => total + section.minWords, 0)
+    return { words, pages: estimateReportPages({ sectionPlan, ...estimateOptions }) }
 }
 
 // Mirrors the worker's transport (two/src/lib/jobs/chatModelRequest.js): OpenAI-compatible vendors
@@ -518,6 +593,11 @@ function buildInitialFormData(patientName, initialFormData) {
     const source = initialFormData && typeof initialFormData === 'object' && !Array.isArray(initialFormData)
         ? initialFormData
         : {}
+    const linkedAssessmentStatuses = Object.fromEntries(
+        (Array.isArray(source.assessmentSheets) ? source.assessmentSheets : [])
+            .filter((sheet) => sheet?.instrument && String(sheet?.content || '').trim())
+            .map((sheet) => [sheet.instrument, 'completed'])
+    )
 
     return {
         ...DEFAULT_FORM_DATA,
@@ -532,6 +612,17 @@ function buildInitialFormData(patientName, initialFormData) {
         transcriptSelection: normalizeTranscriptSelection(source.transcriptSelection),
         attachmentFiles: normalizeAttachmentFiles(source.attachmentFiles),
         attachmentContext: String(source.attachmentContext || ''),
+        fundingRequests: Array.isArray(source.fundingRequests) && source.fundingRequests.length > 0
+            ? source.fundingRequests.map((request) => ({
+                support: String(request?.support || ''),
+                currentSchedule: String(request?.currentSchedule || ''),
+                requestedSchedule: String(request?.requestedSchedule || ''),
+                rationale: String(request?.rationale || ''),
+            }))
+            : DEFAULT_FORM_DATA.fundingRequests,
+        assessmentStatuses: source.assessmentStatuses && typeof source.assessmentStatuses === 'object'
+            ? { ...linkedAssessmentStatuses, ...source.assessmentStatuses }
+            : linkedAssessmentStatuses,
         appointmentHistory: String(source.appointmentHistory || ''),
     }
 }
@@ -582,7 +673,7 @@ function generateMarkdownReport(data) {
         md += `## Participant Information\n\n`
         md += `**Name:** ${doc.participantName}\n`
         if (doc.ndisNumber) md += `**NDIS Number:** ${doc.ndisNumber}\n`
-        if (doc.dateOfBirth) md += `**Date of Birth:** ${doc.dateOfBirth}\n`
+        if (doc.dateOfBirth) md += `**Date of Birth:** ${formatAustralianDate(doc.dateOfBirth)}\n`
         if (doc.address) md += `**Address:** ${doc.address}\n`
         if (doc.planNominee) md += `**Plan Nominee:** ${doc.planNominee}\n`
         if (doc.planManager) md += `**Plan Manager:** ${doc.planManager}\n`
@@ -669,6 +760,15 @@ function generateMarkdownReport(data) {
         }
         md += `\n`
     }
+
+    // Linked score sheets are reproduced unedited at the end, the same way the worker's appendix
+    // renders them: they are the source record for the measures, not report copy to paraphrase.
+    const assessmentSheets = Array.isArray(doc.assessmentSheets) ? doc.assessmentSheets.filter((sheet) => sheet?.instrument && sheet?.content) : []
+    assessmentSheets.forEach((sheet, index) => {
+        md += `## Appendix ${String.fromCharCode(65 + index)}. ${sheet.instrument} score sheet\n\n`
+        if (sheet.source) md += `Source: ${sheet.source}\n\n`
+        md += `${String(sheet.content).trim()}\n\n`
+    })
 
     return md
 }
@@ -1092,46 +1192,56 @@ function InterventionCategoryEditor({
     accent,
     onArrayChange,
     onAddItem,
+    onRemoveItem,
     onToggleSuggestion,
     onShowJustification,
 }) {
     const accentClasses = accent === 'sky'
         ? {
             bg: 'bg-sky-50', border: 'border-sky-200', text: 'text-sky-900',
-            chipSelected: 'bg-sky-600 text-white font-medium', chipUnselected: 'bg-sky-100 text-sky-800 hover:bg-sky-200',
-            infoBorder: 'border-sky-300', infoText: 'text-sky-700', infoHover: 'hover:bg-sky-100',
+            chip: 'bg-sky-100 text-sky-800 hover:bg-sky-200',
+            tag: 'bg-sky-100 text-sky-800',
         }
         : {
             bg: 'bg-emerald-50', border: 'border-emerald-200', text: 'text-emerald-900',
-            chipSelected: 'bg-emerald-600 text-white font-medium', chipUnselected: 'bg-emerald-100 text-emerald-800 hover:bg-emerald-200',
-            infoBorder: 'border-emerald-300', infoText: 'text-emerald-700', infoHover: 'hover:bg-emerald-100',
+            chip: 'bg-emerald-100 text-emerald-800 hover:bg-emerald-200',
+            tag: 'bg-emerald-100 text-emerald-800',
         }
+
+    // Anything already listed below is no longer a suggestion, so it is not repeated as a chip.
+    const pendingSuggestions = pendingInterventionSuggestions(suggestions, values)
+
+    // Rows that still match a suggestion keep the "Suggested" tag; editing the wording drops it, so
+    // the clinician can see at a glance which lines are the analyst's and which are their own.
+    const suggestionKeys = new Set(suggestions.map(interventionSuggestionKey))
+    const isSuggested = (intervention) => suggestionKeys.has(interventionSuggestionKey(intervention))
+
+    const justificationFor = (intervention) => justificationMap.get(String(intervention || '').trim().toLowerCase()) || ''
 
     return (
         <div className="rounded-lg border border-gray-200 bg-white p-6 shadow-sm">
             <h3 className="text-sm font-semibold text-gray-900 mb-1">{title}</h3>
             <p className="text-sm text-gray-600 mb-4">{description}</p>
-            {suggestions.length > 0 && (
+            {pendingSuggestions.length > 0 && (
                 <div className={`mb-4 p-3 ${accentClasses.bg} border ${accentClasses.border} rounded`}>
-                    <p className={`text-xs font-medium ${accentClasses.text} mb-2`}>💡 Suggested (click to add):</p>
+                    <p className={`text-xs font-medium ${accentClasses.text} mb-2`}>💡 Suggested from the FCA Analyst and clinical notes (click to add):</p>
                     <div className="flex flex-wrap gap-2">
-                        {suggestions.map((intervention) => {
-                            const isSelected = values.includes(intervention)
-                            const justification = justificationMap.get(String(intervention || '').trim().toLowerCase()) || ''
+                        {pendingSuggestions.map((intervention) => {
+                            const justification = justificationFor(intervention)
                             return (
                                 <div key={intervention} className="inline-flex items-center gap-1">
                                     <button
                                         type="button"
                                         onClick={() => onToggleSuggestion(field, intervention)}
-                                        className={`text-xs px-2 py-1 rounded transition-colors ${isSelected ? accentClasses.chipSelected : accentClasses.chipUnselected}`}
+                                        className={`text-xs px-2 py-1 rounded transition-colors ${accentClasses.chip}`}
                                     >
-                                        {intervention} {isSelected ? '✓' : ''}
+                                        {intervention}
                                     </button>
                                     {justification && (
                                         <button
                                             type="button"
                                             onClick={() => onShowJustification({ intervention, justification })}
-                                            className={`inline-flex h-5 w-5 items-center justify-center rounded-full border ${accentClasses.infoBorder} bg-white text-[11px] font-semibold ${accentClasses.infoText} ${accentClasses.infoHover}`}
+                                            className="inline-flex h-5 w-5 items-center justify-center rounded-full border border-gray-300 bg-white text-[11px] font-semibold text-gray-500 hover:bg-gray-100"
                                             aria-label={`Show justification for ${intervention}`}
                                         >
                                             i
@@ -1144,24 +1254,54 @@ function InterventionCategoryEditor({
                 </div>
             )}
             <div className="space-y-3">
-                {values.map((intervention, idx) => (
-                    <div key={idx} className="flex gap-2">
-                        <input
-                            type="text"
-                            value={intervention}
-                            onChange={(e) => onArrayChange(field, idx, e.target.value)}
-                            title={justificationMap.get(String(intervention || '').trim().toLowerCase()) || undefined}
-                            className="flex-1 px-4 py-2 rounded-md border border-gray-300 focus:ring-2 focus:ring-blue-500 focus:border-transparent"
-                            placeholder={suggestions[idx] || COMMON_INTERVENTIONS[idx] || emptyPlaceholder}
-                            list={`${field}-list-${idx}`}
-                        />
-                        <datalist id={`${field}-list-${idx}`}>
-                            {[...new Set([...suggestions, ...COMMON_INTERVENTIONS])].map((item) => (
-                                <option key={item} value={item} />
-                            ))}
-                        </datalist>
-                    </div>
-                ))}
+                {values.map((intervention, idx) => {
+                    const justification = justificationFor(intervention)
+                    return (
+                        <div key={idx} className="flex items-center gap-2">
+                            <input
+                                type="text"
+                                value={intervention}
+                                onChange={(e) => onArrayChange(field, idx, e.target.value)}
+                                title={justification || undefined}
+                                className="min-w-0 flex-1 px-4 py-2 rounded-md border border-gray-300 focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                                placeholder={suggestions[idx] || COMMON_INTERVENTIONS[idx] || emptyPlaceholder}
+                                list={`${field}-list-${idx}`}
+                            />
+                            {isSuggested(intervention) && (
+                                <span
+                                    className={`shrink-0 whitespace-nowrap rounded px-2 py-1 text-[11px] font-medium ${accentClasses.tag}`}
+                                    title="Suggested by the FCA Analyst and clinical notes. Editing this wording removes the tag."
+                                >
+                                    Suggested
+                                </span>
+                            )}
+                            {justification && (
+                                <button
+                                    type="button"
+                                    onClick={() => onShowJustification({ intervention, justification })}
+                                    className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-gray-300 bg-white text-[11px] font-semibold text-gray-500 hover:bg-gray-100"
+                                    aria-label={`Show justification for ${intervention}`}
+                                >
+                                    i
+                                </button>
+                            )}
+                            <button
+                                type="button"
+                                onClick={() => onRemoveItem(field, idx)}
+                                className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-lg leading-none text-gray-400 hover:bg-gray-100 hover:text-gray-700"
+                                aria-label={`Remove ${intervention || 'this item'}`}
+                                title="Remove"
+                            >
+                                ×
+                            </button>
+                            <datalist id={`${field}-list-${idx}`}>
+                                {[...new Set([...suggestions, ...COMMON_INTERVENTIONS])].map((item) => (
+                                    <option key={item} value={item} />
+                                ))}
+                            </datalist>
+                        </div>
+                    )
+                })}
             </div>
             <button
                 type="button"
@@ -1174,12 +1314,47 @@ function InterventionCategoryEditor({
     )
 }
 
+function fcaPromptConfigFromReportSettings(settings) {
+    const reportTypes = Array.isArray(settings?.reportTypes) ? settings.reportTypes : []
+    const fcaType = reportTypes.find((item) => String(item?.id || '').trim() === NDIS_FCA_REPORT_TYPE_ID)
+    return fcaType?.config?.fcaPromptConfig && typeof fcaType.config.fcaPromptConfig === 'object'
+        ? fcaType.config.fcaPromptConfig
+        : {}
+}
+
+/** A settings template's stored bytes as text, for the front-page preview. */
+function decodeBase64Text(value) {
+    const normalized = String(value || '').trim()
+    if (!normalized) return ''
+
+    const binary = atob(normalized)
+    const bytes = new Uint8Array(binary.length)
+    for (let index = 0; index < binary.length; index += 1) {
+        bytes[index] = binary.charCodeAt(index)
+    }
+    return new TextDecoder().decode(bytes)
+}
+
 export default function NDISFCAReportBuilder({ patientName, patientId, initialFormData, queueContext, onSaveDraft, onSave, onClose }) {
     const [currentStep, setCurrentStep] = useState(0)
     const [loading, setLoading] = useState(!!patientId)
     const [savingDraft, setSavingDraft] = useState(false)
     const [showQueueActionsMenu, setShowQueueActionsMenu] = useState(false)
     const [showQueueContextMenu, setShowQueueContextMenu] = useState(false)
+    // The practice's prompt setup, summarised on the review step. Editing it opens the settings dialog
+    // rather than a second set of prompt controls inside the builder.
+    const [promptSummary, setPromptSummary] = useState({ loading: false, error: '', config: null })
+    // Practice report settings, read with the prompt summary. The final step uses the FCA cover
+    // defaults from here and the front-page preview needs the linked template.
+    const [reportSettings, setReportSettings] = useState(null)
+    const [frontPagesPreview, setFrontPagesPreview] = useState(null)
+    const [frontPagesPreviewLoading, setFrontPagesPreviewLoading] = useState(false)
+    const [frontPagesPreviewError, setFrontPagesPreviewError] = useState('')
+    // 'cover' previews only page one (Review step); 'details' previews page two (Current Facts step).
+    const [frontPagesPreviewMode, setFrontPagesPreviewMode] = useState('cover')
+    const coverDefaultsAppliedRef = useRef(false)
+    const [showPromptSettings, setShowPromptSettings] = useState(false)
+    const [showReportContextModal, setShowReportContextModal] = useState(false)
     const [patientNotes, setPatientNotes] = useState('')
     const [suggestedConcerns, setSuggestedConcerns] = useState([])
     const [suggestedInterventions, setSuggestedInterventions] = useState([])
@@ -1190,6 +1365,22 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
     const [interventionInfoSuggestion, setInterventionInfoSuggestion] = useState(null)
     const [patientFiles, setPatientFiles] = useState([])
     const [patientFilesLoading, setPatientFilesLoading] = useState(false)
+    const [assessmentDrafts, setAssessmentDrafts] = useState([])
+    const [assessmentChangeFor, setAssessmentChangeFor] = useState('')
+    const [assessmentStepLoadedFor, setAssessmentStepLoadedFor] = useState('')
+    const [assessmentSheetsError, setAssessmentSheetsError] = useState('')
+    const [assessmentSheetBusy, setAssessmentSheetBusy] = useState('')
+    const [assessmentSheetPreview, setAssessmentSheetPreview] = useState(null)
+    // Which drafting request is in flight, and its result, keyed by instrument so the notice
+    // appears on the card it belongs to.
+    const [assessmentDraftBusy, setAssessmentDraftBusy] = useState('')
+    const [assessmentDraftNotices, setAssessmentDraftNotices] = useState({})
+    // A queued draft arrives later, so the step re-reads the drafts while one is outstanding.
+    const [assessmentDraftAwaiting, setAssessmentDraftAwaiting] = useState('')
+    const assessmentDraftAwaitingRef = useRef(null)
+    // Instrument whose template still needs choosing before its drafter can be asked.
+    const [assessmentTemplatePrompt, setAssessmentTemplatePrompt] = useState(null)
+    const [assessmentTemplateChoice, setAssessmentTemplateChoice] = useState('')
     // Which participant the file list was loaded for, so switching participant
     // inside an open builder refetches rather than showing the previous list.
     const [patientFilesLoadedFor, setPatientFilesLoadedFor] = useState('')
@@ -1198,6 +1389,15 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
     const [attachmentBusyId, setAttachmentBusyId] = useState('')
     const [attachmentUploading, setAttachmentUploading] = useState(false)
     const [attachmentPreviewId, setAttachmentPreviewId] = useState('')
+
+    useEffect(() => {
+        if (!assessmentSheetPreview) return undefined
+        const closeOnEscape = (event) => {
+            if (event.key === 'Escape') setAssessmentSheetPreview(null)
+        }
+        window.addEventListener('keydown', closeOnEscape)
+        return () => window.removeEventListener('keydown', closeOnEscape)
+    }, [assessmentSheetPreview])
     const [showRecordingFiles, setShowRecordingFiles] = useState(false)
     const [transcriptSummaryError, setTranscriptSummaryError] = useState('')
     // Transcripts step: the participant's stored transcripts, the FCA-style
@@ -1212,6 +1412,7 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
     const [preparingSummaries, setPreparingSummaries] = useState(false)
     const [prepareMessage, setPrepareMessage] = useState('')
     const [prepareTone, setPrepareTone] = useState('info')
+    const [currentFactsError, setCurrentFactsError] = useState('')
     const [queuePreparation, setQueuePreparation] = useState(null)
     // `proceedWithQueue` is defined after the effects that may trigger it, so it is held in a ref
     // to keep those effects free of definition-order coupling.
@@ -1357,7 +1558,9 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
 
     useEffect(() => {
         const timeoutId = window.setTimeout(() => {
+            coverDefaultsAppliedRef.current = false
             setFormData(buildInitialFormData(patientName, initialFormData))
+            setCurrentFactsError('')
             setCurrentStep(0)
         }, 0)
         return () => window.clearTimeout(timeoutId)
@@ -1489,6 +1692,16 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
                 }
 
                 const participantData = extractParticipantFormData(patientData?.patient)
+
+                // Pronouns are mandatory before queueing. Prefill them from the participant record
+                // when it carries them; the clinician confirms or edits the value on Current Facts.
+                const storedParticipantPronouns = resolveStoredParticipantPronouns(patientData?.patient)
+                if (storedParticipantPronouns) {
+                    setFormData((prev) => {
+                        if (String(prev.participantPronouns || '').trim()) return prev
+                        return { ...prev, participantPronouns: storedParticipantPronouns }
+                    })
+                }
 
                 // Every stored participant answer the builder knows how to use. The rows drive the
                 // per-step "stored participant data" panels and the prefill below; identity rows are
@@ -1666,6 +1879,7 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
     }, [getAttachmentRequestHeaders, hasInitialFormData, patientId, queueDomain])
 
     const handleInputChange = useCallback((field, value) => {
+        if (field === 'participantPronouns') setCurrentFactsError('')
         setFormData((prev) => ({ ...prev, [field]: value }))
     }, [])
 
@@ -1680,6 +1894,13 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
         setFormData((prev) => ({
             ...prev,
             [field]: [...prev[field], ''],
+        }))
+    }, [])
+
+    const handleRemoveArrayItem = useCallback((field, index) => {
+        setFormData((prev) => ({
+            ...prev,
+            [field]: (prev[field] || []).filter((_, i) => i !== index),
         }))
     }, [])
 
@@ -1873,6 +2094,241 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
         if (failure) setAttachmentsError(failure)
     }, [getAttachmentRequestHeaders, handleToggleAttachment, patientId, queueDomain])
 
+    const assessmentSheets = useMemo(
+        () => (Array.isArray(formData.assessmentSheets) ? formData.assessmentSheets.filter((sheet) => sheet && sheet.instrument) : []),
+        [formData.assessmentSheets]
+    )
+
+    const sheetForInstrument = useCallback(
+        (instrument) => assessmentSheets.find((sheet) => sheet.instrument === instrument) || null,
+        [assessmentSheets]
+    )
+
+    /** Links, replaces or clears one instrument's score sheet for this report. */
+    const setAssessmentSheet = useCallback((instrument, sheet) => {
+        setFormData((prev) => {
+            const current = Array.isArray(prev.assessmentSheets) ? prev.assessmentSheets.filter(Boolean) : []
+            const next = current.filter((item) => item.instrument !== instrument)
+            if (sheet) next.push(sheet)
+            const order = ASSESSMENT_INSTRUMENTS.map((item) => item.instrument)
+            next.sort((a, b) => order.indexOf(a.instrument) - order.indexOf(b.instrument))
+            return {
+                ...prev,
+                assessmentSheets: next,
+                assessmentStatuses: sheet
+                    ? { ...(prev.assessmentStatuses || {}), [instrument]: 'completed' }
+                    : prev.assessmentStatuses,
+            }
+        })
+    }, [])
+
+    const loadAssessmentDrafts = useCallback(async () => {
+        if (!patientId) {
+            setAssessmentDrafts([])
+            setAssessmentStepLoadedFor('')
+            return
+        }
+
+        setAssessmentSheetsError('')
+        try {
+            const headers = await getAttachmentRequestHeaders()
+            const query = new URLSearchParams({ domain: queueDomain, patient_id: String(patientId) })
+            const response = await fetch(`/api/database/patients/scribe-summary?${query.toString()}`, { cache: 'no-store', headers })
+            const data = await response.json().catch(() => ({}))
+            if (!response.ok) throw new Error(data?.error || 'Failed to load assessment drafts')
+
+            const styles = new Set(ASSESSMENT_INSTRUMENTS.map((item) => item.summaryStyle))
+            const drafts = (Array.isArray(data?.summaries) ? data.summaries : [])
+                .filter((row) => styles.has(String(row?.summaryStyle || '').trim()) && String(row?.summaryText || '').trim())
+            setAssessmentDrafts(drafts)
+
+            // Link each instrument's latest draft unless the practitioner has already linked a sheet
+            // or said the assessment was not completed. Without this, moving to the next step
+            // silently left an available assessment out of the report.
+            setFormData((prev) => {
+                const autoLinked = autoLinkAssessmentSheets({
+                    sheets: prev.assessmentSheets,
+                    statuses: prev.assessmentStatuses,
+                    drafts,
+                    instruments: ASSESSMENT_INSTRUMENTS,
+                    buildSheet: (item, draft) => ({
+                        instrument: item.instrument,
+                        source: [assessmentDraftAuthor(item), describeAssessmentDraftTime(draft)].filter(Boolean).join(', '),
+                        content: String(draft?.summaryText || '').slice(0, ASSESSMENT_SHEET_MAX_CHARS),
+                        auto: true,
+                    }),
+                })
+                if (!autoLinked) return prev
+                return {
+                    ...prev,
+                    assessmentSheets: autoLinked.sheets,
+                    assessmentStatuses: autoLinked.statuses,
+                }
+            })
+
+            // A drafting request the clinician made from this step has landed, so stop polling and
+            // say so on the card that asked for it. A re-draft updates the existing row rather
+            // than adding one, so the newest write time is the signal, not the draft count.
+            const awaiting = assessmentDraftAwaitingRef.current
+            if (awaiting?.style) {
+                const newest = drafts
+                    .filter((draft) => String(draft?.summaryStyle || '').trim() === awaiting.style)
+                    .reduce((latest, draft) => Math.max(latest, draftTimestamp(draft)), 0)
+                if (newest > Number(awaiting.baselineAt || 0)) {
+                    assessmentDraftAwaitingRef.current = null
+                    setAssessmentDraftAwaiting('')
+                    setAssessmentDraftNotices((prev) => ({
+                        ...prev,
+                        [awaiting.instrument]: { tone: 'success', message: 'The new assessment is ready to link.' },
+                    }))
+                }
+            }
+        } catch (error) {
+            setAssessmentDrafts([])
+            setAssessmentSheetsError(error?.message || 'Failed to load assessment drafts')
+        } finally {
+            setAssessmentStepLoadedFor(String(patientId))
+        }
+    }, [getAttachmentRequestHeaders, patientId, queueDomain])
+
+    /**
+     * Asks one assessment drafter to draft again, for participants whose transcript arrived before
+     * the agent was switched on or whose draft was discarded outside the builder.
+     */
+    const requestAssessmentDraft = useCallback(async (item, options = {}) => {
+        if (!patientId || assessmentDraftBusy) return
+
+        setAssessmentDraftBusy(item.instrument)
+        setAssessmentDraftNotices((prev) => ({ ...prev, [item.instrument]: null }))
+        setAssessmentTemplatePrompt((prev) => (prev?.instrument === item.instrument ? null : prev))
+        try {
+            const headers = await getAttachmentRequestHeaders()
+            const response = await fetch('/api/database/patients/assessment-drafts', {
+                method: 'POST',
+                headers: { ...headers, 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    domain: queueDomain,
+                    patient_id: patientId,
+                    agent: item.workerKey,
+                    ...(options.templateId ? { templateId: options.templateId } : {}),
+                    ...(options.withoutTemplate ? { withoutTemplate: true } : {}),
+                }),
+            })
+            const data = await response.json().catch(() => ({}))
+            if (data?.code === 'template_required') {
+                // The drafter has no template to fill, so ask which one before spending a draft.
+                setAssessmentTemplateChoice('')
+                setAssessmentTemplatePrompt({
+                    instrument: item.instrument,
+                    message: data?.error || 'Choose a template for this practice.',
+                    templates: Array.isArray(data?.templates) ? data.templates : [],
+                })
+                return
+            }
+            if (!response.ok) throw new Error(data?.error || 'Failed to request an assessment')
+
+            setAssessmentDraftNotices((prev) => ({
+                ...prev,
+                [item.instrument]: { tone: 'info', message: String(data?.message || 'Requested.') },
+            }))
+
+            // Only wait when there is something to wait for: an in-flight draft or a blocked request
+            // already carries its own answer in the message.
+            if (Number(data?.queuedCount || 0) > 0) {
+                const baselineAt = assessmentDrafts
+                    .filter((draft) => String(draft?.summaryStyle || '').trim() === item.summaryStyle)
+                    .reduce((latest, draft) => Math.max(latest, draftTimestamp(draft)), 0)
+                assessmentDraftAwaitingRef.current = { style: item.summaryStyle, instrument: item.instrument, baselineAt }
+                setAssessmentDraftAwaiting(item.instrument)
+            }
+        } catch (error) {
+            setAssessmentDraftNotices((prev) => ({
+                ...prev,
+                [item.instrument]: { tone: 'error', message: error?.message || 'Failed to request an assessment' },
+            }))
+        } finally {
+            setAssessmentDraftBusy('')
+        }
+    }, [assessmentDraftBusy, assessmentDrafts, getAttachmentRequestHeaders, patientId, queueDomain])
+
+    const linkAssessmentDraft = useCallback((item, draft) => {
+        const timeLabel = describeAssessmentDraftTime(draft)
+        const author = assessmentDraftAuthor(item)
+        setAssessmentSheet(item.instrument, {
+            instrument: item.instrument,
+            source: [author, timeLabel].filter(Boolean).join(', '),
+            content: String(draft?.summaryText || '').slice(0, ASSESSMENT_SHEET_MAX_CHARS),
+        })
+        setAssessmentChangeFor('')
+    }, [setAssessmentSheet])
+
+    const linkAssessmentFile = useCallback(async (instrument, fileId) => {
+        const file = (Array.isArray(patientFiles) ? patientFiles : []).find((item) => String(item?.id || '') === String(fileId))
+        if (!file) return
+
+        setAssessmentSheetBusy(instrument)
+        setAssessmentSheetsError('')
+        try {
+            const text = await fetchAttachmentText(fileId)
+            if (!String(text || '').trim()) {
+                setAssessmentSheetsError(`${file.file_name || 'That file'} has no readable text. Link a text-based score sheet or upload one.`)
+                return
+            }
+            setAssessmentSheet(instrument, {
+                instrument,
+                source: String(file.file_name || 'Patient file').trim(),
+                content: String(text).slice(0, ASSESSMENT_SHEET_MAX_CHARS),
+            })
+            setAssessmentChangeFor('')
+        } catch (error) {
+            setAssessmentSheetsError(error?.message || 'Failed to read that file')
+        } finally {
+            setAssessmentSheetBusy('')
+        }
+    }, [fetchAttachmentText, patientFiles, setAssessmentSheet])
+
+    const uploadAssessmentSheet = useCallback(async (instrument, file) => {
+        if (!file) return
+        if (!patientId) {
+            setAssessmentSheetsError('Uploads are stored against the participant, so this report needs a saved participant first.')
+            return
+        }
+
+        setAssessmentSheetBusy(instrument)
+        setAssessmentSheetsError('')
+        try {
+            const headers = await getAttachmentRequestHeaders()
+            const body = new FormData()
+            body.set('domain', queueDomain)
+            body.set('patient_id', String(patientId))
+            body.set('file', file)
+
+            const response = await fetch('/api/database/patient-files', { method: 'POST', headers, body })
+            const data = await response.json().catch(() => ({}))
+            if (!response.ok) throw new Error(data?.error || 'Failed to upload that file')
+
+            const uploaded = toAttachmentEntry(data?.file)
+            if (!uploaded) throw new Error('The uploaded file could not be read')
+
+            setPatientFiles((prev) => [
+                { id: uploaded.id, file_name: uploaded.fileName, mime_type: uploaded.mimeType, file_size: uploaded.fileSize, created_at: uploaded.createdAt },
+                ...(Array.isArray(prev) ? prev : []),
+            ])
+
+            const text = await fetchAttachmentText(uploaded.id)
+            setAssessmentSheet(instrument, {
+                instrument,
+                source: String(uploaded.fileName || 'Uploaded score sheet').trim(),
+                content: String(text || '').slice(0, ASSESSMENT_SHEET_MAX_CHARS),
+            })
+            setAssessmentChangeFor('')
+        } catch (error) {
+            setAssessmentSheetsError(error?.message || 'Failed to upload that file')
+        } finally {
+            setAssessmentSheetBusy('')
+        }
+    }, [fetchAttachmentText, getAttachmentRequestHeaders, patientId, queueDomain, setAssessmentSheet])
+
     const loadTranscriptStep = useCallback(async ({ includeTranscripts = false } = {}) => {
         if (!patientId) return null
 
@@ -2012,7 +2468,7 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
     // Attachments step lists the participant's stored
     // files, so the list is fetched the first time that step is opened.
     useEffect(() => {
-        if (currentStep !== 8 || patientFilesLoadedFor === String(patientId || '')) return
+        if ((currentStep !== 8 && currentStep !== 9) || patientFilesLoadedFor === String(patientId || '')) return
 
         const timeoutId = window.setTimeout(() => {
             loadPatientFiles()
@@ -2021,10 +2477,45 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
         return () => window.clearTimeout(timeoutId)
     }, [currentStep, loadPatientFiles, patientFilesLoadedFor, patientId])
 
+    // The assessments step offers the participant's WHODAS/CANS/FIM drafts, loaded when it opens.
+    useEffect(() => {
+        if (currentStep !== 8 || assessmentStepLoadedFor === String(patientId || '')) return
+
+        const timeoutId = window.setTimeout(() => {
+            loadAssessmentDrafts()
+        }, 0)
+
+        return () => window.clearTimeout(timeoutId)
+    }, [assessmentStepLoadedFor, currentStep, loadAssessmentDrafts, patientId])
+
+    // While a requested draft is being written, re-read the drafts so the clinician sees it arrive
+    // instead of guessing whether the request did anything.
+    useEffect(() => {
+        if (!assessmentDraftAwaiting || !patientId) return
+
+        let elapsedMs = 0
+        const intervalId = window.setInterval(() => {
+            elapsedMs += SUMMARY_POLL_INTERVAL_MS
+            if (elapsedMs > QUEUE_SUMMARY_WAIT_SECONDS * 1000) {
+                window.clearInterval(intervalId)
+                assessmentDraftAwaitingRef.current = null
+                setAssessmentDraftAwaiting('')
+                setAssessmentDraftNotices((prev) => ({
+                    ...prev,
+                    [assessmentDraftAwaiting]: { tone: 'info', message: 'Still drafting. Reopen this step to pick it up when it lands.' },
+                }))
+                return
+            }
+            loadAssessmentDrafts()
+        }, SUMMARY_POLL_INTERVAL_MS)
+
+        return () => window.clearInterval(intervalId)
+    }, [assessmentDraftAwaiting, loadAssessmentDrafts, patientId])
+
     // The transcripts step lists the participant's stored transcripts, so both the
     // transcript list and the FCA summary state are fetched the first time that step is opened.
     useEffect(() => {
-        if (currentStep !== 9 || transcriptStepLoadedFor === String(patientId || '')) return
+        if (currentStep !== 10 || transcriptStepLoadedFor === String(patientId || '')) return
 
         const timeoutId = window.setTimeout(() => {
             setTranscriptStepLoading(true)
@@ -2079,6 +2570,16 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
         return () => window.clearInterval(intervalId)
     }, [queuePreparationActive])
 
+    // Suggestions already listed as concerns are not repeated as chips in Step 4.
+    const pendingSuggestedConcerns = useMemo(
+        () => pendingConcernSuggestions(suggestedConcerns, formData.concerns),
+        [suggestedConcerns, formData.concerns]
+    )
+    const concernSuggestionKeys = useMemo(
+        () => new Set(suggestedConcerns.map(concernSuggestionKey)),
+        [suggestedConcerns]
+    )
+
     const analysisInterventionJustificationMap = useMemo(() => {
         const map = new Map()
         for (const suggestion of analysisInterventionSuggestions) {
@@ -2126,8 +2627,10 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
                 worker: 'two/src/lib/jobs/fcaReportGeneration.js',
                 mode: promptMode.mode,
                 modeReason: promptMode.reason,
-                systemPromptTemplate: FCA_OPENAI_SYSTEM_PROMPT_TEMPLATE,
-                userPromptTemplate: FCA_OPENAI_USER_PROMPT_TEMPLATE,
+                // Only the voice block is editable; the worker appends the section rules, guardrails
+                // and NDIS reference. Admin -> Reports -> Settings -> Voice shows the composed prompt.
+                voicePromptTemplate: FCA_VOICE_PROMPT_DEFAULT,
+                userMessageTemplate: FCA_USER_PROMPT_TEMPLATE_DEFAULT,
                 referenceGuidance: buildFcaReferenceSourceMetadata(),
                 sectionPlan: buildFcaSectionPlan(formData.reportStyle),
                 reportStyle: resolveFcaReportStyle(formData.reportStyle),
@@ -2136,6 +2639,233 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
             },
         }
     }, [formData, patientId, patientName, queueContext])
+
+    // Reads the practice's report settings without touching state, so the effect, the settings
+    // dialog's onSaved and the front-page preview can share it without definition-order coupling.
+    const fetchReportSettings = useCallback(async () => {
+        const token = await getOrCreateAdminTokenForLocalhost()
+        if (!token) throw new Error('Missing admin session token')
+
+        const response = await fetch(`/api/settings/reports?domain=${encodeURIComponent(queueDomain)}`, {
+            headers: { Authorization: `Bearer ${token}` },
+        })
+        const data = await response.json().catch(() => ({}))
+        if (!response.ok) throw new Error(data?.error || 'Failed to load the prompt setup')
+
+        return data?.settings && typeof data.settings === 'object' ? data.settings : {}
+    }, [queueDomain])
+
+    const fetchPromptSummaryConfig = useCallback(async () => {
+        const settings = await fetchReportSettings()
+        return { promptConfig: fcaPromptConfigFromReportSettings(settings), settings }
+    }, [fetchReportSettings])
+
+    useEffect(() => {
+        // The Current Facts step shows the assessing OT on the report-details pane, so the
+        // practice defaults are loaded there as well as on Review.
+        if (currentStep !== 7 && currentStep !== 11) return undefined
+        let cancelled = false
+
+        async function loadSummary() {
+            try {
+                const { promptConfig, settings } = await fetchPromptSummaryConfig()
+                if (cancelled) return
+                setPromptSummary({ loading: false, error: '', config: promptConfig })
+                setReportSettings(settings)
+            } catch (error) {
+                if (cancelled) return
+                setPromptSummary({ loading: false, error: error?.message || 'Failed to load the prompt setup', config: null })
+            }
+        }
+
+        loadSummary()
+        return () => {
+            cancelled = true
+        }
+    }, [currentStep, fetchPromptSummaryConfig])
+
+    const reloadPromptSummary = useCallback(async () => {
+        try {
+            const { promptConfig, settings } = await fetchPromptSummaryConfig()
+            setPromptSummary({ loading: false, error: '', config: promptConfig })
+            setReportSettings(settings)
+        } catch (error) {
+            setPromptSummary({ loading: false, error: error?.message || 'Failed to load the prompt setup', config: null })
+        }
+    }, [fetchPromptSummaryConfig])
+
+    // The cover details prefill from the practice's report settings once per builder session. A
+    // value already restored from a draft, or typed by the clinician, is never replaced.
+    useEffect(() => {
+        if ((currentStep !== 7 && currentStep !== 11) || !reportSettings || coverDefaultsAppliedRef.current) return
+        coverDefaultsAppliedRef.current = true
+
+        const defaults = resolveFcaCoverDefaults({ reportConfig: reportSettings.config })
+        setFormData((prev) => {
+            const patch = {}
+            if (!String(prev.assessorName || '').trim() && defaults.assessorName) patch.assessorName = defaults.assessorName
+            if (!String(prev.assessorCredentials || '').trim() && defaults.assessorCredentials) patch.assessorCredentials = defaults.assessorCredentials
+            if (!String(prev.reportPurpose || '').trim() && defaults.reportPurpose) patch.reportPurpose = defaults.reportPurpose
+            return Object.keys(patch).length > 0 ? { ...prev, ...patch } : prev
+        })
+    }, [currentStep, reportSettings])
+
+    // Renders the cover and/or the report-details page with this run's values, using the same
+    // template, markdown pipeline and A4 paginator as the finished report.
+    const handlePreviewFrontPages = useCallback(async (mode = 'front-pages') => {
+        setFrontPagesPreviewMode(mode)
+        setFrontPagesPreviewError('')
+        setFrontPagesPreview(null)
+        setFrontPagesPreviewLoading(true)
+
+        try {
+            // Re-read rather than reuse the review step's cache: a practice may have changed its
+            // template or cover defaults since this builder was opened.
+            const settings = await fetchReportSettings()
+            setReportSettings(settings)
+
+            const reportTypes = Array.isArray(settings?.reportTypes) ? settings.reportTypes : []
+            const fcaType = reportTypes.find((item) => String(item?.id || '').trim() === NDIS_FCA_REPORT_TYPE_ID)
+            const templateId = String(fcaType?.templateId || '').trim()
+            if (!templateId) {
+                throw new Error('No report template is linked to the FCA report type yet. Link one under Reports → Settings.')
+            }
+
+            const templates = Array.isArray(settings?.templates) ? settings.templates : []
+            const template = templates.find((item) => String(item?.id || '').trim() === templateId)
+            if (!template) {
+                throw new Error('The linked FCA report template could not be loaded.')
+            }
+
+            const templateContent = decodeBase64Text(template.contentBase64)
+            if (!templateContent.trim()) {
+                throw new Error('The linked FCA report template is empty.')
+            }
+
+            const config = settings?.config && typeof settings.config === 'object' ? settings.config : {}
+            // Apply the practice defaults the way the review step's prefill does, so a preview
+            // opened before the prefill lands still shows the values the worker will use.
+            const coverDefaults = resolveFcaCoverDefaults({ reportConfig: config })
+            const effectiveFormData = {
+                ...formData,
+                assessorName: String(formData.assessorName || '').trim() || coverDefaults.assessorName,
+                assessorCredentials: String(formData.assessorCredentials || '').trim() || coverDefaults.assessorCredentials,
+                reportPurpose: String(formData.reportPurpose || '').trim() || coverDefaults.reportPurpose,
+                // Appointment lines render in the practice's local timezone, read from its admin profile.
+                timeZone: settings?.timeZone || 'Australia/Sydney',
+            }
+            const participantIdentity = buildParticipantIdentityBlock(
+                participantSourceRows,
+                { patient_name: effectiveFormData.participantName },
+                effectiveFormData.participantSources
+            )
+            const markdown = buildFcaFrontPagesPreviewMarkdown({
+                templateContent,
+                patientName,
+                // The worker fills the cover from the participant record, not the editable form
+                // field, so the preview reads the same identity block the queued job carries.
+                ndisNumber: participantIdentity?.ndisNumber || effectiveFormData.ndisNumber,
+                providerDetails: config.providerDetails,
+                reportDate: new Date().toISOString().slice(0, 10),
+                builderFormData: effectiveFormData,
+                reportConfig: config,
+                participantIdentity,
+                practiceName: settings?.practiceName,
+            })
+
+            setFrontPagesPreview({
+                markdown,
+                branding: buildReportBranding({ domain: queueDomain, settings }),
+            })
+        } catch (error) {
+            setFrontPagesPreviewError(error?.message || 'Could not build the page preview')
+        } finally {
+            setFrontPagesPreviewLoading(false)
+        }
+    }, [fetchReportSettings, formData, participantSourceRows, patientName, queueDomain])
+
+    const frontPagesPreviewHtml = useMemo(
+        () => (frontPagesPreview?.markdown ? markdownToReportHtml(frontPagesPreview.markdown) : ''),
+        [frontPagesPreview]
+    )
+
+    const reportContext = formData.fcaReportContext && typeof formData.fcaReportContext === 'object' && !Array.isArray(formData.fcaReportContext)
+        ? formData.fcaReportContext
+        : {}
+    const reportContextChanges = [
+        Boolean(String(reportContext.voiceOverride || '').trim()) ? 'voice' : '',
+        Object.keys(reportContext.sectionNotes || {}).length > 0 ? 'section direction' : '',
+        Object.keys(reportContext.sectionMinWords || {}).length > 0 ? 'word targets' : '',
+        Object.keys(reportContext.extraStems || {}).length > 0 ? 'extra stems' : '',
+        typeof reportContext.includeTableOfContents === 'boolean' ? 'table of contents' : '',
+    ].filter(Boolean)
+
+    /** Edits the report-level context, dropping empty values so "no change" stays the default. */
+    function updateReportContext(mutator) {
+        setFormData((prev) => {
+            const current = prev.fcaReportContext && typeof prev.fcaReportContext === 'object' && !Array.isArray(prev.fcaReportContext)
+                ? prev.fcaReportContext
+                : {}
+            const draft = {
+                voiceOverride: String(current.voiceOverride || ''),
+                sectionNotes: { ...(current.sectionNotes || {}) },
+                sectionMinWords: { ...(current.sectionMinWords || {}) },
+                extraStems: { ...(current.extraStems || {}) },
+                includeTableOfContents: current.includeTableOfContents,
+            }
+
+            mutator(draft)
+
+            const next = {}
+            if (draft.voiceOverride.trim()) next.voiceOverride = draft.voiceOverride
+            const notes = Object.fromEntries(Object.entries(draft.sectionNotes).filter(([, value]) => String(value || '').trim()))
+            if (Object.keys(notes).length > 0) next.sectionNotes = notes
+            const targets = Object.fromEntries(Object.entries(draft.sectionMinWords).filter(([, value]) => Number(value) > 0))
+            if (Object.keys(targets).length > 0) next.sectionMinWords = targets
+            const stems = Object.fromEntries(Object.entries(draft.extraStems)
+                .filter(([, value]) => Array.isArray(value) && value.some((stem) => String(stem?.text || '').trim())))
+            if (Object.keys(stems).length > 0) next.extraStems = stems
+            if (typeof draft.includeTableOfContents === 'boolean'
+                && draft.includeTableOfContents !== (promptSummary.config?.includeTableOfContentsByDefault !== false)) {
+                next.includeTableOfContents = draft.includeTableOfContents
+            }
+
+            return { ...prev, fcaReportContext: Object.keys(next).length > 0 ? next : null }
+        })
+    }
+
+    const promptSummaryLines = useMemo(() => {
+        const config = promptSummary.config || {}
+        const voice = String(config.systemPromptTemplate || '').trim()
+        const sectionMinWords = config.sectionMinWords && typeof config.sectionMinWords === 'object' && !Array.isArray(config.sectionMinWords)
+            ? config.sectionMinWords
+            : {}
+        const manifestSections = config.languageManifest?.sections && typeof config.languageManifest.sections === 'object'
+            ? config.languageManifest.sections
+            : {}
+
+        const targetCount = Object.values(sectionMinWords).filter((words) => Number(words) > 0).length
+        const stemCount = Object.keys(manifestSections).length
+
+        return {
+            voice: Boolean(voice) && voice !== FCA_VOICE_PROMPT_DEFAULT ? 'this practice\'s own voice' : 'the approved default voice',
+            targets: targetCount > 0 ? `${targetCount} section target${targetCount === 1 ? '' : 's'} set by this practice` : 'the style\'s word targets',
+            stems: stemCount > 0 ? `${stemCount} section${stemCount === 1 ? '' : 's'} with this practice\'s own stems` : 'the approved language stems',
+        }
+    }, [promptSummary.config])
+
+    const reportEstimateOptions = useMemo(() => {
+        const tocOverride = formData.fcaReportContext?.includeTableOfContents
+        const coverDefaults = resolveFcaCoverDefaults({ reportConfig: reportSettings?.config })
+        const assessorName = String(formData.assessorName || '').trim() || coverDefaults.assessorName
+        return {
+            includeTableOfContents: typeof tocOverride === 'boolean'
+                ? tocOverride
+                : promptSummary.config?.includeTableOfContentsByDefault !== false,
+            includeSignature: Boolean(assessorName),
+            appendixWordCounts: reportAppendixWordCounts(formData.assessmentSheets),
+        }
+    }, [formData.assessmentSheets, formData.assessorName, formData.fcaReportContext, promptSummary.config, reportSettings])
 
     const queueSummary = useMemo(() => buildFcaQueueSummary({
         patientName,
@@ -2148,7 +2878,8 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
             pendingEvidenceCount: missingEvidenceRows.length,
         },
         fileCount: attachmentFiles.length,
-    }), [attachmentFiles.length, formData, includedTranscriptCount, missingEvidenceRows.length, patientName, transcriptRows])
+        estimateOptions: reportEstimateOptions,
+    }), [attachmentFiles.length, formData, includedTranscriptCount, missingEvidenceRows.length, patientName, reportEstimateOptions, transcriptRows])
 
     const handleNextStep = useCallback(async () => {
         if (savingDraft) return
@@ -2216,6 +2947,31 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
     const handleSaveAndClose = useCallback(async () => {
         if (savingDraft || queuePreparation) return
 
+        if (!String(formData.participantPronouns || '').trim()) {
+            setCurrentFactsError('Participant pronouns are required before the report can be queued. Enter the pronouns to use (for example she/her, he/him or they/them) on the Current Facts step.')
+            setCurrentStep(7)
+            return
+        }
+        setCurrentFactsError('')
+
+        const missingAssessmentChoices = ASSESSMENT_INSTRUMENTS.filter(
+            (item) => !String(formData.assessmentStatuses?.[item.instrument] || '').trim()
+        )
+        const missingCompletedSheets = ASSESSMENT_INSTRUMENTS.filter(
+            (item) => formData.assessmentStatuses?.[item.instrument] === 'completed'
+                && !assessmentSheets.some((sheet) => sheet.instrument === item.instrument && String(sheet.content || '').trim())
+        )
+        if (missingAssessmentChoices.length > 0 || missingCompletedSheets.length > 0) {
+            setPrepareTone('error')
+            setPrepareMessage(
+                missingAssessmentChoices.length > 0
+                    ? 'Review the assessment step and select a status for WHODAS 2.0, CANS and FIM before queueing.'
+                    : 'A completed assessment is marked, but its score sheet is not linked. Link the sheet or change its status before queueing.'
+            )
+            setCurrentStep(8)
+            return
+        }
+
         // Readiness depends on the transcript list, which is normally loaded when the transcript
         // step opens. Queueing straight from Review must not skip the check, so load it first.
         let rows = transcriptRows
@@ -2245,6 +3001,9 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
         await loadTranscriptStep()
     }, [
         loadTranscriptStep,
+        assessmentSheets,
+        formData.assessmentStatuses,
+        formData.participantPronouns,
         patientId,
         proceedWithQueue,
         queuePreparation,
@@ -2294,9 +3053,9 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
     }
 
     return (
-        <div className="w-full h-full flex flex-col bg-gradient-to-br from-blue-50 to-teal-50">
+        <div className="relative w-full h-full flex flex-col bg-gradient-to-br from-blue-50 to-teal-50">
             {/* Header */}
-            <div className="border-b border-gray-200 bg-white/80 backdrop-blur px-6 py-4 shadow-sm">
+            <div className="border-b border-gray-200 bg-white/80 backdrop-blur px-6 py-4 pr-14 shadow-sm">
                 <div className="flex items-center justify-between gap-4">
                     <div className="flex-1">
                         <h1 className="text-2xl font-bold text-gray-900">{step.title}</h1>
@@ -2307,13 +3066,6 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
                             </p>
                         )}
                     </div>
-                    <button
-                        onClick={handleCloseWithSave}
-                        disabled={savingDraft}
-                        className="text-gray-500 hover:text-gray-700 font-medium text-sm disabled:opacity-50 disabled:cursor-not-allowed"
-                    >
-                        ✕ Close
-                    </button>
                 </div>
 
                 {/* Progress Bar */}
@@ -2330,21 +3082,16 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
                 </div>
             </div>
 
+            <ModalCloseButton
+                onClick={handleCloseWithSave}
+                disabled={savingDraft}
+                ariaLabel="Close builder"
+                className="absolute right-3 top-3 z-20"
+            />
+
             {/* Main Content */}
             <div className="flex-1 overflow-auto">
-                <div className="mx-auto max-w-2xl px-6 py-8">
-                    {/* Tips for Kate */}
-                    {currentStep === 0 && (
-                        <div className="mb-8 rounded-lg border border-purple-200 bg-purple-50 px-4 py-3">
-                            <p className="text-xs font-semibold text-purple-900 uppercase tracking-wide mb-2">💜 Tips for You</p>
-                            <ul className="space-y-1 text-sm text-purple-800">
-                                {ADHD_FRIENDLY_TIPS.map((tip, idx) => (
-                                    <li key={idx}>{tip}</li>
-                                ))}
-                            </ul>
-                        </div>
-                    )}
-
+                <div className={`mx-auto px-6 py-8 ${currentStep === 7 ? 'max-w-6xl' : 'max-w-2xl'}`}>
                     {/* Step Content */}
                     {currentStep === 0 && (
                         <div className="space-y-6">
@@ -2398,10 +3145,9 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
                                 </div>
                                 <div>
                                     <label className="block text-sm font-medium text-gray-700 mb-2">Date of Birth</label>
-                                    <input
-                                        type="date"
+                                    <AustralianDateInput
                                         value={formData.dateOfBirth}
-                                        onChange={(e) => handleInputChange('dateOfBirth', e.target.value)}
+                                        onChange={(next) => handleInputChange('dateOfBirth', next)}
                                         className="w-full px-4 py-2 rounded-md border border-gray-300 focus:ring-2 focus:ring-blue-500 focus:border-transparent"
                                     />
                                 </div>
@@ -2493,11 +3239,9 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
                                 <label className="block text-sm font-medium text-gray-700 mb-2">
                                     Background Summary
                                 </label>
-                                <textarea
+                                <SummaryTextarea
                                     value={formData.backgroundSummary}
                                     onChange={(e) => handleInputChange('backgroundSummary', e.target.value)}
-                                    className="w-full px-4 py-3 rounded-md border border-gray-300 focus:ring-2 focus:ring-blue-500 focus:border-transparent font-mono text-sm"
-                                    rows={16}
                                     placeholder="Describe the participant&apos;s background, including relevant history, life context, and key life events that inform their current situation..."
                                 />
                                 <div className="mt-4 grid gap-4 sm:grid-cols-2">
@@ -2534,40 +3278,52 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
                             <div className="rounded-lg border border-gray-200 bg-white p-6 shadow-sm">
                                 <p className="text-sm text-gray-600 mb-4">
                                     Select or describe the participant&apos;s current functional concerns. You can add or remove items as needed.
+                                    Suggestions from the FCA Analyst and clinical notes are already listed below and tagged Suggested — remove any that do not apply.
                                 </p>
-                                {suggestedConcerns.length > 0 && (
+                                {pendingSuggestedConcerns.length > 0 && (
                                     <div className="mb-4 p-3 bg-blue-50 border border-blue-200 rounded">
-                                        <p className="text-xs font-medium text-blue-900 mb-2">💡 Suggested concerns from the FCA Analyst and clinical notes (click to add):</p>
+                                        <p className="text-xs font-medium text-blue-900 mb-2">💡 Suggested from the FCA Analyst and clinical notes (click to add):</p>
                                         <div className="flex flex-wrap gap-2">
-                                            {suggestedConcerns.map((concern) => {
-                                                const isSelected = formData.concerns.includes(concern)
-                                                return (
-                                                    <button
-                                                        key={concern}
-                                                        onClick={() => handleToggleSuggestion('concerns', concern)}
-                                                        className={`text-xs px-2 py-1 rounded transition-colors ${isSelected
-                                                            ? 'bg-blue-600 text-white font-medium'
-                                                            : 'bg-blue-100 text-blue-800 hover:bg-blue-200'
-                                                            }`}
-                                                    >
-                                                        {concern} {isSelected ? '✓' : ''}
-                                                    </button>
-                                                )
-                                            })}
+                                            {pendingSuggestedConcerns.map((concern) => (
+                                                <button
+                                                    key={concern}
+                                                    onClick={() => handleToggleSuggestion('concerns', concern)}
+                                                    className="text-xs px-2 py-1 rounded transition-colors bg-blue-100 text-blue-800 hover:bg-blue-200"
+                                                >
+                                                    {concern}
+                                                </button>
+                                            ))}
                                         </div>
                                     </div>
                                 )}
                                 <div className="space-y-3">
                                     {formData.concerns.map((concern, idx) => (
-                                        <div key={idx} className="flex gap-2">
+                                        <div key={idx} className="flex items-center gap-2">
                                             <input
                                                 type="text"
                                                 value={concern}
                                                 onChange={(e) => handleArrayChange('concerns', idx, e.target.value)}
-                                                className="flex-1 px-4 py-2 rounded-md border border-gray-300 focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                                                className="min-w-0 flex-1 px-4 py-2 rounded-md border border-gray-300 focus:ring-2 focus:ring-blue-500 focus:border-transparent"
                                                 placeholder={suggestedConcerns[idx] || COMMON_CONCERNS[idx] || 'Enter a concern'}
                                                 list={`concerns-list-${idx}`}
                                             />
+                                            {concernSuggestionKeys.has(concernSuggestionKey(concern)) && (
+                                                <span
+                                                    className="shrink-0 whitespace-nowrap rounded bg-blue-100 px-2 py-1 text-[11px] font-medium text-blue-800"
+                                                    title="Suggested by the FCA Analyst and clinical notes. Editing this wording removes the tag."
+                                                >
+                                                    Suggested
+                                                </span>
+                                            )}
+                                            <button
+                                                type="button"
+                                                onClick={() => handleRemoveArrayItem('concerns', idx)}
+                                                className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-lg leading-none text-gray-400 hover:bg-gray-100 hover:text-gray-700"
+                                                aria-label={`Remove ${concern || 'this concern'}`}
+                                                title="Remove"
+                                            >
+                                                ×
+                                            </button>
                                             <datalist id={`concerns-list-${idx}`}>
                                                 {[...new Set([...suggestedConcerns, ...COMMON_CONCERNS])].map((item) => (
                                                     <option key={item} value={item} />
@@ -2597,11 +3353,9 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
                                 <label className="block text-sm font-medium text-gray-700 mb-2">
                                     Diagnosis Summary
                                 </label>
-                                <textarea
+                                <SummaryTextarea
                                     value={formData.diagnosisSummary}
                                     onChange={(e) => handleInputChange('diagnosisSummary', e.target.value)}
-                                    className="w-full px-4 py-3 rounded-md border border-gray-300 focus:ring-2 focus:ring-blue-500 focus:border-transparent font-mono text-sm"
-                                    rows={16}
                                     placeholder="Describe the participant's diagnosis, medical history, and how their condition affects their daily functioning and NDIS support needs..."
                                 />
                                 <p className="mt-2 text-xs text-gray-500">
@@ -2617,7 +3371,8 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
                                 The FCA Analyst and clinical notes identify interventions and supports in two
                                 categories: supports already <strong>addressed</strong>, and new or increased
                                 supports being <strong>recommended</strong>. Both feed into the report as their
-                                own section.
+                                own section. Suggestions from them are already listed below and tagged
+                                Suggested — edit or remove any that do not apply.
                             </p>
                             <InterventionCategoryEditor
                                 field="currentInterventions"
@@ -2630,6 +3385,7 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
                                 accent="sky"
                                 onArrayChange={handleArrayChange}
                                 onAddItem={handleAddArrayItem}
+                                onRemoveItem={handleRemoveArrayItem}
                                 onToggleSuggestion={handleToggleSuggestion}
                                 onShowJustification={setInterventionInfoSuggestion}
                             />
@@ -2644,6 +3400,7 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
                                 accent="emerald"
                                 onArrayChange={handleArrayChange}
                                 onAddItem={handleAddArrayItem}
+                                onRemoveItem={handleRemoveArrayItem}
                                 onToggleSuggestion={handleToggleSuggestion}
                                 onShowJustification={setInterventionInfoSuggestion}
                             />
@@ -2662,13 +3419,10 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
                                     >
                                         <div className="flex items-center justify-between border-b border-gray-200 px-4 py-3">
                                             <span className="text-sm font-semibold text-gray-900">{interventionInfoSuggestion.intervention}</span>
-                                            <button
-                                                type="button"
+                                            <ModalCloseButton
                                                 onClick={() => setInterventionInfoSuggestion(null)}
-                                                className="rounded-md border border-gray-300 px-2 py-1 text-xs font-medium text-gray-600 hover:bg-gray-50"
-                                            >
-                                                Close
-                                            </button>
+                                                ariaLabel="Close intervention justification"
+                                            />
                                         </div>
                                         <div className="p-4">
                                             <p className="text-sm text-gray-700">{interventionInfoSuggestion.justification}</p>
@@ -2718,42 +3472,559 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
                     )}
 
                     {currentStep === 7 && (
-                        <div className="space-y-6">
-                            <ParticipantSourcesPanel
-                                rows={participantSourceRowsForStep(8)}
-                                selection={formData.participantSources}
-                                onToggle={handleParticipantSourceToggle}
-                            />
+                        <div className="grid items-start gap-6 lg:grid-cols-2">
                             <div className="rounded-lg border border-gray-200 bg-white p-6 shadow-sm">
-                                <h2 className="text-lg font-semibold text-gray-900 mb-4">Report Focus</h2>
-                                <p className="text-gray-700 mb-4">
-                                    The participant&apos;s notes and consultation summaries already form this report&apos;s
-                                    evidence, so there is no need to repeat them here. Supporting files are reviewed in the next step.
-                                    Use this box only to steer emphasis — for example when
-                                    new funding becomes available, or to prioritise particular supports. It directs wording and priority; it is
-                                    not evidence, and nothing is added to the report that the record does not already support.
+                                <h3 className="text-sm font-semibold text-gray-900">Current facts and request</h3>
+                                <p className="mt-1 text-xs text-gray-600">
+                                    These clinician-confirmed facts become the canonical record used by every report section.
                                 </p>
-                                <div className="rounded-lg border border-gray-200 bg-white p-6 shadow-sm">
-                                    <label className="block text-sm font-medium text-gray-700 mb-2">
-                                        Steering notes (emphasis only)
-                                    </label>
-                                    <textarea
-                                        value={formData.additionalNotes}
-                                        onChange={(e) => handleInputChange('additionalNotes', e.target.value)}
-                                        className="w-full px-4 py-3 rounded-md border border-gray-300 focus:ring-2 focus:ring-blue-500 focus:border-transparent font-mono text-sm"
-                                        rows={6}
-                                        placeholder="e.g. New funding is available this plan period — emphasise assistive technology and home modification needs, and quantify the support hours each recommendation implies."
-                                    />
-                                    <p className="mt-2 text-xs text-gray-500">
-                                        Not reproduced in the report. Where the evidence does not support a steer, the report says so rather than
-                                        asserting it.
+                                {currentFactsError && (
+                                    <p className="mt-3 rounded-md border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">
+                                        {currentFactsError}
                                     </p>
+                                )}
+
+                                <div className="mt-4 grid gap-3 md:grid-cols-2">
+                                    <label className="block">
+                                        <span className="text-xs font-medium text-gray-700">
+                                            Participant pronouns <span className="text-rose-600" aria-hidden="true">*</span>
+                                        </span>
+                                        <input
+                                            value={formData.participantPronouns}
+                                            onChange={(event) => handleInputChange('participantPronouns', event.target.value)}
+                                            className="mt-1 w-full rounded-md border border-gray-300 px-3 py-2 text-sm"
+                                            placeholder="e.g. she/her, he/him, they/them"
+                                            required
+                                        />
+                                        <span className="mt-1 block text-[11px] text-gray-500">
+                                            Required before queueing. Enter the pronouns to use consistently throughout the report.
+                                        </span>
+                                    </label>
+                                    <label className="block md:col-span-2">
+                                        <span className="text-xs font-medium text-gray-700">Current hospital / rehab status</span>
+                                        <input
+                                            value={formData.currentHospitalStatus}
+                                            onChange={(event) => handleInputChange('currentHospitalStatus', event.target.value)}
+                                            className="mt-1 w-full rounded-md border border-gray-300 px-3 py-2 text-sm"
+                                            placeholder="Include relevant dates and current status"
+                                        />
+                                    </label>
+                                    {[
+                                        ['feedingAssistance', 'Feeding assistance'],
+                                        ['communicationStatus', 'Communication / access method'],
+                                        ['transferAssistance', 'Transfer assistance'],
+                                        ['bedAndPositioning', 'Bed and positioning'],
+                                        ['equipmentStatus', 'Current equipment status'],
+                                        ['homeModificationStatus', 'Home modifications / quotes'],
+                                        ['fallsHistory', 'Falls history and count'],
+                                    ].map(([key, label]) => (
+                                        <label key={key} className="block">
+                                            <span className="text-xs font-medium text-gray-700">{label}</span>
+                                            <textarea
+                                                rows={2}
+                                                value={formData[key]}
+                                                onChange={(event) => handleInputChange(key, event.target.value)}
+                                                className="mt-1 w-full rounded-md border border-gray-300 px-3 py-2 text-sm"
+                                            />
+                                        </label>
+                                    ))}
+                                </div>
+
+                                <div className="mt-4 rounded-md border border-teal-200 bg-teal-50 p-3">
+                                    <p className="text-xs font-semibold text-teal-900">Funding request</p>
+                                    {(Array.isArray(formData.fundingRequests) ? formData.fundingRequests : []).map((request, index) => (
+                                        <div key={`funding-request-${index}`} className="mt-2 grid gap-2 md:grid-cols-2">
+                                            <label className="block">
+                                                <span className="text-[11px] font-medium text-teal-900">Support requested</span>
+                                                <input
+                                                    value={request.support}
+                                                    onChange={(event) => {
+                                                        const requests = [...formData.fundingRequests]
+                                                        requests[index] = { ...requests[index], support: event.target.value }
+                                                        handleInputChange('fundingRequests', requests)
+                                                    }}
+                                                    className="mt-1 w-full rounded-md border border-teal-200 px-2 py-1.5 text-sm"
+                                                />
+                                            </label>
+                                            <label className="block">
+                                                <span className="text-[11px] font-medium text-teal-900">Current schedule</span>
+                                                <input
+                                                    value={request.currentSchedule}
+                                                    onChange={(event) => {
+                                                        const requests = [...formData.fundingRequests]
+                                                        requests[index] = { ...requests[index], currentSchedule: event.target.value }
+                                                        handleInputChange('fundingRequests', requests)
+                                                    }}
+                                                    className="mt-1 w-full rounded-md border border-teal-200 px-2 py-1.5 text-sm"
+                                                />
+                                            </label>
+                                            <label className="block">
+                                                <span className="text-[11px] font-medium text-teal-900">Requested schedule</span>
+                                                <input
+                                                    value={request.requestedSchedule}
+                                                    onChange={(event) => {
+                                                        const requests = [...formData.fundingRequests]
+                                                        requests[index] = { ...requests[index], requestedSchedule: event.target.value }
+                                                        handleInputChange('fundingRequests', requests)
+                                                    }}
+                                                    className="mt-1 w-full rounded-md border border-teal-200 px-2 py-1.5 text-sm"
+                                                />
+                                            </label>
+                                            <label className="block">
+                                                <span className="text-[11px] font-medium text-teal-900">Rationale</span>
+                                                <input
+                                                    value={request.rationale}
+                                                    onChange={(event) => {
+                                                        const requests = [...formData.fundingRequests]
+                                                        requests[index] = { ...requests[index], rationale: event.target.value }
+                                                        handleInputChange('fundingRequests', requests)
+                                                    }}
+                                                    className="mt-1 w-full rounded-md border border-teal-200 px-2 py-1.5 text-sm"
+                                                />
+                                            </label>
+                                        </div>
+                                    ))}
+                                    <button
+                                        type="button"
+                                        onClick={() => handleInputChange('fundingRequests', [
+                                            ...(formData.fundingRequests || []),
+                                            { support: '', currentSchedule: '', requestedSchedule: '', rationale: '' },
+                                        ])}
+                                        className="mt-2 rounded-md border border-teal-300 bg-white px-2.5 py-1.5 text-xs font-medium text-teal-800"
+                                    >
+                                        Add another request
+                                    </button>
+                                    <p className="mt-2 text-[11px] text-teal-800">
+                                        The generated wording can also be edited manually in the report editor after generation.
+                                    </p>
+                                </div>
+                            </div>
+
+                            <div className="rounded-lg border border-gray-200 bg-white p-6 shadow-sm">
+                                <div>
+                                    <h3 className="text-sm font-semibold text-gray-900">Report details</h3>
+                                    <p className="mt-1 text-xs text-gray-600">
+                                        The critical participant and assessment details printed on page two of the report.
+                                    </p>
+                                </div>
+
+                                <div className="mt-4 grid gap-3 md:grid-cols-2">
+                                    <label className="block">
+                                        <span className="text-xs font-medium text-gray-700">Participant</span>
+                                        <input
+                                            value={formData.participantName}
+                                            onChange={(event) => handleInputChange('participantName', event.target.value)}
+                                            className="mt-1 w-full rounded-md border border-gray-300 px-3 py-2 text-sm"
+                                            placeholder="First and Last Name"
+                                        />
+                                    </label>
+                                    <label className="block">
+                                        <span className="text-xs font-medium text-gray-700">NDIS participant number</span>
+                                        <input
+                                            value={formData.ndisNumber}
+                                            onChange={(event) => handleInputChange('ndisNumber', event.target.value)}
+                                            className="mt-1 w-full rounded-md border border-gray-300 px-3 py-2 text-sm"
+                                            placeholder="e.g., 123456789"
+                                        />
+                                    </label>
+                                    <label className="block">
+                                        <span className="text-xs font-medium text-gray-700">Date of birth</span>
+                                        <AustralianDateInput
+                                            value={formData.dateOfBirth}
+                                            onChange={(next) => handleInputChange('dateOfBirth', next)}
+                                            className="mt-1 w-full rounded-md border border-gray-300 px-3 py-2 text-sm"
+                                        />
+                                    </label>
+                                    <label className="block">
+                                        <span className="text-xs font-medium text-gray-700">Address</span>
+                                        <input
+                                            value={formData.address}
+                                            onChange={(event) => handleInputChange('address', event.target.value)}
+                                            className="mt-1 w-full rounded-md border border-gray-300 px-3 py-2 text-sm"
+                                            placeholder="Street address"
+                                        />
+                                    </label>
+                                    {[
+                                        ['diagnosisSummary', 'Primary disability', "Describe the participant's primary disability and diagnosis"],
+                                        ['secondaryDisability', 'Secondary disability', 'Secondary disability or condition, if any'],
+                                        ['currentNdisPlan', 'Current NDIS plan', 'e.g. plan dates, goals and funding categories'],
+                                        ['currentSupportSchedule', 'Currently funded core supports', 'e.g. 6 hours/day: 4 hours morning + 2 hours afternoon'],
+                                        ['supportRequested', 'Support requested', 'Defaults to the funding request on the left when left blank'],
+                                        ['informalSupport', 'Informal support', 'e.g. who provides informal care and what they do'],
+                                    ].map(([key, label, placeholder]) => (
+                                        <label key={key} className="block md:col-span-2">
+                                            <span className="text-xs font-medium text-gray-700">{label}</span>
+                                            <textarea
+                                                rows={2}
+                                                value={formData[key] || ''}
+                                                onChange={(event) => handleInputChange(key, event.target.value)}
+                                                className="mt-1 w-full rounded-md border border-gray-300 px-3 py-2 text-sm"
+                                                placeholder={placeholder}
+                                            />
+                                        </label>
+                                    ))}
+                                    <label className="block">
+                                        <span className="text-xs font-medium text-gray-700">Plan management</span>
+                                        <input
+                                            value={formData.planManagement || ''}
+                                            onChange={(event) => handleInputChange('planManagement', event.target.value)}
+                                            className="mt-1 w-full rounded-md border border-gray-300 px-3 py-2 text-sm"
+                                            placeholder="e.g. Self-managed, Plan-managed or NDIA-managed"
+                                        />
+                                    </label>
+                                    <label className="block">
+                                        <span className="text-xs font-medium text-gray-700">Support coordinator</span>
+                                        <input
+                                            value={formData.supportCoordinator}
+                                            onChange={(event) => handleInputChange('supportCoordinator', event.target.value)}
+                                            className="mt-1 w-full rounded-md border border-gray-300 px-3 py-2 text-sm"
+                                            placeholder="e.g. Yes / No or coordinator details"
+                                        />
+                                    </label>
+                                    <label className="block md:col-span-2">
+                                        <span className="text-xs font-medium text-gray-700">Assessing Occupational Therapist</span>
+                                        <input
+                                            value={formData.assessorName || ''}
+                                            onChange={(event) => handleInputChange('assessorName', event.target.value)}
+                                            className="mt-1 w-full rounded-md border border-gray-300 px-3 py-2 text-sm"
+                                            placeholder="e.g. Kate O'Callaghan"
+                                        />
+                                        <input
+                                            value={formData.assessorCredentials || ''}
+                                            onChange={(event) => handleInputChange('assessorCredentials', event.target.value)}
+                                            className="mt-1 w-full rounded-md border border-gray-300 px-3 py-2 text-sm"
+                                            placeholder="Credentials, e.g. Occupational Therapist · AHPRA registered"
+                                        />
+                                    </label>
+                                    <div className="block md:col-span-2">
+                                        <span className="text-xs font-medium text-gray-700">Assessment dates</span>
+                                        <div className="mt-1 max-h-40 overflow-y-auto rounded-md border border-gray-200 bg-gray-50 px-3 py-2 text-xs text-gray-700 [&_li]:mb-1 [&_ul]:list-disc [&_ul]:pl-4">
+                                            {formData.appointmentHistory ? (
+                                                <div
+                                                    dangerouslySetInnerHTML={{
+                                                        __html: formatAppointmentHistoryLines(formData.appointmentHistory, {
+                                                            timeZone: reportSettings?.timeZone || 'Australia/Sydney',
+                                                        }),
+                                                    }}
+                                                />
+                                            ) : (
+                                                <p className="text-gray-500">No appointments recorded yet.</p>
+                                            )}
+                                        </div>
+                                    </div>
+                                </div>
+
+                                <div className="mt-5 flex justify-end border-t border-gray-200 pt-4">
+                                    <button
+                                        type="button"
+                                        onClick={() => handlePreviewFrontPages('details')}
+                                        disabled={frontPagesPreviewLoading}
+                                        className="rounded-md border border-teal-300 bg-white px-3 py-1.5 text-xs font-medium text-teal-800 hover:bg-teal-50 disabled:cursor-not-allowed disabled:opacity-60"
+                                    >
+                                        Preview
+                                    </button>
                                 </div>
                             </div>
                         </div>
                     )}
 
                     {currentStep === 8 && (
+                        <div className="space-y-6">
+                            <div className="rounded-lg border border-gray-200 bg-white p-6 shadow-sm">
+                                <h3 className="text-sm font-semibold text-gray-900">Standardised assessments</h3>
+                                <p className="mt-1 max-w-2xl text-xs text-gray-600">
+                                    Link the score sheet for each assessment. Anything the participant already has a draft
+                                    for is linked automatically — use Change to choose a different sheet. A linked sheet is
+                                    quoted in the sections that interpret measures and in the executive summary, and
+                                    reproduced unedited in the report&apos;s appendix.
+                                </p>
+
+                                {!patientId && (
+                                    <p className="mt-3 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+                                        This report is not linked to a stored participant yet, so drafts, files and uploads are unavailable.
+                                    </p>
+                                )}
+                                {assessmentSheetsError && (
+                                    <p className="mt-3 rounded-md border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800">{assessmentSheetsError}</p>
+                                )}
+
+                                <div className="mt-4 space-y-3">
+                                    {ASSESSMENT_INSTRUMENTS.map((item) => {
+                                        const linked = sheetForInstrument(item.instrument)
+                                        const drafts = assessmentDrafts.filter((draft) => String(draft?.summaryStyle || '') === item.summaryStyle)
+                                        const busy = assessmentSheetBusy === item.instrument
+                                        const changing = assessmentChangeFor === item.instrument
+                                        const status = String(formData.assessmentStatuses?.[item.instrument] || '')
+
+                                        return (
+                                            <div key={item.key} className="rounded-md border border-gray-200 bg-gray-50 px-3 py-3">
+                                                <div className="flex flex-wrap items-start justify-between gap-2">
+                                                    <div>
+                                                        <p className="text-base font-semibold text-gray-900">{item.instrument}</p>
+                                                        <p className="mt-0.5 text-sm text-gray-600">{item.hint}</p>
+                                                    </div>
+                                                    {linked && (
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => {
+                                                                setAssessmentChangeFor('')
+                                                                setAssessmentSheet(item.instrument, null)
+                                                            }}
+                                                            className="rounded-md border border-gray-300 bg-white px-3 py-1.5 text-sm font-medium text-gray-700 hover:bg-gray-50"
+                                                        >
+                                                            Remove
+                                                        </button>
+                                                    )}
+                                                </div>
+
+                                                {linked && (
+                                                    <div className="mt-2">
+                                                        <p className="text-sm text-gray-700">Linked: {linked.source || 'score sheet'}</p>
+                                                        <div className="mt-1 flex flex-wrap items-center gap-3">
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => setAssessmentSheetPreview({
+                                                                    instrument: item.instrument,
+                                                                    source: linked.source,
+                                                                    content: linked.content,
+                                                                })}
+                                                                className="text-sm font-medium text-blue-700 hover:underline"
+                                                            >
+                                                                Read the score sheet
+                                                            </button>
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => setAssessmentChangeFor(changing ? '' : item.instrument)}
+                                                                className="text-sm font-medium text-blue-700 hover:underline"
+                                                            >
+                                                                {changing ? 'Keep the current sheet' : 'Change'}
+                                                            </button>
+                                                        </div>
+                                                        {linked.auto && !changing && (
+                                                            <p className="mt-1 text-xs text-gray-500">
+                                                                Linked automatically from the latest draft. Choose Change to use a different sheet.
+                                                            </p>
+                                                        )}
+                                                    </div>
+                                                )}
+                                                {(!linked || changing) && (
+                                                    <div className="mt-2 space-y-2">
+                                                        {drafts.length === 0 && (
+                                                            <p className="text-sm text-gray-600">No assessment from the {assessmentDraftAuthor(item)} for this participant yet.</p>
+                                                        )}
+
+                                                        {drafts.length === 1 && (
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => linkAssessmentDraft(item, drafts[0])}
+                                                                className="block w-full rounded-md border border-blue-300 bg-blue-50 px-3 py-2 text-left hover:bg-blue-100"
+                                                            >
+                                                                <span className="block text-sm font-medium text-blue-700">
+                                                                    {changing
+                                                                        ? `Replace with the assessment from the ${assessmentDraftAuthor(item)}`
+                                                                        : `Use the assessment from the ${assessmentDraftAuthor(item)}`}
+                                                                </span>
+                                                                <span className="mt-0.5 block truncate text-xs font-normal text-blue-700/80">
+                                                                    {[describeAssessmentDraftTime(drafts[0]), describeAssessmentDraftGist(drafts[0])].filter(Boolean).join(' · ')}
+                                                                </span>
+                                                            </button>
+                                                        )}
+
+                                                        {/* More than one draft: a picker rather than a stack of buttons, which
+                                                            grows unbounded when a participant is summarised repeatedly. */}
+                                                        {drafts.length > 1 && (
+                                                            <select
+                                                                value=""
+                                                                disabled={busy}
+                                                                aria-label={`Choose an assessment from the ${assessmentDraftAuthor(item)} to link`}
+                                                                onChange={(event) => {
+                                                                    const index = Number(event.target.value)
+                                                                    event.target.value = ''
+                                                                    if (Number.isInteger(index) && drafts[index]) linkAssessmentDraft(item, drafts[index])
+                                                                }}
+                                                                className="w-full min-w-0 rounded-md border border-blue-300 bg-blue-50 px-3 py-2 text-sm font-medium text-blue-700 disabled:opacity-60"
+                                                            >
+                                                                <option value="">
+                                                                    {`Choose an assessment from the ${assessmentDraftAuthor(item)} (${drafts.length} available)`}
+                                                                </option>
+                                                                {drafts.map((draft, index) => {
+                                                                    const timeLabel = describeAssessmentDraftTime(draft) || 'Undated draft'
+                                                                    const gist = describeAssessmentDraftGist(draft, 70)
+                                                                    return (
+                                                                        <option key={draft?.id ?? index} value={String(index)}>
+                                                                            {gist ? `${timeLabel} · ${gist}` : timeLabel}
+                                                                        </option>
+                                                                    )
+                                                                })}
+                                                            </select>
+                                                        )}
+
+                                                        <div className="flex flex-wrap items-center gap-2">
+                                                            <select
+                                                                value=""
+                                                                disabled={!patientId || busy || patientFiles.length === 0}
+                                                                onChange={(event) => {
+                                                                    const fileId = event.target.value
+                                                                    event.target.value = ''
+                                                                    if (fileId) linkAssessmentFile(item.instrument, fileId)
+                                                                }}
+                                                                className="min-w-0 flex-1 rounded-md border border-gray-300 bg-white px-3 py-2 text-sm disabled:opacity-60"
+                                                            >
+                                                                <option value="">
+                                                                    {patientFilesLoading ? 'Loading files...' : 'Link a score sheet from the participant\'s files'}
+                                                                </option>
+                                                                {patientFiles.map((file) => (
+                                                                    <option key={file.id} value={file.id}>{file.file_name || `File ${file.id}`}</option>
+                                                                ))}
+                                                            </select>
+
+                                                            <label
+                                                                className={`inline-flex shrink-0 items-center gap-2 rounded-md border px-3 py-2 text-sm font-medium ${busy || !patientId
+                                                                    ? 'cursor-not-allowed border-gray-200 bg-gray-100 text-gray-400'
+                                                                    : 'cursor-pointer border-gray-300 bg-white text-gray-700 hover:bg-gray-50'
+                                                                    }`}
+                                                            >
+                                                                {busy ? 'Reading...' : 'Upload'}
+                                                                <input
+                                                                    type="file"
+                                                                    className="hidden"
+                                                                    disabled={busy || !patientId}
+                                                                    onChange={(event) => {
+                                                                        const file = event.target.files?.[0]
+                                                                        event.target.value = ''
+                                                                        if (file) uploadAssessmentSheet(item.instrument, file)
+                                                                    }}
+                                                                />
+                                                            </label>
+                                                        </div>
+
+                                                        {/* Drafts are queued when a transcript completes, so a participant whose
+                                                            transcript predates the agent being switched on has no draft to link.
+                                                            This asks the agent to run again from the builder. */}
+                                                        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-gray-200 pt-2">
+                                                            <p className="text-sm text-gray-600">
+                                                                {drafts.length > 0
+                                                                    ? `Ask for a newer assessment from the latest transcript.`
+                                                                    : `Ask the ${assessmentDraftAuthor(item)} to draft one from the latest transcript.`}
+                                                            </p>
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => requestAssessmentDraft(item)}
+                                                                disabled={!patientId || assessmentDraftBusy === item.instrument || assessmentDraftAwaiting === item.instrument}
+                                                                className="shrink-0 rounded-md border border-gray-300 bg-white px-3 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-60"
+                                                            >
+                                                                {assessmentDraftBusy === item.instrument
+                                                                    ? 'Asking...'
+                                                                    : assessmentDraftAwaiting === item.instrument
+                                                                        ? 'Drafting...'
+                                                                        : `Ask the ${assessmentDraftAuthor(item)}`}
+                                                            </button>
+                                                        </div>
+
+                                                        {/* No template linked anywhere yet: choose one for the practice, or
+                                                            accept the generic structure, before a draft is spent. */}
+                                                        {assessmentTemplatePrompt?.instrument === item.instrument && (
+                                                            <div className="space-y-2 rounded-md border border-amber-200 bg-amber-50 px-2.5 py-2">
+                                                                <p className="text-sm text-amber-900">{assessmentTemplatePrompt.message}</p>
+                                                                {assessmentTemplatePrompt.templates.length > 0 ? (
+                                                                    <select
+                                                                        value={assessmentTemplateChoice}
+                                                                        onChange={(event) => setAssessmentTemplateChoice(event.target.value)}
+                                                                        aria-label={`Template for the ${assessmentDraftAuthor(item)}`}
+                                                                        className="w-full min-w-0 rounded-md border border-amber-300 bg-white px-3 py-2 text-sm"
+                                                                    >
+                                                                        <option value="">Select a template from the practice library</option>
+                                                                        {assessmentTemplatePrompt.templates.map((template) => (
+                                                                            <option key={template.id} value={template.id}>{template.name}</option>
+                                                                        ))}
+                                                                    </select>
+                                                                ) : (
+                                                                    <p className="text-sm text-amber-900">
+                                                                        This practice&rsquo;s Template Library has no templates yet. Add one in Report Settings, or draft without a template.
+                                                                    </p>
+                                                                )}
+                                                                <div className="flex flex-wrap items-center gap-2">
+                                                                    <button
+                                                                        type="button"
+                                                                        disabled={!assessmentTemplateChoice || assessmentDraftBusy === item.instrument}
+                                                                        onClick={() => requestAssessmentDraft(item, { templateId: assessmentTemplateChoice })}
+                                                                        className="rounded-md border border-amber-400 bg-white px-3 py-2 text-sm font-medium text-amber-900 hover:bg-amber-100 disabled:cursor-not-allowed disabled:opacity-60"
+                                                                    >
+                                                                        Use this template for every participant
+                                                                    </button>
+                                                                    <button
+                                                                        type="button"
+                                                                        disabled={assessmentDraftBusy === item.instrument}
+                                                                        onClick={() => requestAssessmentDraft(item, { withoutTemplate: true })}
+                                                                        className="rounded-md px-3 py-2 text-sm font-medium text-amber-900 underline-offset-2 hover:underline disabled:opacity-60"
+                                                                    >
+                                                                        Draft without a template
+                                                                    </button>
+                                                                    <button
+                                                                        type="button"
+                                                                        onClick={() => setAssessmentTemplatePrompt(null)}
+                                                                        className="rounded-md px-3 py-2 text-sm text-gray-600 hover:text-gray-900"
+                                                                    >
+                                                                        Cancel
+                                                                    </button>
+                                                                </div>
+                                                            </div>
+                                                        )}
+
+                                                        {assessmentDraftNotices[item.instrument] && (
+                                                            <p className={`rounded-md border px-3 py-2 text-sm ${assessmentDraftNotices[item.instrument].tone === 'error'
+                                                                ? 'border-rose-200 bg-rose-50 text-rose-800'
+                                                                : assessmentDraftNotices[item.instrument].tone === 'success'
+                                                                    ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                                                                    : 'border-blue-200 bg-blue-50 text-blue-800'
+                                                                }`}>
+                                                                {assessmentDraftNotices[item.instrument].message}
+                                                            </p>
+                                                        )}
+                                                    </div>
+                                                )}
+
+                                                <label className="mt-3 block border-t border-gray-200 pt-3">
+                                                    <span className="text-sm font-semibold text-gray-700">Status in this report</span>
+                                                    <select
+                                                        value={status}
+                                                        onChange={(event) => {
+                                                            const nextStatus = event.target.value
+                                                            setFormData((prev) => ({
+                                                                ...prev,
+                                                                assessmentStatuses: {
+                                                                    ...(prev.assessmentStatuses || {}),
+                                                                    [item.instrument]: nextStatus,
+                                                                },
+                                                            }))
+                                                        }}
+                                                        className="mt-1 w-full rounded-md border border-gray-300 bg-white px-3 py-2 text-sm"
+                                                    >
+                                                        <option value="">Choose after reviewing the evidence</option>
+                                                        <option value="completed">Completed for this report</option>
+                                                        <option value="not-completed">Not completed</option>
+                                                        <option value="unavailable">Completed elsewhere / unavailable</option>
+                                                    </select>
+                                                    <span className="mt-1 block text-xs text-gray-600">
+                                                        {linked
+                                                            ? 'A score sheet is linked. Confirm that it should be used for this report.'
+                                                            : 'Link a score sheet above if completed, or select why no sheet is included.'}
+                                                    </span>
+                                                </label>
+                                                {status === 'completed' && !linked && (
+                                                    <p className="mt-1 text-sm text-amber-700">
+                                                        Link or upload the completed score sheet before queueing.
+                                                    </p>
+                                                )}
+                                            </div>
+                                        )
+                                    })}
+                                </div>
+                            </div>
+                        </div>
+                    )}
+
+                    {currentStep === 9 && (
                         <div className="space-y-6">
                             <div className="rounded-lg border border-gray-200 bg-white p-6 shadow-sm">
                                 <div className="flex flex-wrap items-start justify-between gap-3">
@@ -2911,7 +4182,7 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
                         </div>
                     )}
 
-                    {currentStep === 9 && (
+                    {currentStep === 10 && (
                         <div className="space-y-6">
                             <div className="rounded-lg border border-gray-200 bg-white p-6 shadow-sm">
                                 <h2 className="text-lg font-semibold text-gray-900 mb-2">Transcripts &amp; Summaries</h2>
@@ -3087,7 +4358,7 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
                         </div>
                     )}
 
-                    {currentStep === 10 && (
+                    {currentStep === 11 && (
                         <div className="space-y-6">
                             <div className="rounded-lg border border-gray-200 bg-white p-6 shadow-sm">
                                 <h3 className="text-sm font-semibold text-gray-900">Report style</h3>
@@ -3098,7 +4369,7 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
                                 <div className="mt-3 grid gap-3 sm:grid-cols-2">
                                     {FCA_REPORT_STYLES.map((style) => {
                                         const selected = resolveFcaReportStyle(formData.reportStyle).id === style.id
-                                        const estimate = estimateFcaReportLength(style.id)
+                                        const estimate = estimateFcaReportLength(style.id, reportEstimateOptions)
                                         return (
                                             <button
                                                 key={style.id}
@@ -3124,6 +4395,129 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
                             </div>
 
                             <div className="rounded-lg border border-gray-200 bg-white p-6 shadow-sm">
+                                <div>
+                                    <h3 className="text-sm font-semibold text-gray-900">Language and prompt</h3>
+                                    <p className="mt-1 max-w-2xl text-xs text-gray-600">
+                                        How this practice&rsquo;s report writer is told to write, and anything set for this report on top of it.
+                                    </p>
+                                </div>
+
+                                {promptSummary.loading && (
+                                    <p className="mt-3 text-xs text-gray-500">Loading this practice&rsquo;s prompt...</p>
+                                )}
+                                {promptSummary.error && (
+                                    <p className="mt-3 text-xs text-rose-700">{promptSummary.error}</p>
+                                )}
+                                {!promptSummary.loading && !promptSummary.error && promptSummary.config && (
+                                    <dl className="mt-3 grid gap-x-4 gap-y-1 text-xs text-gray-700 sm:grid-cols-[7rem_1fr]">
+                                        <dt className="text-gray-500">Voice</dt>
+                                        <dd>{promptSummaryLines.voice}</dd>
+                                        <dt className="text-gray-500">Word targets</dt>
+                                        <dd>{promptSummaryLines.targets}</dd>
+                                        <dt className="text-gray-500">Language stems</dt>
+                                        <dd>{promptSummaryLines.stems}</dd>
+                                    </dl>
+                                )}
+                                <div className="mt-3 space-y-2 border-t border-gray-200 pt-3">
+                                    <div className="flex flex-wrap items-center justify-between gap-2">
+                                        <div>
+                                            <p className="text-xs text-gray-700">Every report for this practice</p>
+                                            <p className="text-[11px] text-gray-500">The standing voice, word targets and stems.</p>
+                                        </div>
+                                        <button
+                                            type="button"
+                                            onClick={() => setShowPromptSettings(true)}
+                                            className="rounded-md border border-gray-300 bg-white px-2.5 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-50"
+                                        >
+                                            Edit practice prompt
+                                        </button>
+                                    </div>
+                                    <div className="flex flex-wrap items-center justify-between gap-2">
+                                        <div>
+                                            <p className="text-xs text-gray-700">This report only</p>
+                                            <p className="text-[11px] text-gray-500">
+                                                {reportContextChanges.length > 0
+                                                    ? `${reportContextChanges.join(', ')} - carried with this report, not saved to the practice.`
+                                                    : 'Direction, Word contents or extra report-specific settings.'}
+                                            </p>
+                                        </div>
+                                        <button
+                                            type="button"
+                                            onClick={() => setShowReportContextModal(true)}
+                                            className={`rounded-md border px-2.5 py-1.5 text-xs font-medium ${
+                                                reportContextChanges.length > 0
+                                                    ? 'border-teal-300 bg-teal-50 text-teal-800 hover:bg-teal-100'
+                                                    : 'border-gray-300 bg-white text-gray-700 hover:bg-gray-50'
+                                            }`}
+                                        >
+                                            {reportContextChanges.length > 0 ? `Report changes · ${reportContextChanges.length}` : 'Add report changes'}
+                                        </button>
+                                    </div>
+                                </div>
+                                <p className="mt-3 text-[11px] text-gray-500">
+                                    Length, table placement, attribution and page layout are set by the writer. The prompt and
+                                    Word table-of-contents choice are fixed when you queue it.
+                                </p>
+                            </div>
+
+                            <div className="rounded-lg border border-gray-200 bg-white p-6 shadow-sm">
+                                <div>
+                                    <p className="text-sm font-semibold text-gray-900">Report cover</p>
+                                    <p className="mt-0.5 text-xs text-gray-600">
+                                        Pre-filled from the practice&apos;s report settings. Change any value for this report run.
+                                    </p>
+                                </div>
+                                <div className="mt-3 grid gap-3 md:grid-cols-3">
+                                    <label className="block">
+                                        <span className="text-xs font-medium text-gray-700">Assessing OT</span>
+                                        <input
+                                            value={formData.assessorName}
+                                            onChange={(event) => handleInputChange('assessorName', event.target.value)}
+                                            className="mt-1 w-full rounded-md border border-gray-300 px-3 py-2 text-sm"
+                                        />
+                                    </label>
+                                    <label className="block">
+                                        <span className="text-xs font-medium text-gray-700">Credentials</span>
+                                        <input
+                                            value={formData.assessorCredentials}
+                                            onChange={(event) => handleInputChange('assessorCredentials', event.target.value)}
+                                            className="mt-1 w-full rounded-md border border-gray-300 px-3 py-2 text-sm"
+                                            placeholder="e.g. Occupational Therapist · AHPRA registered"
+                                        />
+                                    </label>
+                                    <label className="block">
+                                        <span className="text-xs font-medium text-gray-700">Signature date</span>
+                                        <input
+                                            type="date"
+                                            value={formData.signatureDate}
+                                            onChange={(event) => handleInputChange('signatureDate', event.target.value)}
+                                            className="mt-1 w-full rounded-md border border-gray-300 px-3 py-2 text-sm"
+                                        />
+                                    </label>
+                                </div>
+                                <label className="mt-3 block">
+                                    <span className="text-xs font-medium text-gray-700">Report purpose</span>
+                                    <textarea
+                                        rows={2}
+                                        value={formData.reportPurpose}
+                                        onChange={(event) => handleInputChange('reportPurpose', event.target.value)}
+                                        className="mt-1 w-full rounded-md border border-gray-300 px-3 py-2 text-sm"
+                                        placeholder="In support of a change of circumstances request for an increase in funded core supports"
+                                    />
+                                </label>
+                                <div className="mt-4 flex justify-end border-t border-gray-200 pt-4">
+                                    <button
+                                        type="button"
+                                        onClick={() => handlePreviewFrontPages('cover')}
+                                        disabled={frontPagesPreviewLoading}
+                                        className="rounded-md border border-teal-300 bg-white px-3 py-1.5 text-xs font-medium text-teal-800 hover:bg-teal-50 disabled:cursor-not-allowed disabled:opacity-60"
+                                    >
+                                        Preview
+                                    </button>
+                                </div>
+                            </div>
+
+                            <div className="rounded-lg border border-gray-200 bg-white p-6 shadow-sm">
                                 <h2 className="text-lg font-semibold text-gray-900 mb-4">Review & Queue Your Report</h2>
                                 <div className="rounded-lg border border-teal-200 bg-teal-50 p-4">
                                     <p className="text-sm font-semibold text-teal-900">Queued report summary</p>
@@ -3136,9 +4530,6 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
                                         )}
                                         <div><span className="font-medium">Style:</span> {queueSummary.styleLabel}</div>
                                         <div><span className="font-medium">Estimated length:</span> about {queueSummary.estimatedPagesLabel}</div>
-                                        {queueSummary.steeringApplied && (
-                                            <div><span className="font-medium">Steering:</span> your report focus notes will direct emphasis</div>
-                                        )}
                                     </div>
                                 </div>
                                 <div className="mt-4 rounded-md border border-gray-200 bg-gray-50 p-3 text-sm text-gray-700">
@@ -3214,15 +4605,148 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
                 </div>
             </div>
 
+            {showReportContextModal && (
+                <FcaReportContextModal
+                    context={reportContext}
+                    practiceConfig={promptSummary.config}
+                    onMutate={updateReportContext}
+                    onClose={() => setShowReportContextModal(false)}
+                />
+            )}
+
+            {assessmentSheetPreview && (
+                <div
+                    className="fixed inset-0 z-[80] flex items-center justify-center bg-gray-900/50 p-4"
+                    role="dialog"
+                    aria-modal="true"
+                    aria-label={`${assessmentSheetPreview.instrument} score sheet`}
+                    onClick={() => setAssessmentSheetPreview(null)}
+                >
+                    <div
+                        className="flex max-h-[90vh] w-full max-w-5xl flex-col overflow-hidden rounded-lg border border-gray-300 bg-white shadow-2xl"
+                        onClick={(event) => event.stopPropagation()}
+                    >
+                        <div className="flex items-start justify-between gap-3 border-b border-gray-200 px-5 py-4">
+                            <div className="min-w-0">
+                                <h3 className="text-base font-semibold text-gray-900">
+                                    {assessmentSheetPreview.instrument} score sheet
+                                </h3>
+                                {assessmentSheetPreview.source && (
+                                    <p className="mt-0.5 truncate text-xs text-gray-500">{assessmentSheetPreview.source}</p>
+                                )}
+                            </div>
+                            <ModalCloseButton
+                                onClick={() => setAssessmentSheetPreview(null)}
+                                ariaLabel="Close score sheet preview"
+                            />
+                        </div>
+                        <div className="min-h-0 flex-1 overflow-y-auto bg-gray-50 p-6">
+                            <article className="mx-auto max-w-4xl rounded-md border border-gray-200 bg-white p-6 shadow-sm">
+                                <AssessmentMarkdownPreview text={assessmentSheetPreview.content} />
+                            </article>
+                        </div>
+                    </div>
+                </div>
+            )}
+
+            {(frontPagesPreviewLoading || frontPagesPreviewError || frontPagesPreview) && (
+                <div
+                    className="fixed inset-0 z-[85] flex items-center justify-center bg-gray-900/60 p-4"
+                    role="dialog"
+                    aria-modal="true"
+                    aria-label={frontPagesPreviewMode === 'cover'
+                        ? 'Report cover preview'
+                        : frontPagesPreviewMode === 'details'
+                            ? 'Report details preview'
+                            : 'Front pages preview'}
+                    onClick={() => {
+                        if (frontPagesPreviewLoading) return
+                        setFrontPagesPreview(null)
+                        setFrontPagesPreviewError('')
+                    }}
+                >
+                    <div
+                        className="flex max-h-[92vh] w-full max-w-5xl flex-col overflow-hidden rounded-lg border border-gray-300 bg-white shadow-2xl"
+                        onClick={(event) => event.stopPropagation()}
+                    >
+                        <div className="flex items-start justify-between gap-3 border-b border-gray-200 px-5 py-4">
+                            <div className="min-w-0">
+                                <h3 className="text-base font-semibold text-gray-900">
+                                    {frontPagesPreviewMode === 'cover'
+                                        ? 'Report cover preview'
+                                        : frontPagesPreviewMode === 'details'
+                                            ? 'Report details preview'
+                                            : 'Front pages preview'}
+                                </h3>
+                                <p className="mt-0.5 text-xs text-gray-600">
+                                    {frontPagesPreviewMode === 'cover'
+                                        ? 'The report cover rendered with the values on this step. The generated narrative starts on the next page.'
+                                        : frontPagesPreviewMode === 'details'
+                                            ? 'Page two of the report, rendered with the participant and assessment details in this step.'
+                                            : 'The cover and the report-details page, rendered with the values above. The generated narrative starts on the next page.'}
+                                </p>
+                            </div>
+                            <ModalCloseButton
+                                onClick={() => {
+                                    setFrontPagesPreview(null)
+                                    setFrontPagesPreviewError('')
+                                }}
+                                disabled={frontPagesPreviewLoading}
+                                ariaLabel="Close page preview"
+                            />
+                        </div>
+                        <div className="min-h-0 flex-1 overflow-y-auto bg-stone-200/70 p-4">
+                            {frontPagesPreviewLoading ? (
+                                <div className="mx-auto flex h-40 max-w-[794px] items-center justify-center rounded-sm bg-white text-sm text-stone-500 shadow-sm">
+                                    Preparing the preview…
+                                </div>
+                            ) : frontPagesPreviewError ? (
+                                <div className="mx-auto max-w-[794px] rounded-md border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+                                    {frontPagesPreviewError}
+                                </div>
+                            ) : (
+                                <A4PagedReport
+                                    html={frontPagesPreviewHtml}
+                                    branding={frontPagesPreview?.branding || null}
+                                    maxPages={frontPagesPreviewMode === 'cover' ? 1 : FRONT_PAGES_PREVIEW_COUNT}
+                                    startPage={frontPagesPreviewMode === 'details' ? FRONT_PAGES_PREVIEW_COUNT : 1}
+                                    zoom={frontPagesPreviewMode === 'cover' ? 0.8 : 1}
+                                    emptyMessage={frontPagesPreviewMode === 'cover'
+                                        ? 'No cover page to preview.'
+                                        : frontPagesPreviewMode === 'details'
+                                            ? 'No report-details page to preview.'
+                                            : 'No front pages to preview.'}
+                                />
+                            )}
+                        </div>
+                    </div>
+                </div>
+            )}
+
+            {showPromptSettings && (
+                <FcaPromptSettingsDialog
+                    domain={queueDomain}
+                    onClose={() => setShowPromptSettings(false)}
+                    onSaved={reloadPromptSummary}
+                />
+            )}
+
             {showQueueContextMenu && (
                 <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 px-4" role="dialog" aria-modal="true">
                     <div className="w-full max-w-3xl rounded-xl border border-gray-200 bg-white shadow-2xl">
-                        <div className="border-b border-gray-200 px-5 py-4">
-                            <p className="text-sm font-semibold text-gray-900">Queue Context Review</p>
-                            <p className="mt-1 text-xs text-gray-600">Optional advanced check before queueing. You can close this and use one-click queue as normal.</p>
+                        <div className="flex items-start justify-between gap-3 border-b border-gray-200 px-5 py-4">
+                            <div>
+                                <p className="text-sm font-semibold text-gray-900">Queue Context Review</p>
+                                <p className="mt-1 text-xs text-gray-600">Optional advanced check before queueing. You can close this and use one-click queue as normal.</p>
+                            </div>
+                            <ModalCloseButton
+                                onClick={() => setShowQueueContextMenu(false)}
+                                disabled={savingDraft}
+                                ariaLabel="Close queue context review"
+                            />
                         </div>
                         <div className="p-5 space-y-3">
-                            <p className="text-xs font-medium uppercase tracking-wide text-gray-500">FCA Worker Prompt Preview</p>
+                            <p className="text-xs font-medium uppercase tracking-wide text-gray-500">FCA Worker Prompt Inputs (composed by the worker)</p>
                             <div className="max-h-64 overflow-auto rounded-md border border-gray-200 bg-gray-50 p-3">
                                 <pre className="text-xs text-gray-800 whitespace-pre-wrap break-words font-mono">
                                     {JSON.stringify(queuePreviewPayload.backendPromptPreview, null, 2)}
@@ -3236,14 +4760,6 @@ export default function NDISFCAReportBuilder({ patientName, patientId, initialFo
                             </div>
                         </div>
                         <div className="flex items-center justify-end gap-2 border-t border-gray-200 px-5 py-4">
-                            <button
-                                type="button"
-                                onClick={() => setShowQueueContextMenu(false)}
-                                disabled={savingDraft}
-                                className="rounded-md border border-gray-300 bg-white px-3 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50"
-                            >
-                                Close
-                            </button>
                             <button
                                 type="button"
                                 onClick={async () => {

@@ -4,8 +4,19 @@ import { detectDatabaseType } from '@/lib/database'
 import { getDomainBoundConnection } from '@/lib/domainScopedConnection'
 import { enqueueReportTask } from '@/lib/serviceClient'
 import { readReportConfigForDomain, readReportSettingsForDomain } from '@/lib/reportSettingsStore'
-import { getReportAiProviderApiKeyAvailability, resolveReportAiSelection } from '@/lib/reportAiProviders'
+import {
+    DEFAULT_REPORT_AI_PROVIDER_MODELS,
+    getReportAiProviderApiKeyAvailability,
+    resolveReportAiSelection,
+} from '@/lib/reportAiProviders'
 import { resolveAiProviderApiKey } from '@/lib/ai/credentials'
+import { getAiProviderBaseUrl, getAiProviderDefaultModel, getAiProviderLabel, normalizeAiProvider } from '@/lib/ai/providers'
+import { getDomainSetting } from '@/lib/appSettings'
+import {
+    DOMAIN_AI_FEATURE_REPORTING,
+    getDomainAiFeatureConfig,
+    isDomainAiFeatureConfigEmpty,
+} from '@/lib/domainAiFeatures'
 import { readAiProviderModelCatalog } from '@/lib/aiProviderModelCatalog'
 import { mergeReportRows } from '@/lib/reportListUtils'
 import { isOtf10ReportType, isNdisFcaReportType, selectHsrReportType } from '@/lib/reportTypeSelection'
@@ -128,8 +139,8 @@ function normalizeBuilderState(value) {
     return value
 }
 
-function resolveProviderApiKey(provider) {
-    return normalizeString(resolveAiProviderApiKey(provider))
+function resolveProviderApiKey(provider, domainSettings) {
+    return normalizeString(resolveAiProviderApiKey(provider, { domainSettings }))
 }
 
 function decodeTemplateContentBase64(base64Value) {
@@ -306,9 +317,10 @@ function normalizeAiOverrideOptions(reportTypeOptions) {
 
 async function buildReportAiUsagePayload(domain, reportTypeOptions = {}) {
     const domainKey = normalizeDomainKey(domain)
-    const [config, catalog] = await Promise.all([
+    const [config, catalog, domainSettings] = await Promise.all([
         readReportConfigForDomain(domainKey),
         readAiProviderModelCatalog(),
+        getDomainSetting(domainKey, 'management').catch(() => null),
     ])
     const overrides = normalizeAiOverrideOptions(reportTypeOptions)
     const selected = resolveReportAiSelection({
@@ -318,18 +330,59 @@ async function buildReportAiUsagePayload(domain, reportTypeOptions = {}) {
         providerModels: catalog?.models,
     })
     const providerApiKeyStatus = getReportAiProviderApiKeyAvailability()
-    const model = overrides.model || selected.model
-    const baseUrl = overrides.baseUrl || selected.baseUrl
-    const apiKey = resolveProviderApiKey(selected.provider)
+    let provider = selected.provider
+    let modelTier = selected.tier
+    let model = overrides.model || selected.model
+    let baseUrl = overrides.baseUrl || selected.baseUrl
+    let featureApiKey = ''
+    let domainFallback = false
+
+    const domainProvider = normalizeAiProvider(domainSettings?.aiVendor, '')
+    const hasExplicitReportProvider = Boolean(overrides.provider || String(config?.aiProvider || '').trim())
+    if (!hasExplicitReportProvider && domainProvider) {
+        provider = domainProvider
+        modelTier = ''
+        model = normalizeString(overrides.model)
+            || String(domainSettings?.aiModel || '').trim()
+            || catalog?.models?.[provider]?.balanced
+            || DEFAULT_REPORT_AI_PROVIDER_MODELS?.[provider]?.balanced
+            || getAiProviderDefaultModel(provider)
+        baseUrl = normalizeString(overrides.baseUrl)
+            || String(domainSettings?.aiBaseUrl || '').trim()
+            || getAiProviderBaseUrl(provider)
+        domainFallback = true
+    }
+
+    const featureConfig = getDomainAiFeatureConfig(domainSettings, DOMAIN_AI_FEATURE_REPORTING)
+    if (!isDomainAiFeatureConfigEmpty(featureConfig)) {
+        if (featureConfig.provider) {
+            provider = featureConfig.provider
+            modelTier = ''
+            model = featureConfig.model
+                || catalog?.models?.[provider]?.balanced
+                || DEFAULT_REPORT_AI_PROVIDER_MODELS?.[provider]?.balanced
+                || getAiProviderDefaultModel(provider)
+            baseUrl = featureConfig.baseUrl || getAiProviderBaseUrl(provider)
+        } else {
+            if (featureConfig.model) model = featureConfig.model
+            if (featureConfig.baseUrl) baseUrl = featureConfig.baseUrl
+        }
+        if (featureConfig.apiKey) featureApiKey = featureConfig.apiKey
+    }
+
+    const apiKey = featureApiKey || resolveProviderApiKey(provider, domainSettings)
+    const providerLabel = (featureConfig.provider || domainFallback)
+        ? getAiProviderLabel(provider)
+        : selected.providerLabel
 
     return {
-        gateway: selected.provider === 'openai' ? 'openai' : 'direct',
-        vendor: selected.providerLabel,
-        provider: selected.provider,
-        modelTier: selected.tier,
+        gateway: provider === 'openai' ? 'openai' : 'direct',
+        vendor: providerLabel,
+        provider,
+        modelTier,
         model,
         baseUrl,
-        hasApiKey: providerApiKeyStatus[selected.provider] === true,
+        hasApiKey: Boolean(apiKey) || providerApiKeyStatus[provider] === true,
         apiKey: apiKey || undefined,
     }
 }
@@ -470,7 +523,13 @@ async function fetchPatientIdsWithCurrentReport(connection, table, domain, patie
 function normalizeReportRow(row) {
     if (!row || typeof row !== 'object') return null
 
-    const sourceMetadata = parseJsonObject(row.source_metadata_json || row.sourceMetadata || null)
+    const parsedMetadata = parseJsonObject(row.source_metadata_json || row.sourceMetadata || null)
+    // Per-section drafts are kept with the report so one section can be revised later, but they are
+    // most of a report's size again, so list and record responses leave them out. A future section
+    // editor reads them from the stored metadata directly.
+    const sourceMetadata = parsedMetadata?.generationMetadata?.sectionDrafts
+        ? { ...parsedMetadata, generationMetadata: { ...parsedMetadata.generationMetadata, sectionDrafts: undefined } }
+        : parsedMetadata
     const reportMarkdown = String(row.report_markdown ?? row.reportMarkdown ?? '').trim()
     const sourceNotes = String(row.source_notes ?? row.sourceNotes ?? '').trim()
     const updatedAt = normalizeTimestampUtc(row.updated_at_utc || row.updatedAtUtc || row.updated_at || row.updatedAt)
@@ -898,6 +957,16 @@ export async function POST(request) {
 
         const selectedReportTypeId = reportTypeConfig.reportTypeId || requestedReportTypeId || ''
         const effectiveReportType = reportTypeConfig.reportTypeName || requestedReportTypeId || 'default'
+        const fcaFormData = builderState?.ndisFca?.formData
+        const fcaPronouns = fcaFormData && typeof fcaFormData === 'object' && !Array.isArray(fcaFormData)
+            ? String(fcaFormData.participantPronouns || '').trim()
+            : ''
+        if ((isNdisFcaReportType(selectedReportTypeId) || isNdisFcaReportType(effectiveReportType)) && !fcaPronouns) {
+            return NextResponse.json({
+                success: false,
+                error: 'Participant pronouns are required before an FCA report can be queued.',
+            }, { status: 400 })
+        }
         // The documents the analyst is reading for this patient. The FCA report leads with the
         // analyst's findings, so the worker needs the scope to tell whether those findings match
         // this record. Only FCA reports use it, so nothing else pays for the query.

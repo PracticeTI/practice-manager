@@ -53,11 +53,12 @@ export async function GET(request) {
     try {
         const domain = resolvePreferencesDomain(request, scope)
         const [preferences, email, contactRecipient] = await Promise.all([
-            getAdminNotificationPreferences(scope.username, { domain }),
+            getAdminNotificationPreferences(scope.username, { domain, userId: scope.sub }),
             getAdminNotificationEmail(scope.username),
             getDomainContactRecipient(domain),
         ])
         return NextResponse.json({
+            sub: scope.sub || null,
             username: scope.username,
             domain,
             email,
@@ -88,8 +89,9 @@ export async function PUT(request) {
     try {
         const preferences = await updateAdminNotificationPreferences(scope.username, patch, {
             domain: resolvePreferencesDomain(request, scope),
+            userId: scope.sub,
         })
-        return NextResponse.json({ username: scope.username, preferences })
+        return NextResponse.json({ sub: scope.sub || null, username: scope.username, preferences })
     } catch (error) {
         console.error('Update notification preferences error:', error)
         return NextResponse.json({ error: error.message }, { status: 500 })

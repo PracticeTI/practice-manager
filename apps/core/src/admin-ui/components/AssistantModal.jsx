@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef } from 'react'
 import { X, ExternalLink } from 'lucide-react'
 import AssistantAvatar from '@/admin-ui/components/AssistantAvatar'
-import AssistantModelMenu from '@/admin-ui/components/AssistantModelMenu'
+import FeatureAiMenu from '@/admin-ui/components/FeatureAiMenu'
 import AssistantChat from '@/app/admin/assistant/AssistantChat'
 import { getDomainDisplayLabel } from '@/lib/assistantConfig'
 
@@ -22,9 +22,6 @@ export default function AssistantModal({
     open = false,
     domainKey = '',
     displayName = '',
-    provider = '',
-    model = '',
-    modelTier = '',
     welcome = '',
     suggestions = [],
     initialPrompt = '',
@@ -97,12 +94,9 @@ export default function AssistantModal({
                     </div>
 
                     <div className="flex shrink-0 items-center gap-1">
-                        <AssistantModelMenu
-                            provider={provider}
-                            model={model}
-                            modelTier={modelTier}
+                        <FeatureAiMenu
+                            feature="adminAssistant"
                             domainKey={domainKey}
-                            displayName={displayName}
                         />
                         <button
                             type="button"

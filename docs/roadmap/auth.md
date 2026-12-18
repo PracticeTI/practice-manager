@@ -16,12 +16,17 @@ was drafted there; `/admin` and its API routes now live in `apps/core`.
 | Piece | Where |
 |-------|-------|
 | Admin accounts | `admin_users` in [`apps/core/src/lib/adminUsers.js`](../../apps/core/src/lib/adminUsers.js): `id, username UNIQUE, password_hash, role, domain, email (nullable, not unique), timezone` |
-| Primary superadmin | `ADMIN_USERNAME` / `ADMIN_PASSWORD` environment variables, matched in [`apps/core/src/lib/auth.js`](../../apps/core/src/lib/auth.js) |
+| Superadmins | Real identity accounts seeded one per address by [`apps/core/scripts/seed-superadmin.mjs`](../../apps/core/scripts/seed-superadmin.mjs) with the `superadmin` role and verified primary email (invite link to set password); more than one superadmin is supported; `ADMIN_USERNAME` / `ADMIN_PASSWORD` remain an opt-in emergency break-glass in [`apps/core/src/lib/auth.js`](../../apps/core/src/lib/auth.js); Solo/desktop seeds its own superadmin during setup |
 | Session | HS256 JWT `{ username, role, domain }`, 24h, held in `localStorage.adminToken` |
 | Dev bypass | `localhost-dev-admin-bypass-token` and `vercel-preview-admin-bypass-token` in [`apps/core/src/lib/clientAdminAuth.js`](../../apps/core/src/lib/clientAdminAuth.js) |
-| Row-level security | `app.current_username` / `app.current_domain`, bound in [`apps/core/src/lib/postgresRlsContext.js`](../../apps/core/src/lib/postgresRlsContext.js) and enforced by the `user_settings` policy in [`apps/core/src/lib/rlsPolicies.js`](../../apps/core/src/lib/rlsPolicies.js) |
-| Per-admin state | `user_settings`, keyed `(domain, username, key)` — dashboard layout, notification preferences, notification read position |
-| Identity model | [`apps/core/src/lib/identitySchema.js`](../../apps/core/src/lib/identitySchema.js) — the five tables below, created by `db:init` and `db:prepare`; nothing reads them yet |
+| Row-level security | `app.current_user_id` / compatibility `app.current_username` / `app.current_domain`, bound in [`apps/core/src/lib/postgresRlsContext.js`](../../apps/core/src/lib/postgresRlsContext.js) and enforced by the `user_settings` policy in [`apps/core/src/lib/rlsPolicies.js`](../../apps/core/src/lib/rlsPolicies.js) |
+| Per-admin state | `user_settings`, keyed `(domain, user_id, key)` with `username` retained for compatibility — dashboard layout, notification preferences, notification read position |
+| Identity model | [`apps/core/src/lib/identitySchema.js`](../../apps/core/src/lib/identitySchema.js) — the five tables below, created by `db:init` and `db:prepare`; the backfill and email-change flow write them, and notification resolution reads verified primary addresses |
+| Admin identity backfill | [`apps/core/scripts/backfill-admin-users-identity.mjs`](../../apps/core/scripts/backfill-admin-users-identity.mjs) — dry run by default, `--apply` to copy `admin_users` into `users`, `user_emails` and `user_credentials`; `users.legacy_admin_user_id` records the old id and `users.username` keeps the login/RLS key reachable |
+| Email changes | [`apps/core/src/lib/identityEmails.js`](../../apps/core/src/lib/identityEmails.js) — profile/users edits create a pending `user_emails` claim with single-use verify and revert links (`/admin/email-change`), then flip primary and retire the old row on verification |
+| Admin login | [`apps/core/src/lib/adminLogin.js`](../../apps/core/src/lib/adminLogin.js) — `/api/auth/login` resolves the verified primary `user_emails` row and `user_credentials`, falls back to `admin_users.username`, and rate-limits per IP and account; new admins get generated internal handles |
+| Password reset | [`apps/core/src/lib/adminPasswords.js`](../../apps/core/src/lib/adminPasswords.js) — one-hour single-use `password_reset` tokens emailed to the verified primary address; reset and profile password change bump `users.session_version` to revoke outstanding sessions (`/admin/profile` mints a fresh token for the current session) |
+| Token subject | [`apps/core/src/lib/adminSessions.js`](../../apps/core/src/lib/adminSessions.js) — admin tokens carry the stable `sub` (`users.id`) alongside `username`, `role`, `domain` and `sv`; tokens without `sub` still verify and consumers prefer `sub ?? username` |
 | Identity package | [`packages/identity`](../../packages/identity) — placeholder, intended home for the model below |
 | Migrations | [`packages/db/supabase/migrations`](../../packages/db/supabase/migrations) — empty, intended home for the schema change. Until then the interim `identitySchema.js` is the migration of record |
 
@@ -79,7 +84,7 @@ Rules that the milestones must keep:
 
 Goal: email becomes the thing a person types to log in, and changing it is a verified flow
 rather than a database edit. `username` survives as an internal immutable handle — it is the
-RLS anchor and the `user_settings` key, so it cannot be removed in the same step.
+RLS compatibility anchor until #8 re-keys `user_settings` on `users.id`; the column can be dropped in a later change.
 
 | # | Work | Depends on |
 |---|------|------------|
@@ -148,17 +153,22 @@ Sequencing notes:
   is the interim home and is applied by both `db:init` and `db:prepare`. Moving it to
   `packages/identity` and `packages/db/supabase/migrations` is a follow-up, not a prerequisite
   for #3.
+- **Backfilled admins keep their old identity mapping on `users`.** `users.username`, `role`,
+  `domain` and `timezone` preserve the `admin_users` profile, and `users.legacy_admin_user_id`
+  maps each row back to `admin_users.id` so the backfill is re-runnable. A duplicate address
+  gets one verified primary (lowest `admin_users.id` unless `--verify-admin` selects another);
+  the remaining rows are left unverified and non-primary.
 - **Identity tables are protected by RLS policies issued only to the backend runtime role.**
   They hold addresses and password hashes; Supabase `anon`, `authenticated`, and other public
   roles remain denied even if public schema table grants exist.
 
 ## Open questions
 
-- `admin_users.email` is nullable and not unique today. Duplicate addresses will surface in the
-  #3 dry run; each duplicate needs a decision (one verified primary, the other left unverified)
-  before the backfill is applied.
-- Whether the seeded superadmin in #9 gets an invite token or a password-reset link on first
-  deploy.
+- `admin_users.email` is nullable and not unique. The #3 dry run reports duplicate addresses
+  and rows without one; each duplicate group still needs a decision on which admin owns the
+  verified primary, which `--verify-admin <admin_users.id>` records when it is not the lowest id.
+- The seeded superadmin in #9 receives a single-use 7-day `invite` token on first deploy, accepted
+  through the reset-password flow, so no password has to live in an environment variable.
 - Whether Google Workspace `hd` restriction belongs in #11 or in the per-domain policy (#14).
   Current thinking: the policy owns it, so it applies to Entra tenant pinning the same way.
 - Whether an admin should be able to hold more than one verified address for notifications, or

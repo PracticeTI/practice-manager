@@ -1,6 +1,6 @@
 # Product commitments: free and paid
 
-Status: **draft for review** · Last updated: 2026-11-20
+Status: **draft for review** · Last updated: 2026-12-17
 
 These are promises about the product, not licence terms. The licence grants rights in the code and
 cannot bind a future maintainer's pricing, so the commitments below are policy — they bind the
@@ -60,8 +60,9 @@ If a proposal fails any of them, it is not a paid feature; it is a broken promis
 - **Symmetry.** Migration is a service, not a lock. Promoting Solo to hosted is optional and
   paid; moving hosted back to self-hosted is a supported, documented export that does not
   require our involvement or permission.
-- **No ads in clinical surfaces.** Upgrade prompts live in Admin → Settings, are permanently
-  dismissible, and never appear while someone is writing notes or reviewing a patient.
+- **No ads in clinical surfaces.** Upgrade prompts live in Admin → Managed (hosted deployments:
+  Admin → Settings), are permanently dismissible, and never appear while someone is writing notes
+  or reviewing a patient.
 
 ## How this rule can change
 

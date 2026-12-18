@@ -4,25 +4,23 @@
 // deployment cannot hold counters in memory, so one shared table backs both.
 // A single upsert makes the increment atomic across instances.
 
-export const RATE_LIMIT_TABLE = 'api_rate_limits'
+import { whenTablesMissing } from './pgOptionalDdl.js'
 
-let ensurePromise = null
+export const RATE_LIMIT_TABLE = 'api_rate_limits'
 
 export async function ensureRateLimitTable(connection) {
     if (!connection?.query) return
-    if (!ensurePromise) {
-        ensurePromise = connection.query(`
+    // `CREATE TABLE IF NOT EXISTS` still checks CREATE on schema public, which the
+    // constrained runtime role lacks even when the table already exists.
+    await whenTablesMissing(connection, [RATE_LIMIT_TABLE], async () => {
+        await connection.query(`
             CREATE TABLE IF NOT EXISTS ${RATE_LIMIT_TABLE} (
                 bucket_key VARCHAR(200) PRIMARY KEY,
                 window_started_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
                 request_count INTEGER NOT NULL DEFAULT 0
             )
-        `).catch((error) => {
-            ensurePromise = null
-            throw error
-        })
-    }
-    await ensurePromise
+        `)
+    })
 }
 
 /**

@@ -6,6 +6,7 @@ import {
     isStructuredSummaryStyle,
     normalizeStructuredEvidenceFacts,
     splitScribeSummaryText,
+    summaryStyleShowsActionItems,
 } from '../src/lib/scribeSummaryDisplay.js'
 
 // Shapes copied from real rows in patient_transcript_summaries (domain-a, 2026-09-15).
@@ -35,6 +36,17 @@ test('only the report-specific styles are structured', () => {
     assert.equal(isStructuredSummaryStyle('fca-functional-capacity'), true)
     assert.equal(isStructuredSummaryStyle('topic-bullets-third-person'), false)
     assert.equal(isStructuredSummaryStyle(''), false)
+})
+
+test('only the General Summary version owns the Action items card', () => {
+    assert.equal(summaryStyleShowsActionItems('topic-bullets-third-person'), true)
+    assert.equal(summaryStyleShowsActionItems(' Topic-Bullets-Third-Person '), true)
+    assert.equal(summaryStyleShowsActionItems(''), true)
+    assert.equal(summaryStyleShowsActionItems('fca-functional-capacity'), false)
+    assert.equal(summaryStyleShowsActionItems('otf10-home-services'), false)
+    assert.equal(summaryStyleShowsActionItems('cans-draft'), false)
+    assert.equal(summaryStyleShowsActionItems('fim-draft'), false)
+    assert.equal(summaryStyleShowsActionItems('whodas-draft'), false)
 })
 
 test('split separates topics, evidence blocks and follow-ups', () => {

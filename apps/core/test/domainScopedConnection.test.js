@@ -47,7 +47,8 @@ test('the session is bound to the domain before any other statement', async () =
 
   assert.match(setRole.sql, /^SET ROLE "practice_manager_app"$/)
   assert.match(setConfig.sql, /set_config\('app\.current_domain', \$1, false\)/)
-  assert.deepEqual(setConfig.params, ['preview-domain', 'admin', ''])
+  assert.match(setConfig.sql, /set_config\('app\.current_user_id', \$4, false\)/)
+  assert.deepEqual(setConfig.params, ['preview-domain', 'admin', '', ''])
 })
 
 test('a superadmin is still bound to the domain it is acting in', async () => {
@@ -58,7 +59,7 @@ test('a superadmin is still bound to the domain it is acting in', async () => {
   )
 
   const setConfig = connection.queries.find((entry) => entry.sql.includes('set_config'))
-  assert.deepEqual(setConfig.params, ['domain-b', 'admin', ''])
+  assert.deepEqual(setConfig.params, ['domain-b', 'admin', '', ''])
 })
 
 test('a username is bound for tables scoped to one admin', async () => {
@@ -69,7 +70,27 @@ test('a username is bound for tables scoped to one admin', async () => {
   )
 
   const setConfig = connection.queries.find((entry) => entry.sql.includes('set_config'))
-  assert.deepEqual(setConfig.params, ['preview-domain', 'admin', 'practice.owner'])
+  assert.deepEqual(setConfig.params, ['preview-domain', 'admin', 'practice.owner', ''])
+})
+
+test('the stable user id is bound alongside the compatibility username', async () => {
+  const connection = fakeConnection()
+
+  await withEnv({ POSTGRES_RLS_RUNTIME_ROLE: undefined, NODE_ENV: 'development' }, () =>
+    applySessionRlsContext(connection, {
+      domain: 'preview-domain',
+      username: 'Practice.Owner',
+      userId: ' 11111111-2222-3333-4444-555555555555 ',
+    })
+  )
+
+  const setConfig = connection.queries.find((entry) => entry.sql.includes('set_config'))
+  assert.deepEqual(setConfig.params, [
+    'preview-domain',
+    'admin',
+    'practice.owner',
+    '11111111-2222-3333-4444-555555555555',
+  ])
 })
 
 test('the configured runtime role wins over the development default', async () => {

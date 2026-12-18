@@ -5,7 +5,6 @@ import { useRouter } from 'next/navigation'
 import Image from 'next/image'
 import { Accessibility, BarChart3, BookOpen, Brain, Briefcase, CalendarClock, Check, ChevronLeft, ChevronRight, ClipboardList, Contact, CreditCard, Files, FileText, GripVertical, ListTodo, Mail, MessageSquare, MessageSquarePlus, NotebookPen, PackageSearch, Pencil, RotateCcw, Stethoscope, UsersRound, Wrench, X } from 'lucide-react'
 import DatabaseSetupModal from '@/admin-ui/components/DatabaseSetupModal'
-import SetupRequiredModal from '@/admin-ui/components/SetupRequiredModal'
 import AdminHeader from '@/admin-ui/components/AdminHeader'
 import { TOOL_CARD_ACCENTS, TOOL_CARD_ICONS } from '@/admin-ui/components/toolCardTheme'
 import { PATIENT_DOCUMENT_TYPE_ACCENTS, PATIENT_DOCUMENT_TYPE_ICONS } from '@/admin-ui/components/patientDocumentTheme'
@@ -15,8 +14,8 @@ import { clearAdminSession, getAdminAuthHeaders, getCurrentUser, getOrCreateAdmi
 import { getAdminDomainMode } from '@/lib/adminActiveDomain'
 import {
   getDefaultDomainFeatureFlags,
-  getDefaultDomainFeatureSettings,
   normalizeDomainFeatureFlags,
+  resolveDomainFeatureSettings,
 } from '@/lib/domainFeatureFlags'
 import { DEFAULT_DISPLAY_POLICY, normalizeDisplayPolicy, shouldShowPracticeContent } from '@/lib/displayPolicy'
 import {
@@ -122,10 +121,16 @@ const DASHBOARD_FILES_PREVIEW_LIMIT = 4
 // still-warm cache would hide the card.
 // Bumped to v13 with the environment setup prompt: a v12 payload has no
 // `databaseConfigured`, so a warm cache would skip the missing-database check.
+// Bumped to v17 with DB-backed AI setup: a v16 payload carries openAiStatus
+// computed from env vars only, so a warm cache would keep reporting the AI
+// provider unconfigured after a key is saved in the setup flow.
+// Bumped to v16 with Patient billing enabled by default: a v15 payload could
+// carry `patientBillingEnabled: false` from the old opt-in default and hide the
+// Billing card for a still-warm cache.
 // Bumped to v12 with the per-admin dashboard layout: the card order is no longer
 // a domain-wide setting, so the cache key now includes the admin's username and
 // a v11 entry could otherwise show another admin's order.
-const ADMIN_DASHBOARD_CACHE_KEY = 'admin_dashboard_cache_v15'
+const ADMIN_DASHBOARD_CACHE_KEY = 'admin_dashboard_cache_v17'
 const ADMIN_DASHBOARD_SNAPSHOT_KEY = 'admin_dashboard_snapshot_v1'
 const ADMIN_TOOLS_VISIBLE_STORAGE_KEY = 'admin_tools_visible_v1'
 const ADMIN_DASHBOARD_CACHE_TTL_MS = 2 * 60 * 1000
@@ -412,20 +417,12 @@ function DocumentTypeTile({ item, detailed = false }) {
   )
 }
 
-function hasConfiguredAiProvider(status) {
-  const providers = Array.isArray(status?.providers) ? status.providers : []
-  if (providers.length > 0) return providers.some((provider) => provider?.configured === true)
-  return status?.configured === true
-}
-
 export default function AdminDashboard() {
   const [isAuthenticated, setIsAuthenticated] = useState(false)
   const [loading, setLoading] = useState(true)
   const [showDbSetup, setShowDbSetup] = useState(false)
-  const [setupDismissed, setSetupDismissed] = useState(false)
   const [openAiStatus, setOpenAiStatus] = useState(null)
   const [databaseConfigured, setDatabaseConfigured] = useState(null)
-  const [aiProviderConfigured, setAiProviderConfigured] = useState(null)
   const [backendOnline, setBackendOnline] = useState(null)
   const [showBackendOfflineWarning, setShowBackendOfflineWarning] = useState(false)
   const [showContentModal, setShowContentModal] = useState(false)
@@ -604,7 +601,6 @@ export default function AdminDashboard() {
     setBackendOnline(typeof payload.backendOnline === 'boolean' ? payload.backendOnline : null)
     setOpenAiStatus(payload.openAiStatus ?? null)
     setDatabaseConfigured(typeof payload.databaseConfigured === 'boolean' ? payload.databaseConfigured : null)
-    setAiProviderConfigured(payload.openAiStatus ? hasConfiguredAiProvider(payload.openAiStatus) : null)
     setDisplayPolicy(normalizeDisplayPolicy(payload.displayPolicy))
     setQuickActionsConfig(normalizeAdminQuickActionsConfig(payload.quickActionsConfig))
     setHomePageBlockEditorEnabled(payload.homePageBlockEditorEnabled === true)
@@ -617,7 +613,7 @@ export default function AdminDashboard() {
     setNotesCardEnabled(payload.patientsEnabled === true && payload.notesCardEnabled !== false)
     setDocsCardEnabled(payload.patientsEnabled === true && payload.docsCardEnabled !== false)
     setAnalysisCardEnabled(payload.patientsEnabled === true && payload.analysisCardEnabled !== false)
-    setPatientBillingEnabled(payload.patientBillingEnabled === true)
+    setPatientBillingEnabled(payload.patientsEnabled === true && payload.patientBillingEnabled !== false)
     setAiUsageEnabled(payload.aiUsageEnabled === true)
     setAiUsageSummary(payload.aiUsageSummary ?? null)
     setChatsEnabled(payload.chatsEnabled === true)
@@ -1139,9 +1135,11 @@ export default function AdminDashboard() {
 
       const data = await response.json().catch(() => ({}))
       const savedDomainSettings = data?.domains?.[settingsDomainKey] || {}
-      const domainSettings = settingsDomainKey === 'default'
-        ? { ...getDefaultDomainFeatureSettings(), ...savedDomainSettings }
-        : savedDomainSettings
+      // Every domain falls back to the core defaults until it has stored settings;
+      // the default domain key can be a private-overlay domain, not only 'default'.
+      const domainSettings = resolveDomainFeatureSettings(savedDomainSettings, {
+        websiteEnabledDefault: data?.websiteEnabledDefault,
+      })
       const patientsEnabledForDomain = domainSettings?.patientsEnabled === true
       const reportsCardEnabledForDomain = patientsEnabledForDomain && domainSettings?.reportsCardEnabled !== false
       const casesCardEnabledForDomain = patientsEnabledForDomain && domainSettings?.casesCardEnabled !== false
@@ -1151,7 +1149,7 @@ export default function AdminDashboard() {
       const docsCardEnabledForDomain = patientsEnabledForDomain && domainSettings?.docsCardEnabled !== false
       const analysisCardEnabledForDomain = patientsEnabledForDomain && domainSettings?.analysisCardEnabled !== false
       const directoryFlagsForDomain = normalizeDomainFeatureFlags(domainSettings, settingsDomainKey)
-      const billingEnabledForDomain = patientsEnabledForDomain && domainSettings?.patientBillingEnabled === true
+      const billingEnabledForDomain = patientsEnabledForDomain && domainSettings?.patientBillingEnabled !== false
       const aiUsageEnabledForDomain = domainSettings?.aiUsageEnabled === true
       const chatsEnabledForDomain = domainSettings?.chatEnabled === true
       const assistantEnabledForDomain = domainSettings?.assistantEnabled === true
@@ -2185,8 +2183,10 @@ export default function AdminDashboard() {
     try {
       const controller = new AbortController()
       const timeoutId = setTimeout(() => controller.abort(), 5000)
+      const domainKey = getDashboardDomainKey()
+      const query = domainKey ? `?domainKey=${encodeURIComponent(domainKey)}` : ''
 
-      const response = await fetch('/api/openai/check', {
+      const response = await fetch(`/api/openai/check${query}`, {
         signal: controller.signal,
         mode: 'cors',
         cache: 'no-cache',
@@ -2202,12 +2202,10 @@ export default function AdminDashboard() {
       const data = await response.json()
       console.log('OpenAI status:', data)
       setOpenAiStatus(data)
-      setAiProviderConfigured(hasConfiguredAiProvider(data))
       return data
     } catch (error) {
       console.error('Failed to check OpenAI status:', error)
       setOpenAiStatus(null)
-      setAiProviderConfigured(null)
       return null
     }
   }
@@ -3882,11 +3880,6 @@ export default function AdminDashboard() {
         onSetup={handleDatabaseSetup}
         onTestConnection={testDatabaseConnection}
       />
-      <SetupRequiredModal
-        isOpen={!setupDismissed && (databaseConfigured === false || aiProviderConfigured === false)}
-        onClose={() => setSetupDismissed(true)}
-      />
-
       {showAuthTestModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
           <div className="w-full max-w-5xl rounded-2xl bg-white shadow-2xl">
@@ -4047,15 +4040,6 @@ export default function AdminDashboard() {
               )}
             </div>
 
-            <div className="flex justify-end border-t border-gray-200 px-6 py-4">
-              <button
-                type="button"
-                onClick={() => setShowAuthTestModal(false)}
-                className="inline-flex items-center rounded-md border border-gray-300 bg-white px-4 py-2 text-sm font-medium text-gray-700 transition-colors hover:bg-gray-50"
-              >
-                Close
-              </button>
-            </div>
           </div>
         </div>
       )}
@@ -4198,15 +4182,6 @@ export default function AdminDashboard() {
               <p className="text-xs text-gray-500 lg:col-span-12">Uses stored token metadata when available and falls back to text-length estimation otherwise.</p>
             </div>
 
-            <div className="flex shrink-0 justify-end border-t border-gray-200 px-6 py-4">
-              <button
-                type="button"
-                onClick={() => setShowAiUsageModal(false)}
-                className="inline-flex items-center rounded-md border border-gray-300 bg-white px-4 py-2 text-sm font-medium text-gray-700 transition-colors hover:bg-gray-50"
-              >
-                Close
-              </button>
-            </div>
           </div>
         </div>
       )}

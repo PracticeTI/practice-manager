@@ -103,6 +103,9 @@ const nextConfig = {
     // Template Library reads private .md templates from ./content at runtime. Runtime
     // fs reads aren't statically traceable, so the directory must be bundled explicitly.
     '/api/settings/reports/template-library': ['./content/**/*'],
+    // /code reads the build-time source snapshot from ./.code-snapshot at runtime.
+    '/code/\\[\\[\\.\\.\\.path\\]\\]': ['./.code-snapshot/**/*'],
+    '/code-assets/\\[\\.\\.\\.path\\]': ['./.code-snapshot/**/*'],
   },
   async headers() {
     return [

@@ -4,10 +4,11 @@ import { useCallback, useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { MessageSquarePlus, RefreshCw, Send } from 'lucide-react'
 import AdminHeader from '@/admin-ui/components/AdminHeader'
+import FeedbackSelections from '@/admin-ui/components/FeedbackSelections'
 import { getCurrentUser, getOrCreateAdminTokenForLocalhost } from '@/lib/clientAdminAuth'
 import { DEFAULT_DOMAIN_MODE, getEffectiveDomainMode } from '@/lib/domainMode'
 import { isFeedbackPageFeatureEnabled } from '@/lib/domainFeatureFlags'
-import { FEEDBACK_CATEGORY_LABELS, FEEDBACK_STATUS_LABELS } from '@/lib/userFeedback'
+import { FEEDBACK_CATEGORY_LABELS, FEEDBACK_STATUSES, FEEDBACK_STATUS_LABELS } from '@/lib/userFeedback'
 import { readStoredDefaultDomain } from '@/lib/defaultDomainPreference'
 
 const FEEDBACK_CATEGORIES = [
@@ -28,6 +29,14 @@ function authHeader(token) {
     return token ? { Authorization: 'Bearer ' + token } : undefined
 }
 
+function statusBadgeClass(status) {
+    if (status === 'new') return 'border-sky-200 bg-sky-50 text-sky-700'
+    if (status === 'resolved') return 'border-emerald-200 bg-emerald-50 text-emerald-700'
+    if (status === 'closed') return 'border-gray-200 bg-gray-50 text-gray-600'
+    if (status === 'in_progress' || status === 'planned') return 'border-blue-200 bg-blue-50 text-blue-700'
+    return 'border-amber-200 bg-amber-50 text-amber-700'
+}
+
 function formatSentAt(isoString, now) {
     const timestamp = new Date(isoString || '').getTime()
     if (!Number.isFinite(timestamp)) return ''
@@ -43,9 +52,10 @@ function formatSentAt(isoString, now) {
     return `${Math.max(1, Math.floor(diffMs / day))} d ago`
 }
 
-async function fetchFeedback(domainKey) {
+async function fetchFeedback(domainKey, statusFilter) {
     const token = window.localStorage.getItem('adminToken')
     const params = new URLSearchParams({ domain: domainKey })
+    if (statusFilter) params.set('status', statusFilter)
 
     try {
         const response = await fetch(`/api/admin/feedback?${params.toString()}`, {
@@ -74,6 +84,7 @@ export default function FeedbackAdminPage() {
     const [isAuthenticated, setIsAuthenticated] = useState(false)
     const [activeDomain, setActiveDomain] = useState(DEFAULT_DOMAIN_MODE)
     const [feedback, setFeedback] = useState([])
+    const [statusFilter, setStatusFilter] = useState('')
     const [category, setCategory] = useState('general')
     const [body, setBody] = useState('')
     const [submitting, setSubmitting] = useState(false)
@@ -87,8 +98,8 @@ export default function FeedbackAdminPage() {
         return () => window.clearInterval(intervalId)
     }, [])
 
-    const loadFeedback = useCallback(async (domainKey) => {
-        const result = await fetchFeedback(domainKey)
+    const loadFeedback = useCallback(async (domainKey, statusFilterValue = '') => {
+        const result = await fetchFeedback(domainKey, statusFilterValue)
 
         if (result.error) {
             setError(result.error)
@@ -151,7 +162,7 @@ export default function FeedbackAdminPage() {
                 }
 
                 setIsAuthenticated(true)
-                await loadFeedback(domainKey)
+                await loadFeedback(domainKey, '')
             } catch {
                 if (!cancelled) router.replace('/admin')
             } finally {
@@ -169,11 +180,18 @@ export default function FeedbackAdminPage() {
         setReloading(true)
         setStatusMessage('')
         try {
-            await loadFeedback(activeDomain)
+            await loadFeedback(activeDomain, statusFilter)
             setRefreshTicker(Date.now())
         } finally {
             setReloading(false)
         }
+    }
+
+    const handleStatusFilterChange = async (event) => {
+        const nextStatus = event.target.value
+        setStatusFilter(nextStatus)
+        setStatusMessage('')
+        await loadFeedback(activeDomain, nextStatus)
     }
 
     const handleSubmit = async (event) => {
@@ -206,7 +224,7 @@ export default function FeedbackAdminPage() {
             setBody('')
             setCategory('general')
             setStatusMessage('Thanks — your feedback has been recorded.')
-            await loadFeedback(activeDomain)
+            await loadFeedback(activeDomain, statusFilter)
         } catch {
             setError('Failed to send feedback')
         } finally {
@@ -306,13 +324,30 @@ export default function FeedbackAdminPage() {
                 </section>
 
                 <section className="rounded-lg border border-gray-200 bg-white shadow-sm">
-                    <div className="border-b border-gray-100 px-4 py-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-gray-100 px-4 py-3">
                         <h2 className="text-sm font-semibold text-gray-900">Sent from this practice</h2>
+                        <label className="flex items-center gap-1.5 text-xs font-medium text-gray-600">
+                            Status
+                            <select
+                                value={statusFilter}
+                                onChange={handleStatusFilterChange}
+                                className="h-8 rounded-md border border-gray-300 bg-white px-2 text-sm text-gray-800"
+                            >
+                                <option value="">All statuses</option>
+                                {FEEDBACK_STATUSES.map((status) => (
+                                    <option key={status} value={status}>
+                                        {FEEDBACK_STATUS_LABELS[status] || status}
+                                    </option>
+                                ))}
+                            </select>
+                        </label>
                     </div>
 
                     {feedback.length === 0 ? (
                         <p className="px-4 py-8 text-center text-sm text-gray-500">
-                            No feedback yet. Anything you send above lands here.
+                            {statusFilter
+                                ? `No feedback with status “${FEEDBACK_STATUS_LABELS[statusFilter] || statusFilter}”.`
+                                : 'No feedback yet. Anything you send above lands here.'}
                         </p>
                     ) : (
                         <ul className="divide-y divide-gray-100">
@@ -322,22 +357,18 @@ export default function FeedbackAdminPage() {
                                         <span className="rounded-full bg-slate-100 px-2 py-0.5 font-medium text-slate-700">
                                             {CATEGORY_LABELS.get(entry.category) || entry.category}
                                         </span>
-                                        <span className="rounded-full bg-amber-50 px-2 py-0.5 font-medium text-amber-700">
+                                        <span className={`rounded-full border px-2 py-0.5 font-medium ${statusBadgeClass(entry.status)}`}>
                                             {FEEDBACK_STATUS_LABELS[entry.status] || entry.status}
                                         </span>
                                         <span>{formatSentAt(entry.createdAt, refreshTicker)}</span>
                                         <span aria-hidden="true">•</span>
                                         <span>{entry.username}</span>
-                                        {entry.selectionCount > 0 && (
-                                            <>
-                                                <span aria-hidden="true">•</span>
-                                                <span>
-                                                    {entry.selectionCount} quoted {entry.selectionCount === 1 ? 'passage' : 'passages'}
-                                                </span>
-                                            </>
-                                        )}
                                     </div>
                                     <p className="mt-1.5 whitespace-pre-wrap text-sm text-gray-800">{entry.body}</p>
+                                    <FeedbackSelections
+                                        selections={entry.selections}
+                                        selectionCount={entry.selectionCount}
+                                    />
                                     {Array.isArray(entry.notes) && entry.notes.length > 0 && (
                                         <div className="mt-2 border-l-2 border-sky-200 pl-3">
                                             <p className="text-[11px] font-semibold uppercase tracking-wide text-sky-700">

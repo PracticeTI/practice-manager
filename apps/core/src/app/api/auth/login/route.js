@@ -1,18 +1,12 @@
 import { NextResponse } from 'next/server'
-import { SignJWT } from 'jose'
-import { findAdminUserByUsername, verifyPassword } from '@/lib/adminUsers.js'
-
-const JWT_SECRET = new TextEncoder().encode(
-  process.env.JWT_SECRET || 'your-secret-key-change-in-production'
-)
-
-async function issueToken(claims) {
-  return new SignJWT(claims)
-    .setProtectedHeader({ alg: 'HS256' })
-    .setIssuedAt()
-    .setExpirationTime('24h')
-    .sign(JWT_SECRET)
-}
+import { verifyPassword } from '@/lib/adminUsers.js'
+import {
+  checkLoginRateLimits,
+  normalizeLoginIdentifier,
+  resolveAdminLoginCandidate,
+} from '@/lib/adminLogin.js'
+import { getAdminIdentityByUsername, issueAdminToken } from '@/lib/adminSessions.js'
+import { clientIp } from '@/lib/rateLimits.js'
 
 function setCookieOnResponse(response) {
   const isSecure = process.env.NODE_ENV === 'production'
@@ -27,36 +21,63 @@ function setCookieOnResponse(response) {
 
 export async function POST(request) {
   try {
-    const { username, password } = await request.json()
+    const body = await request.json().catch(() => ({}))
+    const rawIdentifier = body?.email ?? body?.username ?? body?.identifier ?? ''
+    const password = typeof body?.password === 'string' ? body.password : ''
+    const identifier = normalizeLoginIdentifier(rawIdentifier)
 
-    if (!username || !password) {
-      return NextResponse.json({ error: 'Username and password are required' }, { status: 400 })
+    if (!identifier || !password) {
+      return NextResponse.json({ error: 'Email and password are required' }, { status: 400 })
     }
 
-    // 1. Check superadmin env-var credentials first
+    const limited = await checkLoginRateLimits({ identifier, ip: clientIp(request) })
+    if (!limited.allowed) {
+      const response = NextResponse.json(
+        { error: 'Too many login attempts. Please try again later.' },
+        { status: 429 }
+      )
+      if (limited.retryAfterSeconds) {
+        response.headers.set('Retry-After', String(limited.retryAfterSeconds))
+      }
+      return response
+    }
+
+    // 1. Optional emergency break-glass: env credentials only when both are explicitly set.
     const adminUsername = process.env.ADMIN_USERNAME
     const adminPassword = process.env.ADMIN_PASSWORD
 
-    if (adminUsername && adminPassword && username === adminUsername && password === adminPassword) {
-      const token = await issueToken({ username, role: 'superadmin' })
-      const response = NextResponse.json({ token })
+    if (
+      adminUsername &&
+      adminPassword &&
+      identifier === normalizeLoginIdentifier(adminUsername) &&
+      password === adminPassword
+    ) {
+      const token = await issueAdminToken({ username: adminUsername, role: 'superadmin' })
+      const response = NextResponse.json({ token, username: adminUsername })
       setCookieOnResponse(response)
       return response
     }
 
-    // 2. Fall through to DB-managed admin users
+    // 2. Email login through the verified primary address and credentials,
+    // falling back to the legacy username lookup for one release.
     let dbUser = null
     try {
-      dbUser = await findAdminUserByUsername(username)
+      dbUser = await resolveAdminLoginCandidate(identifier)
     } catch {
       // DB may not be configured; treated as no match
     }
 
     if (dbUser && (await verifyPassword(password, dbUser.password_hash))) {
-      const claims = { username: dbUser.username, role: dbUser.role }
+      const identity = await getAdminIdentityByUsername(dbUser.username)
+      const claims = {
+        username: dbUser.username,
+        role: dbUser.role,
+        sv: identity.sessionVersion,
+      }
+      if (identity.sub) claims.sub = identity.sub
       if (dbUser.domain) claims.domain = dbUser.domain
-      const token = await issueToken(claims)
-      const response = NextResponse.json({ token })
+      const token = await issueAdminToken(claims)
+      const response = NextResponse.json({ token, username: dbUser.username })
       setCookieOnResponse(response)
       return response
     }

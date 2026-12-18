@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server'
 import { detectDatabaseType, getDatabaseConnection } from '@/lib/database'
-import { slugify, upsertContent, createRelationship, findContentBySlug } from '@/lib/contentRelationships'
+import { slugify, upsertContent } from '@/lib/contentRelationships'
 import { requireOperatorAuth } from '@/lib/operatorRouteAuth'
 
 const corsHeaders = {
@@ -102,7 +102,7 @@ export async function POST(request) {
       }
     }
 
-    // Upsert companies, actors, productions, and create relationships
+    // Upsert companies, actors, productions
     let inserted = 0
     for (const p of SIX_PRODUCTIONS) {
       const companySlug = slugify(p.company)
@@ -110,7 +110,7 @@ export async function POST(request) {
       const image = companyImages?.[p.company]?.url || null
 
       // 1. Upsert company
-      const companyId = await upsertContent(conn, dbType, {
+      await upsertContent(conn, dbType, {
         type: 'company',
         slug: companySlug,
         name: p.company,
@@ -121,10 +121,9 @@ export async function POST(request) {
       })
 
       // 2. Upsert actors
-      const actorIds = []
       for (const actorName of p.actors) {
         const actorSlug = slugify(actorName)
-        const actorId = await upsertContent(conn, dbType, {
+        await upsertContent(conn, dbType, {
           type: 'actor',
           slug: actorSlug,
           name: actorName,
@@ -132,11 +131,10 @@ export async function POST(request) {
           test: true,
           verified: false
         })
-        actorIds.push(actorId)
       }
 
       // 3. Upsert production
-      const productionId = await upsertContent(conn, dbType, {
+      await upsertContent(conn, dbType, {
         type: 'production',
         slug: prodSlug,
         title: p.title,
@@ -145,15 +143,6 @@ export async function POST(request) {
         test: true,
         verified: false
       })
-
-      // 4. Create relationships
-      // Link production to company
-      await createRelationship(conn, dbType, productionId, companyId, 'production_company')
-
-      // Link production to actors
-      for (let i = 0; i < actorIds.length; i++) {
-        await createRelationship(conn, dbType, productionId, actorIds[i], 'cast', { position: i + 1 })
-      }
 
       inserted += 1
     }

@@ -5,7 +5,7 @@ import { requireOperatorAuth } from '@/lib/operatorRouteAuth'
 /**
  * POST /api/database/migrate/drop-old-tables
  * Drop legacy content_productions, content_actors, content_companies, content_posts, curated_images tables
- * These have been replaced by the unified content table with content_relationships
+ * These have been replaced by the unified content table
  */
 export async function POST(request) {
     const auth = await requireOperatorAuth(request)

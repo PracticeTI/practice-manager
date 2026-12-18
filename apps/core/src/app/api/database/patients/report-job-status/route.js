@@ -351,7 +351,7 @@ export async function POST(request) {
                 domain,
                 patientId,
                 jobId: Number.isFinite(jobId) && jobId > 0 ? jobId : null,
-                reviewedBy: String(adminUser?.username || adminUser?.email || '').trim() || null,
+                reviewedBy: String(adminUser?.sub || adminUser?.username || adminUser?.email || '').trim() || null,
                 table,
             })
 

@@ -25,8 +25,6 @@ import {
 const CALLOUT_MARKER_PATTERN = /^\s*\[!([A-Za-z][A-Za-z0-9-]*)\]\s*([\s\S]*)$/
 
 // Marker spellings a writer might reach for, mapped onto the palettes we actually draw.
-// `recommendation` shares the solid navy opinion box - the reference report draws the funding
-// request and the closing clinical opinion identically.
 const CALLOUT_VARIANT_ALIASES = {
     evidence: 'evidence',
     'weight-of-evidence': 'evidence',
@@ -41,7 +39,8 @@ const CALLOUT_VARIANT_ALIASES = {
     context: 'finding',
     opinion: 'opinion',
     'clinical-opinion': 'opinion',
-    recommendation: 'opinion',
+    recommendation: 'recommendation',
+    'funding-request': 'recommendation',
     notice: 'notice',
     cover: 'notice',
     'cover-notice': 'notice',

@@ -23,7 +23,12 @@ import { fileURLToPath } from 'node:url'
 import { Client as PgClient } from 'pg'
 import { isLocalPostgresConnectionString } from '../src/lib/supabaseRls.js'
 import { SETTINGS_TABLE_STATEMENTS } from '../src/lib/settingsTables.js'
-import { IDENTITY_INDEX_STATEMENTS, IDENTITY_RLS_STATEMENTS, IDENTITY_TABLE_STATEMENTS } from '../src/lib/identitySchema.js'
+import {
+    IDENTITY_COLUMN_STATEMENTS,
+    IDENTITY_INDEX_STATEMENTS,
+    IDENTITY_RLS_STATEMENTS,
+    IDENTITY_TABLE_STATEMENTS,
+} from '../src/lib/identitySchema.js'
 import {
     DIRECTORY_CHILD_TABLES,
     IDENTITY_TABLES,
@@ -265,6 +270,7 @@ async function main() {
             // inside the transaction before installing its runtime-role policies.
             for (const statement of [
                 ...IDENTITY_TABLE_STATEMENTS,
+                ...IDENTITY_COLUMN_STATEMENTS,
                 ...IDENTITY_INDEX_STATEMENTS,
                 ...IDENTITY_RLS_STATEMENTS,
             ]) {

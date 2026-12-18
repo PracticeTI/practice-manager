@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import { resolveDeploymentRuntime } from '@/lib/deploymentRuntime'
 import { isPreviewBypassEnabled, resolvePreviewBypassDomain } from '@/lib/adminBypassTokens'
+import { hasSuperadminAccount } from '@/lib/superadmin'
 
 export async function GET() {
   try {
@@ -16,10 +17,14 @@ export async function GET() {
     
     const hasUsername = !!process.env.ADMIN_USERNAME
     const hasPassword = !!process.env.ADMIN_PASSWORD
-    const configured = hasUsername && hasPassword
+    const breakGlassConfigured = hasUsername && hasPassword
+    const superadminConfigured = await hasSuperadminAccount().catch(() => false)
+    const configured = breakGlassConfigured || superadminConfigured
 
     return NextResponse.json({
       configured,
+      breakGlassConfigured,
+      superadminConfigured,
       isLocalhost,
       isProduction,
       isVercel,

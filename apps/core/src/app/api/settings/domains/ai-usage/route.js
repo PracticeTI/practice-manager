@@ -7,20 +7,22 @@ import {
 import { detectDatabaseType, getDatabaseConnection } from '@/lib/database'
 import { getDomainSetting, getSystemSetting } from '@/lib/appSettings'
 import { resolvePreferredModel } from '@/lib/aiUsageModel'
+import { getAiProviderDefaultModel } from '@/lib/ai/providers'
 import { summarizeUsageValue } from '@/lib/usageValue'
 import { DEFAULT_DOMAIN_KEY, getHostnameDomainMap } from '@/lib/domainMode'
 
 const DEFAULT_REPORTS_TABLE = 'patient_reports'
 const DEFAULT_REPORT_QUEUE_TABLE = 'patient_report_jobs'
 const DEFAULT_TRANSCRIPTIONS_TABLE = 'patient_transcriptions'
-const DEFAULT_MODEL = 'gpt-4.1-mini'
+const DEFAULT_MODEL = getAiProviderDefaultModel('openai')
 const DEFAULT_BILLING_CURRENCY = 'AUD'
 const WINDOW_DAYS = 30
 
 // Standard (non-batch, short-context) list prices in USD per million tokens, verified on
-// 2026-11-04 against https://platform.claude.com/docs/en/about-claude/pricing and
-// https://developers.openai.com/api/docs/pricing. The report worker keeps the same table in its
-// own repo - keep the two in step.
+// 2026-12-16 against https://platform.claude.com/docs/en/about-claude/pricing,
+// https://developers.openai.com/api/docs/pricing, https://ai.google.dev/gemini-api/docs/pricing,
+// https://api-docs.deepseek.com/quick_start/pricing/ and OpenRouter's model catalog. The report
+// worker keeps the same table in its own repo - keep the two in step.
 //
 // Long-context and >100k-prompt bands are deliberately not modelled: these calls stay inside the
 // short-context band, where the listed rate is the one actually charged. A model missing from this
@@ -28,6 +30,7 @@ const WINDOW_DAYS = 30
 // relying on the fallback.
 const MODEL_PRICING_USD_PER_MILLION = {
     // Claude
+    'claude-fable-5-2': { input: 8.0, output: 40.0 },
     'claude-fable-5-1': { input: 10.0, output: 50.0 },
     'claude-fable-5': { input: 10.0, output: 50.0 },
     'claude-opus-5-5': { input: 4.0, output: 20.0 },
@@ -42,13 +45,37 @@ const MODEL_PRICING_USD_PER_MILLION = {
     'claude-sonnet-4-5': { input: 3.0, output: 15.0 },
     'claude-haiku-5-5': { input: 0.1, output: 0.5 },
     'claude-haiku-4-5': { input: 1.0, output: 5.0 },
-    // OpenRouter (namespaced ids; rates read from GET /v1/models on 2026-11-04)
+    // Gemini
+    'gemini-4-carbon': { input: 4.0, output: 20.0 },
+    'gemini-4-neon': { input: 3.0, output: 15.0 },
+    'gemini-4-hydrogen': { input: 1.5, output: 7.5 },
+    'gemini-3.8-flash': { input: 0.75, output: 3.75 },
+    'gemini-3.6-flash': { input: 0.75, output: 3.75 },
+    'gemini-3.5-flash-lite': { input: 0.3, output: 2.5 },
+    'gemini-3.1-flash-lite': { input: 0.25, output: 1.5 },
+    'gemini-2.5-flash': { input: 0.3, output: 2.5 },
+    'gemini-2.0-flash-lite': { input: 0.1, output: 0.4 },
+    // DeepSeek (peak rates; off-peak is half)
+    'deepseek-v4-pro': { input: 1.32, output: 3.96 },
+    'deepseek-flash': { input: 0.3, output: 1.2 },
+    // OpenRouter (namespaced ids; rates read from the OpenRouter catalog on 2026-12-14)
+    'moonshotai/kimi-k3.1-pro': { input: 0.21, output: 8.1 },
     'moonshotai/kimi-k3': { input: 0.2, output: 16.0 },
+    'qwen/qwen4-max': { input: 1.43, output: 4.28 },
     'qwen/qwen3.8-2.4t-a95b': { input: 2.0, output: 6.0 },
+    'minimax/minimax-m4': { input: 0.8, output: 3.1 },
     'minimax/minimax-m3.1-flash': { input: 0.15, output: 0.6 },
     'xiaomi/mimo-v2.6-pro': { input: 0.43, output: 0.87 },
     'z-ai/glm-5.3': { input: 0.08, output: 3.6 },
     // OpenAI
+    'gpt-6.3-astra': { input: 8.0, output: 40.0 },
+    'gpt-6.2-sol': { input: 2.0, output: 10.0 },
+    'gpt-6.1-terra': { input: 1.0, output: 5.0 },
+    'gpt-6-luna': { input: 0.1, output: 0.5 },
+    'gpt-6.2-astra': { input: 8.0, output: 40.0 },
+    'gpt-6-astra': { input: 10.0, output: 50.0 },
+    'gpt-6.1-sol': { input: 2.0, output: 10.0 },
+    'gpt-6-sol': { input: 2.0, output: 10.0 },
     'gpt-5.6-sol': { input: 4.0, output: 20.0 },
     'gpt-5.6-terra': { input: 2.0, output: 12.0 },
     'gpt-5.6-luna': { input: 0.2, output: 1.2 },

@@ -30,6 +30,8 @@ import { buildWorkerReviewItems } from './workerReviewQueue.js'
 /** The group key the website-enquiry entries are listed under. */
 export const CONTACT_ENQUIRY_GROUP_KEY = 'website-enquiries'
 export const CONTACT_ENQUIRY_GROUP_LABEL = 'Website enquiries'
+export const PRACTICE_SETUP_GROUP_KEY = 'practice-setup'
+export const PRACTICE_SETUP_GROUP_LABEL = 'Practice setup'
 
 /** Deep link into a patient record, on the tab that holds the work. */
 export function buildPatientTaskHref(patientId, tab) {
@@ -120,6 +122,65 @@ export function isContactEnquiryGroup(group) {
     return Boolean(group) && (
         group.groupKey === CONTACT_ENQUIRY_GROUP_KEY || group.kind === 'enquiries'
     )
+}
+
+/** True for practice setup work, which belongs to the practice rather than a patient. */
+export function isPracticeSetupGroup(group) {
+    return Boolean(group) && (
+        group.groupKey === PRACTICE_SETUP_GROUP_KEY || group.kind === 'setup'
+    )
+}
+
+/** First-run setup, expressed as ordinary Tasks entries instead of an interrupting modal. */
+export function buildPracticeSetupGroup({ databaseConfigured = true, aiProviderConfigured = true } = {}) {
+    const items = []
+
+    if (databaseConfigured !== true) {
+        items.push({
+            key: 'practice-setup:database',
+            kind: 'setup',
+            tab: null,
+            count: 1,
+            title: 'Configure the database',
+            detail: 'Add a PostgreSQL connection, then restart the server.',
+            actionLabel: 'Open setup',
+            workerLabel: 'Practice setup',
+            oldestCreatedAt: null,
+            recordIds: ['database'],
+            patientId: null,
+            patientName: PRACTICE_SETUP_GROUP_LABEL,
+            href: '/admin/tools?setup=1',
+        })
+    }
+
+    if (aiProviderConfigured !== true) {
+        items.push({
+            key: 'practice-setup:ai-provider',
+            kind: 'setup',
+            tab: null,
+            count: 1,
+            title: 'Configure an AI provider',
+            detail: 'Choose a provider and add an API key to enable AI features.',
+            actionLabel: 'Open setup',
+            workerLabel: 'Practice setup',
+            oldestCreatedAt: null,
+            recordIds: ['ai-provider'],
+            patientId: null,
+            patientName: PRACTICE_SETUP_GROUP_LABEL,
+            href: '/admin/tools?setup=1',
+        })
+    }
+
+    if (items.length === 0) return null
+
+    return {
+        groupKey: PRACTICE_SETUP_GROUP_KEY,
+        patientId: null,
+        patientName: PRACTICE_SETUP_GROUP_LABEL,
+        items,
+        total: items.length,
+        oldestCreatedAt: null,
+    }
 }
 
 function normalizeId(value) {
@@ -291,12 +352,17 @@ export function flattenPatientTaskItems(groups, limit = Number.POSITIVE_INFINITY
 /** The one-line answer to "how much is waiting?", for page and card headers. */
 export function summarizePatientTasks(groups) {
     const rows = Array.isArray(groups) ? groups : []
-    const patientGroups = rows.filter((group) => !isContactEnquiryGroup(group))
+    const patientGroups = rows.filter((group) => (
+        !isContactEnquiryGroup(group) && !isPracticeSetupGroup(group)
+    ))
     const enquiryTotal = rows
         .filter(isContactEnquiryGroup)
         .reduce((sum, group) => sum + (Number(group?.total) || 0), 0)
+    const setupTotal = rows
+        .filter(isPracticeSetupGroup)
+        .reduce((sum, group) => sum + (Number(group?.total) || 0), 0)
     const patientTotal = patientGroups.reduce((sum, group) => sum + (Number(group?.total) || 0), 0)
-    const total = patientTotal + enquiryTotal
+    const total = patientTotal + enquiryTotal + setupTotal
     const patientCount = patientGroups.length
     const plural = (count, singular, pluralForm = `${singular}s`) => (count === 1 ? singular : pluralForm)
 
@@ -304,11 +370,16 @@ export function summarizePatientTasks(groups) {
     // them separately instead of folding them into a patient count.
     const patientSentence = `${patientTotal} ${plural(patientTotal, 'item')} across ${patientCount} ${plural(patientCount, 'patient')} ${patientTotal === 1 ? 'is' : 'are'} on your list.`
     const enquirySentence = `${enquiryTotal} website ${plural(enquiryTotal, 'enquiry', 'enquiries')} ${enquiryTotal === 1 ? 'is' : 'are'} on your list.`
+    const setupSentence = `${setupTotal} setup ${plural(setupTotal, 'task', 'tasks')} ${setupTotal === 1 ? 'is' : 'are'} on your list.`
 
     let summaryText = 'Nothing from your agents is on your list.'
-    if (patientTotal > 0 && enquiryTotal > 0) summaryText = `${patientSentence} ${enquirySentence}`
+    if (patientTotal > 0 && enquiryTotal > 0 && setupTotal > 0) {
+        summaryText = `${patientSentence} ${enquirySentence} ${setupSentence}`
+    } else if (patientTotal > 0 && enquiryTotal > 0) summaryText = `${patientSentence} ${enquirySentence}`
+    else if (patientTotal > 0 && setupTotal > 0) summaryText = `${patientSentence} ${setupSentence}`
     else if (patientTotal > 0) summaryText = patientSentence
     else if (enquiryTotal > 0) summaryText = enquirySentence
+    else if (setupTotal > 0) summaryText = setupSentence
 
     return {
         patientCount,

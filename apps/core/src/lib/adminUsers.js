@@ -1,9 +1,10 @@
 /**
  * Admin users - DB helpers for role-based access control.
  *
- * Stores additional (non-superadmin) admin users in an `admin_users` table.
- * Superadmin credentials remain in environment variables (ADMIN_USERNAME /
- * ADMIN_PASSWORD).  Every DB-managed user carries an assignable role from
+ * Stores admin users in an `admin_users` table. Seeded superadmins are real
+ * identity accounts with the `superadmin` role; ADMIN_USERNAME / ADMIN_PASSWORD
+ * remain only as an opt-in emergency break-glass. Every DB-managed
+ * user carries an assignable role from
  * [`adminRoles.js`](./adminRoles.js); a role that requires a domain also stores
  * the domain that restricts which hostnames the admin can administer.
  *
@@ -12,6 +13,7 @@
  */
 import { runOptionalDdl, whenTablesMissing } from './pgOptionalDdl.js'
 import { ADMIN_ROLE_DOMAIN_ADMIN, ADMIN_ROLE_LEGACY_ADMIN, DEFAULT_ADMIN_ROLE } from './adminRoles.js'
+import { ensureAdminIdentity } from './identityEmails.js'
 
 import { scrypt, randomBytes, timingSafeEqual } from 'crypto'
 import { promisify } from 'util'
@@ -69,6 +71,20 @@ export async function hashPassword(password) {
     const salt = randomBytes(16).toString('hex')
     const derivedKey = await scryptAsync(password, salt, 64)
     return `${salt}:${derivedKey.toString('hex')}`
+}
+
+/**
+ * Generate the internal handle for a new admin account.
+ *
+ * `username` remains the RLS anchor and `user_settings` key until the re-key,
+ * but it is no longer a user-facing field: derive a readable prefix from the
+ * email address and append random bytes so it is unique and not guessable.
+ */
+export function generateAdminUsername({ email = '' } = {}) {
+    const local = String(email || '').trim().toLowerCase().split('@')[0] || ''
+    const base = local.replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 24)
+    const suffix = randomBytes(4).toString('hex')
+    return base ? `${base}-${suffix}` : `admin-${suffix}`
 }
 
 export async function verifyPassword(password, storedHash) {
@@ -157,7 +173,11 @@ export async function findAdminUserByUsername(username) {
     try {
         await ensureAdminUsersTable(client, dbType)
         const result = await client.query(
-            'SELECT id, username, password_hash, role, domain, email, timezone FROM admin_users WHERE username = $1',
+            `SELECT id, username, password_hash, role, domain, email, timezone
+             FROM admin_users
+             WHERE lower(username) = lower($1)
+             ORDER BY (username = $1) DESC, username ASC
+             LIMIT 1`,
             [username]
         )
         return result.rows[0] || null
@@ -180,6 +200,80 @@ export async function listAdminUsers() {
     } finally {
         await releaseClient(client, dbType)
     }
+}
+
+/**
+ * The practice timezone for a domain: the first admin user assigned to it that has one.
+ *
+ * Reports format appointment times in the practice's local zone rather than the server's, and the
+ * domain admin's profile is where the app already stores that choice. An unset value leaves the
+ * caller to apply its own default.
+ */
+export async function readDomainAdminTimeZone(domain) {
+    const key = String(domain || '').trim().toLowerCase()
+    if (!key) return ''
+
+    const dbType = detectDatabaseType()
+    if (!dbType || dbType === 'mongodb') return ''
+
+    const client = await getDatabaseConnection()
+    try {
+        const result = await client.query(
+            `SELECT timezone FROM admin_users
+             WHERE LOWER(domain) = $1 AND timezone IS NOT NULL AND timezone <> ''
+             ORDER BY id ASC
+             LIMIT 1`,
+            [key]
+        )
+        return String(result.rows?.[0]?.timezone || '').trim()
+    } catch {
+        return ''
+    } finally {
+        await releaseClient(client, dbType)
+    }
+}
+
+/**
+ * Resolve the `admin_users` row behind a `users.id` subject.
+ */
+export async function findAdminUserBySub(sub) {
+    const value = typeof sub === 'string' ? sub.trim() : ''
+    if (!value) return null
+
+    const dbType = detectDatabaseType()
+    if (!dbType || dbType === 'mongodb') return null
+
+    const client = await getDatabaseConnection()
+    try {
+        const result = await client.query(
+            `SELECT a.id, a.username, a.password_hash, a.role, a.domain, a.email, a.timezone, a.created_at
+             FROM users u
+             JOIN admin_users a
+               ON a.id = u.legacy_admin_user_id
+               OR lower(a.username) = lower(u.username)
+             WHERE u.id::text = $1
+             ORDER BY (a.id = u.legacy_admin_user_id) DESC
+             LIMIT 1`,
+            [value]
+        )
+        return result.rows[0] || null
+    } finally {
+        await releaseClient(client, dbType)
+    }
+}
+
+/**
+ * Resolve the admin record for a verified token user, preferring the stable
+ * `sub` claim and falling back to `username` for tokens minted before `sub`.
+ */
+export async function findAdminUserForTokenUser(user) {
+    if (user?.sub) {
+        const bySub = await findAdminUserBySub(user.sub)
+        if (bySub) return bySub
+    }
+    const username = typeof user?.username === 'string' ? user.username.trim() : ''
+    if (!username) return null
+    return findAdminUserByUsername(username)
 }
 
 export async function findAdminUserById(id) {
@@ -206,14 +300,15 @@ export async function createAdminUser({
     domain = null,
     email = null,
     timezone = null,
-}) {
+}, options = {}) {
     const dbType = detectDatabaseType()
     if (!dbType || dbType === 'mongodb') {
         throw new Error('Database not configured or unsupported type for admin users')
     }
 
     const passwordHash = await hashPassword(password)
-    const client = await getDatabaseConnection()
+    const providedConnection = options?.connection || null
+    const client = providedConnection || await getDatabaseConnection()
     try {
         await ensureAdminUsersTable(client, dbType)
         const result = await client.query(
@@ -222,9 +317,15 @@ export async function createAdminUser({
              RETURNING ${ADMIN_USER_COLUMNS}`,
             [username, passwordHash, role, domain, email, timezone]
         )
-        return result.rows[0]
+        const created = result.rows[0]
+        try {
+            await ensureAdminIdentity(client, { ...created, password_hash: passwordHash })
+        } catch (error) {
+            console.warn('[admin-users] failed to create identity row:', error?.message || error)
+        }
+        return created
     } finally {
-        await releaseClient(client, dbType)
+        if (!providedConnection) await releaseClient(client, dbType)
     }
 }
 
@@ -236,7 +337,7 @@ export async function createAdminUser({
  * (see `resolveAdminRoleAssignment`). Returns the updated user, or null when no
  * fields were supplied or the user does not exist.
  */
-export async function updateAdminUser(id, fields = {}) {
+export async function updateAdminUser(id, fields = {}, options = {}) {
     const dbType = detectDatabaseType()
     if (!dbType || dbType === 'mongodb') {
         throw new Error('Database not configured or unsupported type for admin users')
@@ -245,7 +346,9 @@ export async function updateAdminUser(id, fields = {}) {
     const assignments = []
     const values = []
 
-    for (const column of ['role', 'domain', 'email', 'timezone']) {
+    // Email is deliberately excluded: it is an identity attribute and only the
+    // verified email-change flow in identityEmails.js may move it.
+    for (const column of ['role', 'domain', 'timezone']) {
         if (Object.prototype.hasOwnProperty.call(fields, column)) {
             values.push(fields[column])
             assignments.push(`${column} = $${values.length}`)
@@ -255,7 +358,8 @@ export async function updateAdminUser(id, fields = {}) {
     if (assignments.length === 0) return null
 
     values.push(id)
-    const client = await getDatabaseConnection()
+    const providedConnection = options?.connection || null
+    const client = providedConnection || await getDatabaseConnection()
     try {
         await ensureAdminUsersTable(client, dbType)
         const result = await client.query(
@@ -264,24 +368,31 @@ export async function updateAdminUser(id, fields = {}) {
         )
         return result.rows[0] || null
     } finally {
-        await releaseClient(client, dbType)
+        if (!providedConnection) await releaseClient(client, dbType)
     }
 }
 
-export async function deleteAdminUser(id) {
+export async function deleteAdminUser(id, options = {}) {
     const dbType = detectDatabaseType()
     if (!dbType || dbType === 'mongodb') {
         throw new Error('Database not configured or unsupported type for admin users')
     }
 
-    const client = await getDatabaseConnection()
+    const providedConnection = options?.connection || null
+    const client = providedConnection || await getDatabaseConnection()
     try {
         const result = await client.query(
             'DELETE FROM admin_users WHERE id = $1 RETURNING id',
             [id]
         )
-        return (result.rowCount ?? 0) > 0
+        if ((result.rowCount ?? 0) === 0) return false
+        try {
+            await client.query('DELETE FROM users WHERE legacy_admin_user_id = $1', [id])
+        } catch (error) {
+            console.warn('[admin-users] failed to remove identity row:', error?.message || error)
+        }
+        return true
     } finally {
-        await releaseClient(client, dbType)
+        if (!providedConnection) await releaseClient(client, dbType)
     }
 }

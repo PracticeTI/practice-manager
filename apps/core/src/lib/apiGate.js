@@ -41,6 +41,13 @@ export const PUBLIC_API_ROUTES = [
   { path: '/api/auth/setup-status', methods: ['GET'] },
   { path: '/api/auth/setup', methods: ['POST'] },
 
+  // Self-service auth flows reached from emailed one-time links, before a session exists.
+  // Each handler authorizes the caller by the single-use token in the request.
+  { path: '/api/auth/password/forgot', methods: ['POST'] },
+  { path: '/api/auth/password/reset', methods: ['POST'] },
+  { path: '/api/auth/email/verify', methods: ['GET', 'POST'] },
+  { path: '/api/auth/email/revert', methods: ['GET', 'POST'] },
+
   // Brand and social assets fetched by the browser or a scraper with no session.
   { path: '/api/branding/icon', methods: ['GET'] },
   { path: '/api/branding/manifest', methods: ['GET'] },

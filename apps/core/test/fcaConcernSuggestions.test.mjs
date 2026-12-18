@@ -5,6 +5,7 @@ import {
     extractConcernLabels,
     extractConcernsFromAnalysisPayload,
     mergeConcernSuggestions,
+    pendingConcernSuggestions,
 } from '../src/admin-ui/components/fcaConcernSuggestions.js'
 
 test('maps concern keywords to catalog labels in catalog order', () => {
@@ -110,4 +111,21 @@ test('adds only the concerns a saved draft is missing, keeping what was listed',
     )
     // With nothing to add the existing shape is returned unchanged (whitespace-only trimmed).
     assert.deepEqual(buildConcernPrefill(['', '  '], []), ['', ''])
+})
+
+test('keeps only concerns that are not already listed in the fields', () => {
+    assert.deepEqual(
+        pendingConcernSuggestions(
+            ['Fatigue/energy limitations', 'Mobility limitations', ' Home access barriers '],
+            ['fatigue/energy limitations', '', 'Mobility limitations']
+        ),
+        ['Home access barriers']
+    )
+})
+
+test('treats an empty concern list as nothing added yet', () => {
+    assert.deepEqual(
+        pendingConcernSuggestions(['Pain management'], []),
+        ['Pain management']
+    )
 })

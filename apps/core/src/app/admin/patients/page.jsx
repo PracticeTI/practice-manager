@@ -4,6 +4,7 @@ import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'rea
 import { useRouter, useSearchParams } from 'next/navigation'
 import { ChevronDown, ChevronLeft, ChevronRight, MoreVertical, Plus } from 'lucide-react'
 import AdminHeader from '@/admin-ui/components/AdminHeader'
+import AustralianDateInput from '@/components/AustralianDateInput'
 import ReportViewerPanel from '@/admin-ui/components/ReportViewerPanel'
 import PatientCasesPanel from '@/admin-ui/components/PatientCasesPanel'
 import PatientQuotesPanel from '@/admin-ui/components/PatientQuotesPanel'
@@ -18,6 +19,7 @@ import { DEFAULT_WORKER_VISIBILITY, readWorkerVisibility } from '@/lib/aiWorkers
 import { DEFAULT_QUOTE_WRITER_AGENT_CONFIG } from '@/lib/patientQuoteDrafting'
 import { isQuoteWriterQuote, isUnreviewedWorkerQuote } from '@/lib/workerProvenance'
 import { buildWorkerReviewItems, summarizeWorkerReviewItems } from '@/lib/workerReviewQueue'
+import { resolveFcaReportExportOptions } from '@/lib/fcaReportExportOptions'
 import { summarizeAnalysisDocuments } from '@/lib/patientAnalysisDisplay'
 import { DEFAULT_DOMAIN_MODE, getEffectiveDomainMode } from '@/lib/domainMode'
 import { readStoredDefaultDomain } from '@/lib/defaultDomainPreference'
@@ -25,10 +27,11 @@ import { isDocsBackedPageEnabled } from '@/lib/domainFeatureFlags'
 import { getPrivateDomainFcaBuilderArtwork, hasPrivateDomainTrait } from '@/lib/domainExtension'
 import { buildEquipmentQuoteRequest, resolveDomainLogoUrl } from '@/lib/equipmentQuoteRequest'
 import { DEFAULT_EXTERNAL_SOURCE, parsePatientCsv } from '@/lib/patients'
-import { groupEvidenceFactsByDomain, isStructuredSummaryStyle, normalizeStructuredEvidenceFacts, splitScribeSummaryText } from '@/lib/scribeSummaryDisplay'
+import { groupEvidenceFactsByDomain, isStructuredSummaryStyle, normalizeStructuredEvidenceFacts, splitScribeSummaryText, summaryStyleShowsActionItems } from '@/lib/scribeSummaryDisplay'
 import { encodeWavFromFloat32, getAudioExtensionFromMimeType, maybeConvertAudioBlobToWav, mergeFloat32Chunks, splitTranscriptIntoUtterances } from './patientMedia'
+import { createRecordingArchive } from './recordingArchive'
 import { buildPatientMetadata, createDraftSnapshot, derivePatientName, getOverviewDobValue, getOverviewNameValue, getOverviewSuburbValue, normalizeAddressValue, resolveDobField, resolvePatientNameField, resolveSuburbField, toPatientDraft } from './patientMetadata'
-import { AGENT_CARD_STYLES, buildDerivedScribeWorkerPrompt, compareInactiveAgentCardsByFunder, DEFAULT_ANALYST_AGENT_CONFIG, DEFAULT_ASSESSMENT_AGENT_CONFIG, DEFAULT_BILLING_AGENT_CONFIG, DEFAULT_FCA_SUMMARISER_AGENT_CONFIG, DEFAULT_HSR_CREATOR_AGENT_CONFIG, DEFAULT_HSR_SUMMARISER_AGENT_CONFIG, DEFAULT_PATIENT_BILLING_FORM, DEFAULT_REPORTING_AGENT_CONFIG, DEFAULT_SCRIBE_AGENT_CONFIG, DEFAULT_SPLPOSE_FIELDS, DEFAULT_SUMMARY_STYLE, describeSummaryStyleLabel, FCA_SUMMARY_STYLE, findBySummaryStyle, isAgentActiveForPatient, normalizePatientAgents, normalizeSummaryStyleKey, PATIENT_MODAL_TABS, PRIMARY_SUMMARY_STYLE_ORDER, REPORTING_COMPARATIVE_OPTIONS, resolveSummaryStyleRank, shortenScribeActionItemWording, shortenScribeSummaryWording, SUMMARY_STYLE_ORDER } from './patientPageConfig'
+import { AGENT_CARD_STYLES, buildDerivedScribeWorkerPrompt, compareInactiveAgentCardsByFunder, DEFAULT_ANALYST_AGENT_CONFIG, DEFAULT_ASSESSMENT_AGENT_CONFIG, DEFAULT_BILLING_AGENT_CONFIG, DEFAULT_FCA_SUMMARISER_AGENT_CONFIG, DEFAULT_HSR_CREATOR_AGENT_CONFIG, DEFAULT_HSR_SUMMARISER_AGENT_CONFIG, DEFAULT_PATIENT_BILLING_FORM, DEFAULT_REPORTING_AGENT_CONFIG, DEFAULT_SCRIBE_AGENT_CONFIG, DEFAULT_SPLPOSE_FIELDS, DEFAULT_SUMMARY_STYLE, describeSummaryStyleLabel, FCA_SUMMARY_STYLE, findBySummaryStyle, isAgentActiveForPatient, isAgentCardInPlaceWindow, normalizePatientAgents, PATIENT_MODAL_TABS, REPORTING_COMPARATIVE_OPTIONS, resolveSummaryStyleRank, shortenScribeActionItemWording, shortenScribeSummaryWording, sortPatientAgentCards, SUMMARY_STYLE_ORDER } from './patientPageConfig'
 import { PatientTabButton } from './PatientPageParts'
 import { fetchWithTimeout, getReportTypeKey, getReportTypeLabelForReport, isGeneratedReportDraft, isInProgressReport, isWorkingReportDraft, resolveReportEnqueueMethodInfo, resolveReportingSaveImpact } from './patientReporting'
 import { formatDraftTimestamp, safeMetadata, sanitizeModalErrorMessage, toIsoOrNull, toLocalDatetimeInput } from './patientUtils'
@@ -135,6 +138,8 @@ function PatientModal({
     onLoadPatientFileObjectives,
     analysisEvidenceFileId,
     analysisEvidenceError,
+    analysisEvidenceScopeDirty,
+    onClearAnalysisEvidenceScopeDirty,
     onToggleAnalysisEvidenceFile,
     billingRecords,
     billingLoading,
@@ -157,6 +162,7 @@ function PatientModal({
     onAddBillingRecord,
     onDeleteBillingRecord,
     transcriptionRecords,
+    practiceAssessmentTemplates,
     reportTemplates,
     reportTemplatesError,
     transcriptionLoading,
@@ -175,6 +181,7 @@ function PatientModal({
     onStartRecording,
     onStopRecording,
     focusedTranscriptionId,
+    resolveRecordingAudioUrl,
 }) {
     const [activeTab, setActiveTab] = useState('overview')
     // The strip can hold more tabs than the header is wide, so it scrolls
@@ -258,6 +265,22 @@ function PatientModal({
     const [equipmentSuggestionMenuIndex, setEquipmentSuggestionMenuIndex] = useState(null)
     const [equipmentSuggestionResettingIndex, setEquipmentSuggestionResettingIndex] = useState(null)
     const openedCurrentReportFromQueryRef = useRef(false)
+
+    const closeAgentSettings = useCallback(async () => {
+        if (openAgentSettingsKey === 'analyst' && analysisEvidenceScopeDirty) {
+            const shouldRun = window.confirm(
+                'The FCA Analyst document selection has changed. Run the analysis now? Select Cancel to close without running.'
+            )
+            if (shouldRun) {
+                const queued = await onRerunAnalysis?.()
+                if (queued !== true) return
+            } else {
+                onClearAnalysisEvidenceScopeDirty?.()
+            }
+        }
+
+        setOpenAgentSettingsKey('')
+    }, [analysisEvidenceScopeDirty, onClearAnalysisEvidenceScopeDirty, onRerunAnalysis, openAgentSettingsKey])
 
     const sourcingPracticeName = String(domainDisplayName || '').trim() || activeDomain
     const sourcingReplyToEmail = String(domainSourcingReplyTo || '').trim()
@@ -496,13 +519,14 @@ function PatientModal({
 
         const handleKeyDown = (event) => {
             if (event.key === 'Escape') {
-                setOpenAgentSettingsKey('')
+                event.preventDefault()
+                void closeAgentSettings()
             }
         }
 
         window.addEventListener('keydown', handleKeyDown)
         return () => window.removeEventListener('keydown', handleKeyDown)
-    }, [openAgentSettingsKey])
+    }, [closeAgentSettings, openAgentSettingsKey])
 
     useEffect(() => {
         const agents = normalizePatientAgents(draft?.agents)
@@ -1137,6 +1161,7 @@ function PatientModal({
                     patient_id: patientId,
                     patient_name: patientName || null,
                     report_markdown: String(reportMarkdown || ''),
+                    ...resolveFcaReportExportOptions(openReport),
                 }),
             })
 
@@ -1314,6 +1339,9 @@ function PatientModal({
     ).trim().toLowerCase()
     const isNdisFundedPatient = reportingFunder === 'ndis'
     const isAgentActive = (agent) => isAgentActiveForPatient(agent, { isNdisFundedPatient, agents: overviewAgents, fcaSummaryExists })
+    // Temporary placement override — see isAgentCardInPlaceWindow. Off cards hold their
+    // normal slot (in the viewer's local day) instead of moving to the Inactive group.
+    const keepAgentCardsInPlace = isAgentCardInPlaceWindow()
     const handleBuildFca = () => {
         if (typeof window === 'undefined') return
 
@@ -1409,29 +1437,13 @@ function PatientModal({
             // instead of a grid card, so drop the grid duplicate to avoid two cards driving
             // the same `reporting` agent.
             .filter((agent) => !(agent.key === 'reporting' && hasPrivateDomainTrait(activeDomain, 'fcaBuilderHero')))
-        const hasActiveAgent = visibleAgents.some((agent) => isActive(agent))
-
-        return visibleAgents.sort((left, right) => {
-            const leftEnabled = isActive(left)
-            const rightEnabled = isActive(right)
-            if (hasActiveAgent && leftEnabled !== rightEnabled) {
-                return leftEnabled ? -1 : 1
-            }
-
-            if (!hasActiveAgent || (leftEnabled && rightEnabled)) {
-                const leftType = AGENT_CARD_STYLES[left.style || 'general']?.badge || ''
-                const rightType = AGENT_CARD_STYLES[right.style || 'general']?.badge || ''
-                const typeComparison = leftType.localeCompare(rightType, undefined, { sensitivity: 'base' })
-                if (typeComparison !== 0) return typeComparison
-            }
-
-            return String(left.label || '').localeCompare(String(right.label || ''), undefined, { sensitivity: 'base' })
-        })
-    }, [overviewAgents, workerVisibility, isNdisFundedPatient, fcaSummaryExists, activeDomain])
+        return sortPatientAgentCards(visibleAgents, { isActive, keepInPlace: keepAgentCardsInPlace })
+    }, [overviewAgents, workerVisibility, isNdisFundedPatient, fcaSummaryExists, activeDomain, keepAgentCardsInPlace])
     // Render active agents first, then the full-width HSR Writer card (the former
     // "HSR Writer v2" hero — now the canonical HSR Writer after the original duplicate
     // grid card was deprecated), then push the remaining inactive agents to the bottom
-    // of the AI workers section.
+    // of the AI workers section. While the temporary placement override is active, every
+    // card keeps its normal slot and there is no separate inactive run or heading.
     const hsrWriterDomainVisible = workerVisibility.hsrCreator !== false
     // Domains that declare the fcaBuilderHero trait promote the FCA Builder to the
     // full-width hero card (same layout as the HSR Writer hero below, with the domain's
@@ -1443,13 +1455,19 @@ function PatientModal({
     const inactiveAgentCards = patientAgentCards
         .filter((agent) => !isAgentActive(agent))
         .sort((left, right) => compareInactiveAgentCardsByFunder(left, right, reportingFunder))
-    const firstInactiveAgentKey = inactiveAgentCards[0]?.key
-    const agentCardOrder = [
-        ...activeAgentCards,
-        ...(fcaBuilderHeroVisible ? [{ key: '__fcaBuilderHero__' }] : []),
-        ...(hsrWriterDomainVisible ? [{ key: '__hsrWriterHero__' }] : []),
-        ...inactiveAgentCards,
-    ]
+    const firstInactiveAgentKey = keepAgentCardsInPlace ? null : inactiveAgentCards[0]?.key
+    const agentCardOrder = keepAgentCardsInPlace
+        ? [
+            ...(fcaBuilderHeroVisible ? [{ key: '__fcaBuilderHero__' }] : []),
+            ...(hsrWriterDomainVisible ? [{ key: '__hsrWriterHero__' }] : []),
+            ...patientAgentCards,
+        ]
+        : [
+            ...activeAgentCards,
+            ...(fcaBuilderHeroVisible ? [{ key: '__fcaBuilderHero__' }] : []),
+            ...(hsrWriterDomainVisible ? [{ key: '__hsrWriterHero__' }] : []),
+            ...inactiveAgentCards,
+        ]
     // Hero cards share one row, so only the first hero marker in the order renders that row.
     const firstWorkerHeroKey = agentCardOrder.find((agent) => agent.key === '__fcaBuilderHero__' || agent.key === '__hsrWriterHero__')?.key
 
@@ -1494,10 +1512,9 @@ function PatientModal({
 
         if (lowerType === 'date') {
             return (
-                <input
-                    type="date"
+                <AustralianDateInput
                     value={String(value || '')}
-                    onChange={(event) => onChangeField(field.id, event.target.value)}
+                    onChange={(next) => onChangeField(field.id, next)}
                     className="mt-1 w-full rounded-md border border-gray-300 px-3 py-2 text-sm"
                 />
             )
@@ -1671,22 +1688,15 @@ function PatientModal({
         }
         return groups
     }, [])
-    // The FCA summary is the primary summary view for any patient who has one: it leads the
-    // version strip (before General Summary) and opens by default. The generic style stays
-    // primary for patients with no FCA summary.
-    const hasFcaSummary = summaryStyleGroups.some((group) => normalizeSummaryStyleKey(group.style) === FCA_SUMMARY_STYLE)
-    const primarySummaryStyle = hasFcaSummary ? FCA_SUMMARY_STYLE : DEFAULT_SUMMARY_STYLE
-    // Sort by the canonical style order: the API returns newest-updated first, so without this the
-    // style views reshuffle every time the worker regenerates a single style.
-    const summaryStyleOrder = hasFcaSummary ? PRIMARY_SUMMARY_STYLE_ORDER : SUMMARY_STYLE_ORDER
-    summaryStyleGroups.sort((a, b) => resolveSummaryStyleRank(a.style, summaryStyleOrder) - resolveSummaryStyleRank(b.style, summaryStyleOrder))
+    // Sort by the canonical style order, which puts the General summary first whenever the patient
+    // has one: the API returns newest-updated first, so without this the style views reshuffle every
+    // time the worker regenerates a single style.
+    summaryStyleGroups.sort((a, b) => resolveSummaryStyleRank(a.style) - resolveSummaryStyleRank(b.style))
     // A patient only holds the styles that were actually summarised, while `selectedSummaryStyle`
-    // stays empty until a style is asked for by name. Fall back to the primary style and then to
-    // the generic style, so an untouched view lands on the primary summary and an OTF10-only or
-    // FCA-only patient opens on a real style view instead of an empty tab in front of a summary
-    // labelled as the wrong style.
+    // stays empty until a style is asked for by name. Fall back to the General summary and then to
+    // the first tab, so an untouched view opens on the tab at the front of the strip and an
+    // OTF10-only or FCA-only patient opens on a real style view instead of an empty tab.
     const activeSummaryGroup = findBySummaryStyle(summaryStyleGroups, selectedSummaryStyle)
-        || findBySummaryStyle(summaryStyleGroups, primarySummaryStyle)
         || findBySummaryStyle(summaryStyleGroups, DEFAULT_SUMMARY_STYLE)
         || summaryStyleGroups[0]
         || null
@@ -1723,14 +1733,19 @@ function PatientModal({
     const scribeSummaryActionItems = Array.isArray(scribeSummaryPayload?.actionItems)
         ? scribeSummaryPayload.actionItems.map((item) => shortenScribeActionItemWording(String(item || '').trim())).filter(Boolean)
         : []
-    const showScribeSummaryActionItems = scribeSummaryActionItems.length > 0
+    const hasScribeSummaryActionItems = scribeSummaryActionItems.length > 0
+    // Only the General Summary version owns the Action items card. Assessment drafts and the
+    // FCA/OTF10 evidence views are report prerequisites, so they must not render it even when an
+    // older stored payload still lists action items.
+    const showScribeSummaryActionItems = hasScribeSummaryActionItems
+        && summaryStyleShowsActionItems(selectedSummary?.summaryStyle || activeSummaryGroupKey)
     const scribeSummaryBulletLines = scribeSummaryTextParts.items
         // In the structured view the evidence text lines are replaced by the fact blocks, and the
-        // follow-up lines are only kept when the Action items card is not already listing them.
+        // follow-up lines are dropped because the payload's action items already carry them.
         .filter((item) => {
             if (!showScribeSummaryEvidence) return true
             if (item.kind === 'topic') return true
-            if (item.kind === 'followUp') return !showScribeSummaryActionItems
+            if (item.kind === 'followUp') return !hasScribeSummaryActionItems
             return false
         })
         .map((item) => item.text)
@@ -2256,6 +2271,8 @@ function PatientModal({
                             analysisConfig={analysisConfig}
                             analysisEvidenceError={analysisEvidenceError}
                             analysisEvidenceFileId={analysisEvidenceFileId}
+                            onCloseAgentSettings={closeAgentSettings}
+                            analysisRerunning={analysisRerunning}
                             analysisJobLoading={analysisJobLoading}
                             analysisJobStatus={analysisJobStatus}
                             billingConfig={billingConfig}
@@ -2288,6 +2305,7 @@ function PatientModal({
                             onChangeOverviewDob={onChangeOverviewDob}
                             onChangeOverviewName={onChangeOverviewName}
                             onChangeOverviewSuburb={onChangeOverviewSuburb}
+                            onRerunAnalysis={onRerunAnalysis}
                             onToggleAgent={onToggleAgent}
                             onToggleAnalysisEvidenceFile={onToggleAnalysisEvidenceFile}
                             openAgentSettingsKey={openAgentSettingsKey}
@@ -2299,6 +2317,7 @@ function PatientModal({
                             patientFilesLoading={patientFilesLoading}
                             quoteWriterConfig={quoteWriterConfig}
                             reportTemplates={reportTemplates}
+                            practiceAssessmentTemplates={practiceAssessmentTemplates}
                             reportTemplatesError={reportTemplatesError}
                             reportJobLoading={reportJobLoading}
                             reportJobStatus={reportJobStatus}
@@ -2678,6 +2697,7 @@ function PatientModal({
                             recorderPermission={recorderPermission}
                             recorderReady={recorderReady}
                             recorderSupported={recorderSupported}
+                            resolveRecordingAudioUrl={resolveRecordingAudioUrl}
                             scribeJobLoading={scribeJobLoading}
                             scribeJobStatus={scribeJobStatus}
                             scribeSummary={scribeSummary}
@@ -2887,6 +2907,7 @@ function PatientsPageContent() {
     const [patientAnalysisLoading, setPatientAnalysisLoading] = useState(false)
     const [patientAnalysisError, setPatientAnalysisError] = useState('')
     const [reportTemplates, setReportTemplates] = useState([])
+    const [practiceAssessmentTemplates, setPracticeAssessmentTemplates] = useState({})
     const [reportTemplatesError, setReportTemplatesError] = useState('')
     const [analysisDeleting, setAnalysisDeleting] = useState(false)
     const [analysisRerunning, setAnalysisRerunning] = useState(false)
@@ -2901,6 +2922,7 @@ function PatientsPageContent() {
     const [patientFilesError, setPatientFilesError] = useState('')
     const [analysisEvidenceFileId, setAnalysisEvidenceFileId] = useState('')
     const [analysisEvidenceError, setAnalysisEvidenceError] = useState('')
+    const [analysisEvidenceScopeDirtyPatientId, setAnalysisEvidenceScopeDirtyPatientId] = useState('')
     const [recorderSupported, setRecorderSupported] = useState(false)
     const [recorderReady, setRecorderReady] = useState(false)
     const [recorderPermission, setRecorderPermission] = useState('unknown')
@@ -2929,6 +2951,7 @@ function PatientsPageContent() {
     const pcmSilenceGainRef = useRef(null)
     const pcmChunksRef = useRef([])
     const pcmSampleRateRef = useRef(44100)
+    const recordingArchiveRef = useRef(null)
 
     const reportStatusCacheKey = useCallback((patientId, domain) => {
         const normalizedPatientId = String(patientId || '').trim()
@@ -3220,6 +3243,7 @@ function PatientsPageContent() {
                 throw new Error(data?.error || 'Failed to load assessment templates')
             }
             setReportTemplates(Array.isArray(data?.files) ? data.files : [])
+            setPracticeAssessmentTemplates(data?.assessmentTemplates && typeof data.assessmentTemplates === 'object' ? data.assessmentTemplates : {})
         } catch (error) {
             setReportTemplates([])
             setReportTemplatesError(error?.message || 'Failed to load assessment templates')
@@ -3594,7 +3618,7 @@ function PatientsPageContent() {
         return fallbackName
     }, [])
 
-    const downloadFormalReportForWord = useCallback(async ({ patientId, domain, patientName, reportMarkdown }) => {
+    const downloadFormalReportForWord = useCallback(async ({ patientId, domain, patientName, reportMarkdown, report }) => {
         const numericPatientId = String(patientId || '').trim()
         if (!numericPatientId || !domain) {
             throw new Error('Missing patient context for report download')
@@ -3615,6 +3639,7 @@ function PatientsPageContent() {
                     patient_id: numericPatientId,
                     patient_name: String(patientName || '').trim() || null,
                     report_markdown: String(reportMarkdown || ''),
+                    ...resolveFcaReportExportOptions(report),
                 }),
             })
 
@@ -3652,7 +3677,7 @@ function PatientsPageContent() {
         }
     }, [getAdminAuthHeaders, parseDownloadFileName])
 
-    const exportFormalReportUsingTemplate = useCallback(async ({ patientId, domain, patientName, reportMarkdown }) => {
+    const exportFormalReportUsingTemplate = useCallback(async ({ patientId, domain, patientName, reportMarkdown, report }) => {
         const numericPatientId = String(patientId || '').trim()
         if (!numericPatientId || !domain) {
             throw new Error('Missing patient context for template export')
@@ -3673,6 +3698,7 @@ function PatientsPageContent() {
                     patient_id: numericPatientId,
                     patient_name: String(patientName || '').trim() || null,
                     report_markdown: String(reportMarkdown || ''),
+                    ...resolveFcaReportExportOptions(report),
                 }),
             })
 
@@ -3986,10 +4012,11 @@ function PatientsPageContent() {
     // worker prompt, or a different AI model.
     const handleRerunAnalysis = useCallback(async () => {
         const patientId = String(draft?.id || '').trim()
-        if (!patientId || !activeDomain) return
+        if (!patientId || !activeDomain) return false
 
         setAnalysisRerunning(true)
         setPatientAnalysisError('')
+        setAnalysisEvidenceError('')
         try {
             const headers = await getAdminAuthHeaders()
             const response = await fetchWithTimeout('/api/database/patients/analysis', {
@@ -4004,9 +4031,14 @@ function PatientsPageContent() {
 
             setStatusMessage('Analysis queued. The FCA Analyst will run it on the domain\u2019s configured model.')
             setStatusTone('success')
+            setAnalysisEvidenceScopeDirtyPatientId('')
             await refreshAnalysisJobStatus(patientId, activeDomain)
+            return true
         } catch (error) {
-            setPatientAnalysisError(error?.message || 'Failed to queue analysis')
+            const message = error?.message || 'Failed to queue analysis'
+            setPatientAnalysisError(message)
+            setAnalysisEvidenceError(message)
+            return false
         } finally {
             setAnalysisRerunning(false)
         }
@@ -4096,6 +4128,30 @@ function PatientsPageContent() {
         }
     }, [getAdminAuthHeaders])
 
+    // `<audio src>` cannot carry an Authorization header, so the route mints a token
+    // scoped to one recording and returns the URL to use. The domain is the active
+    // one, not the hostname: a superadmin can be acting on another domain here.
+    const resolveRecordingAudioUrl = useCallback(async (recordingId) => {
+        const normalizedId = String(recordingId || '').trim()
+        if (!normalizedId) throw new Error('Recording is not available')
+
+        const headers = await getAdminAuthHeaders()
+        const domain = String(activeDomain || '').trim()
+        const suffix = domain ? `?domain=${encodeURIComponent(domain)}` : ''
+        const response = await fetchWithTimeout(
+            `/api/database/patient-recordings/${encodeURIComponent(normalizedId)}${suffix}`,
+            { cache: 'no-store', headers }
+        )
+        const data = await response.json().catch(() => ({}))
+        if (!response.ok) {
+            throw new Error(data?.error || 'Failed to load the recording')
+        }
+
+        const audioUrl = String(data?.audio_url || '').trim()
+        if (!audioUrl) throw new Error('The recording link could not be created')
+        return { url: audioUrl, mimeType: String(data?.recording?.mime_type || '') }
+    }, [activeDomain, getAdminAuthHeaders])
+
     const refreshPatientFiles = useCallback(async (patientId, domain) => {
         const normalizedPatientId = String(patientId || '').trim()
         if (!normalizedPatientId || !domain) {
@@ -4145,9 +4201,8 @@ function PatientsPageContent() {
         }
     }, [activeDomain, draft, getAdminAuthHeaders, refreshPatientFiles])
 
-    // Moving a document in or out of the analyst's evidence scope changes what the analyst reads,
-    // so the API re-runs the analysis as part of the same request. The flag is written first, so a
-    // queueing failure is reported as a notice rather than as a failed toggle.
+    // Scope changes are saved without queueing. The settings panel lets the clinician select all
+    // desired documents first, then explicitly start one analyst run.
     const toggleAnalysisEvidenceFile = useCallback(async (file, nextValue) => {
         const fileId = String(file?.id || '').trim()
         const patientId = String(draft?.id || '').trim()
@@ -4160,22 +4215,19 @@ function PatientsPageContent() {
             const response = await fetchWithTimeout(`/api/database/patient-files/${encodeURIComponent(fileId)}`, {
                 method: 'PATCH',
                 headers: { ...headers, 'Content-Type': 'application/json' },
-                body: JSON.stringify({ domain: activeDomain, analysis_evidence: nextValue }),
+                body: JSON.stringify({
+                    domain: activeDomain,
+                    analysis_evidence: nextValue,
+                    queue_analysis: false,
+                }),
             })
             const data = await response.json().catch(() => ({}))
             if (!response.ok) throw new Error(data?.error || 'Failed to update analyst scope')
 
             await refreshPatientFiles(patientId, activeDomain)
 
-            if (data?.queueError) {
-                setAnalysisEvidenceError(`Scope saved, but the analyst re-run could not be queued: ${data.queueError}`)
-                return
-            }
-            setStatusMessage(
-                data?.analysisQueued
-                    ? 'Analyst scope updated. The analysis will re-run with the current documents.'
-                    : 'Analyst scope updated.'
-            )
+            setAnalysisEvidenceScopeDirtyPatientId(patientId)
+            setStatusMessage('Analyst scope updated. Run the analysis when your selection is complete.')
             setStatusTone('success')
         } catch (error) {
             setAnalysisEvidenceError(error?.message || 'Failed to update analyst scope')
@@ -4335,6 +4387,26 @@ function PatientsPageContent() {
                 throw new Error('No microphone input track available')
             }
             setRecorderPermission('granted')
+
+            // The archive is a second tap on the same stream. It must never prevent the
+            // live transcript from running, so a failure here is reported and ignored.
+            try {
+                const archive = createRecordingArchive({
+                    stream,
+                    domain: activeDomain,
+                    patientId,
+                    getHeaders: getAdminAuthHeaders,
+                    getTranscriptionId: () => activeTranscriptionIdRef.current,
+                    onError: (error) => {
+                        setTranscriptionError(error?.message || 'The recording could not be archived')
+                    },
+                })
+                archive.start()
+                recordingArchiveRef.current = archive
+            } catch (error) {
+                recordingArchiveRef.current = null
+                setTranscriptionError(error?.message || 'The recording could not be archived')
+            }
 
             const preferredMimeTypes = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4']
             let selectedMimeType = ''
@@ -4581,6 +4653,9 @@ function PatientsPageContent() {
                 setRecorderHint('No usable microphone device was found. Connect a microphone and try again.')
             }
             setTranscriptionError(error?.message || 'Unable to start recording')
+            const archive = recordingArchiveRef.current
+            recordingArchiveRef.current = null
+            if (archive) Promise.resolve(archive.stop()).catch(() => null)
             if (mediaStreamRef.current) {
                 for (const track of mediaStreamRef.current.getTracks()) {
                     track.stop()
@@ -4594,6 +4669,13 @@ function PatientsPageContent() {
         }
     }, [activeDomain, draft?.id, getAdminAuthHeaders, recorderActive, recorderBusy, recorderSupported, refreshTranscriptionsForPatient])
 
+    const stopRecordingArchive = useCallback(() => {
+        const archive = recordingArchiveRef.current
+        recordingArchiveRef.current = null
+        if (!archive) return Promise.resolve()
+        return Promise.resolve(archive.stop()).catch(() => null)
+    }, [])
+
     const stopTranscriptionRecording = useCallback(() => {
         if (usePcmFallbackRef.current) {
             const patientId = String(draft?.id || '').trim()
@@ -4604,6 +4686,9 @@ function PatientsPageContent() {
 
             setRecorderBusy(true)
             stopRequestedRef.current = true
+            // Stop capturing the archive first: its fragments are already streaming, so
+            // the final fragment and the duration follow on their own.
+            stopRecordingArchive()
 
             if (recorderFlushIntervalRef.current) {
                 clearInterval(recorderFlushIntervalRef.current)
@@ -4707,6 +4792,7 @@ function PatientsPageContent() {
 
         setRecorderBusy(true)
         stopRequestedRef.current = true
+        stopRecordingArchive()
         if (recorderFlushIntervalRef.current) {
             clearInterval(recorderFlushIntervalRef.current)
             recorderFlushIntervalRef.current = null
@@ -4719,7 +4805,7 @@ function PatientsPageContent() {
             }
         }
         recorder.stop()
-    }, [activeDomain, getAdminAuthHeaders, refreshTranscriptionsForPatient, draft?.id])
+    }, [activeDomain, getAdminAuthHeaders, refreshTranscriptionsForPatient, draft?.id, stopRecordingArchive])
 
     useEffect(() => {
         return () => {
@@ -4736,6 +4822,10 @@ function PatientsPageContent() {
                 clearInterval(recorderFlushIntervalRef.current)
                 recorderFlushIntervalRef.current = null
             }
+
+            const archive = recordingArchiveRef.current
+            recordingArchiveRef.current = null
+            if (archive) Promise.resolve(archive.stop()).catch(() => null)
 
             try { pcmProcessorRef.current?.disconnect?.() } catch { }
             try { pcmSourceRef.current?.disconnect?.() } catch { }
@@ -5280,11 +5370,16 @@ function PatientsPageContent() {
 
     const updateDraftAgentToggle = async (agentKey, enabled) => {
         const key = String(agentKey || '').trim().toLowerCase()
-        if (key !== 'reporting' && key !== 'equipmentsourcer' && key !== 'hsrcreator' && key !== 'hsrsummariser' && key !== 'fcasummariser' && key !== 'cansbuilder' && key !== 'fimbuilder' && key !== 'whodasbuilder' && key !== 'billing' && key !== 'analyst' && key !== 'scribe') return
-        const normalizedKey = key === 'equipmentsourcer' ? 'equipmentSourcer' : key === 'hsrcreator' ? 'hsrCreator' : key === 'hsrsummariser' ? 'hsrSummariser' : key === 'fcasummariser' ? 'fcaSummariser' : key === 'cansbuilder' ? 'cansBuilder' : key === 'fimbuilder' ? 'fimBuilder' : key === 'whodasbuilder' ? 'whodasBuilder' : key
+        if (key !== 'reporting' && key !== 'equipmentsourcer' && key !== 'hsrcreator' && key !== 'hsrsummariser' && key !== 'fcasummariser' && key !== 'cansbuilder' && key !== 'fimbuilder' && key !== 'whodasbuilder' && key !== 'quotewriter' && key !== 'billing' && key !== 'analyst' && key !== 'scribe') return
+        const normalizedKey = key === 'equipmentsourcer' ? 'equipmentSourcer' : key === 'hsrcreator' ? 'hsrCreator' : key === 'hsrsummariser' ? 'hsrSummariser' : key === 'fcasummariser' ? 'fcaSummariser' : key === 'cansbuilder' ? 'cansBuilder' : key === 'fimbuilder' ? 'fimBuilder' : key === 'whodasbuilder' ? 'whodasBuilder' : key === 'quotewriter' ? 'quoteWriter' : key
         const enablesHsrSummariser = normalizedKey === 'hsrCreator' && enabled === true
 
         const previousAgents = normalizePatientAgents(draft?.agents)
+        const applyToggle = (agents) => ({
+            ...normalizePatientAgents(agents),
+            [normalizedKey]: enabled === true,
+            ...(enablesHsrSummariser ? { hsrSummariser: true } : {}),
+        })
         // An absent FCA flag means "derive from the summaries", so a failed toggle must restore
         // the absence rather than writing an explicit false.
         const restoreAgents = (agents) => {
@@ -5297,19 +5392,11 @@ function PatientsPageContent() {
             if (enablesHsrSummariser) restored.hsrSummariser = previousAgents.hsrSummariser === true
             return restored
         }
-        let nextDraft = null
-        setDraft((prev) => {
-            if (!prev) return prev
-            nextDraft = {
-                ...prev,
-                agents: {
-                    ...normalizePatientAgents(prev.agents),
-                    [normalizedKey]: enabled === true,
-                    ...(enablesHsrSummariser ? { hsrSummariser: true } : {}),
-                },
-            }
-            return nextDraft
-        })
+        // Derive the write payload from the current draft instead of reading it back out of the
+        // state updater: React may defer that updater (for example when other edits are already
+        // pending), which left `nextDraft` null and silently skipped the save.
+        const nextDraft = draft ? { ...draft, agents: applyToggle(draft.agents) } : null
+        setDraft((prev) => (prev ? { ...prev, agents: applyToggle(prev.agents) } : prev))
 
         const patientId = String(nextDraft?.id || '').trim()
         if (modalMode !== 'edit' || !patientId) {
@@ -5432,15 +5519,22 @@ function PatientsPageContent() {
                 }
             }
 
-            if (normalizedKey === 'scribe' || normalizedKey === 'hsrSummariser' || normalizedKey === 'fcaSummariser') {
-                if (enabled === true && normalizedKey !== 'fcaSummariser') {
-                    setScribeJobStatus((prev) => ({
-                        ...(prev || {}),
-                        status: 'queued',
-                        statusLabel: 'Waiting',
-                    }))
-                } else if (normalizedKey !== 'fcaSummariser') {
-                    setScribeJobStatus(null)
+            const isAssessmentAgent = normalizedKey === 'cansBuilder'
+                || normalizedKey === 'fimBuilder'
+                || normalizedKey === 'whodasBuilder'
+            if (normalizedKey === 'scribe' || normalizedKey === 'hsrSummariser' || normalizedKey === 'fcaSummariser' || isAssessmentAgent) {
+                // Assessment drafters share the transcript queue, so refresh it here too rather
+                // than making the card wait for a Save to reveal that its job was queued.
+                if (!isAssessmentAgent) {
+                    if (enabled === true && normalizedKey !== 'fcaSummariser') {
+                        setScribeJobStatus((prev) => ({
+                            ...(prev || {}),
+                            status: 'queued',
+                            statusLabel: 'Waiting',
+                        }))
+                    } else if (normalizedKey !== 'fcaSummariser') {
+                        setScribeJobStatus(null)
+                    }
                 }
                 await Promise.all([
                     refreshScribeJobStatus(patientId, activeDomain),
@@ -6267,6 +6361,11 @@ function PatientsPageContent() {
                 onLoadPatientFileObjectives={loadPatientFileObjectives}
                 analysisEvidenceFileId={analysisEvidenceFileId}
                 analysisEvidenceError={analysisEvidenceError}
+                analysisEvidenceScopeDirty={
+                    Boolean(draft?.id)
+                    && analysisEvidenceScopeDirtyPatientId === String(draft.id)
+                }
+                onClearAnalysisEvidenceScopeDirty={() => setAnalysisEvidenceScopeDirtyPatientId('')}
                 onToggleAnalysisEvidenceFile={toggleAnalysisEvidenceFile}
                 billingRecords={billingRecords}
                 billingLoading={billingLoading}
@@ -6306,17 +6405,20 @@ function PatientsPageContent() {
                     domain: activeDomain,
                     patientName: derivePatientName(schemaFields, draft?.answers, draft?.patient_name),
                     reportMarkdown,
+                    report: formalReport,
                 })}
                 onExportFormalReportTemplateDocx={(reportMarkdown) => exportFormalReportUsingTemplate({
                     patientId: draft?.id,
                     domain: activeDomain,
                     patientName: derivePatientName(schemaFields, draft?.answers, draft?.patient_name),
                     reportMarkdown,
+                    report: formalReport,
                 })}
                 onChangeBillingForm={updateBillingFormField}
                 onAddBillingRecord={handleAddBillingRecord}
                 onDeleteBillingRecord={handleDeleteBillingRecord}
                 transcriptionRecords={transcriptionRecords}
+                practiceAssessmentTemplates={practiceAssessmentTemplates}
                 reportTemplates={reportTemplates}
                 reportTemplatesError={reportTemplatesError}
                 transcriptionLoading={transcriptionLoading}
@@ -6330,6 +6432,7 @@ function PatientsPageContent() {
                 recorderBusy={recorderBusy}
                 liveTranscript={liveTranscript}
                 onRefreshTranscriptions={() => refreshTranscriptionsForPatient(draft?.id, activeDomain, { includePendingDeleteId: focusedTranscriptionId })}
+                resolveRecordingAudioUrl={resolveRecordingAudioUrl}
                 onDeleteTranscription={handleDeleteTranscription}
                 onRestoreTranscription={handleRestoreTranscription}
                 onStartRecording={startTranscriptionRecording}

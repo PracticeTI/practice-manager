@@ -1,13 +1,18 @@
 // Audio transcription across providers.
 //
 // The AI SDK exposes a single `transcribe()` call over a provider transcription
-// model, so switching vendors is a factory swap. OpenAI and Gemini offer
-// speech-to-text; Claude and DeepSeek do not, and say so explicitly.
+// model, so switching vendors is a factory swap. OpenAI, Gemini and OpenRouter
+// offer speech-to-text; Claude and DeepSeek do not, and say so explicitly.
 
 import { transcribe } from 'ai'
 import { createOpenAI } from '@ai-sdk/openai'
 import { createGoogleGenerativeAI } from '@ai-sdk/google'
-import { AI_PROVIDER_GEMINI, AI_PROVIDER_OPENAI, getAiProviderMeta } from './providers.js'
+import {
+    AI_PROVIDER_GEMINI,
+    AI_PROVIDER_OPENAI,
+    AI_PROVIDER_OPENROUTER,
+    getAiProviderMeta,
+} from './providers.js'
 import { resolveAiConfig } from './credentials.js'
 import { AI_SERVICE_TRANSCRIPTION, resolveServiceProvider } from './services.js'
 import { recordNonRedactableEgress } from '../privacy/index.js'
@@ -15,7 +20,9 @@ import { recordNonRedactableEgress } from '../privacy/index.js'
 function createTranscriptionModel(config) {
     const { apiKey, baseUrl, model, provider } = config
 
-    if (provider === AI_PROVIDER_OPENAI) {
+    // OpenRouter serves an OpenAI-shaped multipart /audio/transcriptions endpoint,
+    // so the OpenAI transcription adapter can talk to it with its base URL.
+    if (provider === AI_PROVIDER_OPENAI || provider === AI_PROVIDER_OPENROUTER) {
         return createOpenAI({ apiKey, baseURL: baseUrl }).transcription(model)
     }
     if (provider === AI_PROVIDER_GEMINI) {
@@ -31,6 +38,25 @@ function isNoTranscriptError(error) {
 }
 
 /**
+ * The AI SDK accepts raw audio bytes or a base64 string, not a `File`/`Blob`.
+ * Routes upload multipart bodies, so a `File` is the normal input here; convert it
+ * once rather than leaving every caller to know the provider's expectation.
+ *
+ * @param {unknown} audio
+ * @returns {Promise<unknown>}
+ */
+export async function normalizeAudioInput(audio) {
+    if (!audio) return audio
+    if (typeof audio === 'string') return audio
+    if (audio instanceof Uint8Array) return audio
+    if (audio instanceof ArrayBuffer) return new Uint8Array(audio)
+    if (typeof audio.arrayBuffer === 'function') {
+        return new Uint8Array(await audio.arrayBuffer())
+    }
+    return audio
+}
+
+/**
  * Transcribe one audio chunk.
  *
  * Returns `{ ok, status, text, provider, model, error }`. An empty transcript is
@@ -42,6 +68,8 @@ export async function transcribeAudio({
     language = '',
     provider,
     model,
+    apiKey,
+    baseUrl,
     signal,
 } = {}) {
     const resolvedProvider = resolveServiceProvider(AI_SERVICE_TRANSCRIPTION, provider)
@@ -50,7 +78,17 @@ export async function transcribeAudio({
     const transcriptionModelId = String(model || '').trim()
         || getAiProviderMeta(resolvedProvider).transcriptionDefaultModel
         || ''
-    const config = resolveAiConfig({ provider: resolvedProvider, model: transcriptionModelId })
+    const config = resolveAiConfig({
+        provider: resolvedProvider,
+        model: transcriptionModelId,
+        ...(baseUrl ? { baseUrl } : {}),
+    })
+
+    const explicitApiKey = String(apiKey || '').trim()
+    if (explicitApiKey) {
+        config.apiKey = explicitApiKey
+        config.hasApiKey = true
+    }
 
     if (!config.hasApiKey) {
         return {
@@ -94,9 +132,9 @@ export async function transcribeAudio({
     try {
         const result = await transcribe({
             model: transcriptionModel,
-            audio,
-            // Only OpenAI accepts a language hint today; other providers ignore it.
-            ...(language && config.provider === AI_PROVIDER_OPENAI
+            audio: await normalizeAudioInput(audio),
+            // OpenAI and OpenRouter accept a language hint today; other providers ignore it.
+            ...(language && (config.provider === AI_PROVIDER_OPENAI || config.provider === AI_PROVIDER_OPENROUTER)
                 ? { providerOptions: { openai: { language } } }
                 : {}),
             ...(signal ? { abortSignal: signal } : {}),

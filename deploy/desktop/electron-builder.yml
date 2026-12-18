@@ -1,17 +1,22 @@
 # electron-builder configuration for the Solo (Desktop) installer.
 #
-#   npm run build
-#   npm run prepare:standalone --workspace @practice-manager/desktop
+#   npm run build:desktop
 #   npm run package:dir --workspace @practice-manager/desktop      # unpacked .app
 #   npm run package --workspace @practice-manager/desktop          # installers
 #
-# The application code ships as `resources/app/standalone` (a Next.js standalone server);
-# the Electron bundle only contains the shell. The operator supplies Node.js and
-# PostgreSQL — neither is bundled.
+# Mac and PC only. The application code ships as `resources/app/standalone` (a Next.js
+# standalone server); the Electron bundle contains the shell and the first-run wizard.
+# The default setup path uses the bundled portable PostgreSQL binaries from
+# `embedded-postgres`; advanced setup can point at an existing database. The core server
+# runs on Electron's embedded Node 24 runtime, so no system Node.js is required.
+#
+# macOS builds should be run separately with --x64 and --arm64. Windows should currently
+# be built with --x64 because the embedded-postgres package has no Windows ARM64 binary.
 
 appId: app.practicemanager.desktop
 productName: Practice Manager
 copyright: Practice Manager contributors
+artifactName: Practice-Manager-${version}-${os}-${arch}.${ext}
 
 directories:
   output: release
@@ -21,18 +26,27 @@ files:
   - main/**/*
   - preload/**/*
   - src/**/*
+  - setup/**/*
   - package.json
 
 extraResources:
   - from: ../../deploy/desktop/.stage/standalone
     to: app/standalone
+  # electron-builder skips a source directory's own root `node_modules` for extraResources,
+  # but the standalone server needs its traced dependencies (`next`, `pg`, sharp, …).
+  - from: ../../deploy/desktop/.stage/standalone/node_modules
+    to: app/standalone/node_modules
 
-asar: true
+# The managed local database spawns Postgres binaries resolved from node_modules; keeping the
+# app unpacked gives those binaries real filesystem paths instead of app.asar paths.
+asar: false
 
 mac:
   category: public.app-category.medical
-  # Signing and notarisation are configured per release; local builds are unsigned.
-  identity: null
+  # Ad-hoc signing lets the app run on Apple Silicon; Gatekeeper still warns because it is
+  # not notarised. A paid Developer ID certificate replaces `identity` at release time.
+  identity: "-"
+  hardenedRuntime: false
   target:
     - dmg
     - zip
@@ -40,8 +54,3 @@ mac:
 win:
   target:
     - nsis
-
-linux:
-  category: Office
-  target:
-    - AppImage

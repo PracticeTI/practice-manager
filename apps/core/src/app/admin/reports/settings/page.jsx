@@ -7,6 +7,7 @@ import { remark } from 'remark'
 import remarkHtml from 'remark-html'
 import { normalizeCalloutVariant, remarkReportCallouts } from '@/lib/reportCallouts'
 import AdminHeader from '@/admin-ui/components/AdminHeader'
+import ModalCloseButton from '@/components/ModalCloseButton'
 import { buildCalloutCssRules, buildCoverCssRules, REPORT_PAGE_HEIGHT_PX, REPORT_PAGE_WIDTH_PX } from '@/lib/reportPageMetrics'
 import { getCurrentUser, getOrCreateAdminTokenForLocalhost } from '@/lib/clientAdminAuth'
 import { getEffectiveDomainMode } from '@/lib/domainMode'
@@ -33,8 +34,14 @@ import {
     TEMPLATE_MODE_MARKDOWN,
 } from '@/lib/reportTemplatePolicies'
 import { isTemplateLibraryTemplate } from '@/lib/templateLibrary'
-import { FCA_LANGUAGE_MANIFEST } from '@/lib/fcaLanguageManifest'
+import { ASSESSMENT_TEMPLATE_AGENTS, normalizeAssessmentTemplates } from '@/lib/assessmentTemplates'
+import {
+    FCA_SECTION_DEFAULTS,
+    FcaPromptSetupModal,
+    normalizeFcaPromptConfig,
+} from '@/admin-ui/components/FcaPromptSetupModal.jsx'
 import { readStoredDefaultDomain } from '@/lib/defaultDomainPreference'
+import { FCA_DEFAULT_REPORT_PURPOSE } from '@/lib/fcaReportTemplate'
 
 const DEFAULT_REPORT_TYPE = {
     id: 'general-progress',
@@ -73,60 +80,6 @@ const NDIS_FCA_REPORT_TYPE = {
 }
 
 const DEFAULT_REPORT_TYPES = [DEFAULT_REPORT_TYPE, OTF6_REPORT_TYPE, NDIS_FCA_REPORT_TYPE]
-
-const FCA_OPENAI_SYSTEM_PROMPT_TEMPLATE_DEFAULT = [
-    'You are an expert occupational therapist writing FCA report sections for NDIS plan review.',
-    'Use only the supplied participant evidence; approved language stems are loose style guidance, never facts.',
-    'Do not invent diagnoses, scores, dates, medications, incidents, support hours, or assessment findings.',
-    'Write in professional Australian clinical English: specific, measured, readable, and grounded in real-world function.',
-    'Aim for about {{MIN_WORDS}} words, but evidence takes priority over length; never pad or repeat content to reach a target.',
-    'The report shell supplies the cover page and starts every numbered section on a new A4 page. Do not add a cover page, a second title, page-break markup, or a horizontal rule yourself.',
-].join(' ')
-
-const FCA_OPENAI_USER_PROMPT_TEMPLATE_DEFAULT = [
-    'Section: {{SECTION_TITLE}}',
-    '',
-    'Participant: {{PATIENT_NAME}}',
-    '',
-    'Practice: {{PRACTICE_NAME}}',
-    '',
-    'Evidence:',
-    '- {{EVIDENCE_LINES_OR_NO_DIRECT_EVIDENCE}}',
-    '',
-    'Approved language stems (style guidance only):',
-    '- {{APPROVED_SNIPPETS_OR_NONE}}',
-    '',
-    'Output requirements: link each relevant functional impact to practical support implications; attribute sources only as specifically as the evidence permits.',
-    'Evidence may include [Evidence source: ...] labels. Use these to distinguish input categories, but do not copy the labels into the report or treat them as proof of who observed or said something.',
-    'Write in the assessing OT’s clinical voice. Use first person for the OT’s assessment or observations only when the evidence explicitly identifies them; otherwise attribute reports to the named source when available and never invent a speaker.',
-    'Do not claim direct observation, a formal assessment, family or support-worker report, or a clinical-record finding unless the evidence identifies that source.',
-    'Separate current supports from requested supports. State exact hours and schedules only when the evidence supplies them. Include standardised measures only when instrument and result are explicitly documented; preserve scores and comparisons exactly.',
-    'Boxed callouts: open a blockquote with [!summary], [!evidence], [!finding], [!recommendation] or [!opinion]; the system guidance says when each applies. Put the lead-in label in bold at the start of the box, and keep tables and lists outside it.',
-	'Keep the section title as the main heading and use the provided topic headings as level-three headings when supported by evidence. Format the opening executive-summary recommendation as a short standalone callout; use concise lists or tables when they improve scanning. State each finding once, and avoid stock phrases, repetition, filler, template notices, and raw context dumps.',
-	'Layout: the template supplies the cover page and the report assembler starts every numbered section on a new A4 page. Do not add a cover page, duplicate title, page-break markup, or "---" separators to the section body.',
-].join('\n')
-
-const FCA_SECTION_DEFAULTS = [
-    { id: 'executive-summary', title: 'Executive Summary', defaultWords: 800 },
-    { id: 'referral-purpose', title: 'Referral Context and Report Purpose', defaultWords: 330 },
-    { id: 'participant-context', title: 'Participant Context and Living Situation', defaultWords: 420 },
-    { id: 'medical-background', title: 'Clinical Background and Relevant History', defaultWords: 540 },
-    { id: 'change-of-circumstances', title: 'Change of Circumstances Since the Last Plan Review', defaultWords: 420 },
-    { id: 'falls-injury-history', title: 'Falls and Injury History', defaultWords: 420 },
-    { id: 'current-functioning', title: 'Current Functional Presentation', defaultWords: 660 },
-    { id: 'adl-personal-care', title: 'Personal Care and Activities of Daily Living', defaultWords: 660 },
-    { id: 'domestic-community', title: 'Domestic Function and Community Participation', defaultWords: 570 },
-    { id: 'overnight-sleep', title: 'Sleep, Overnight Needs and Wellbeing', defaultWords: 390 },
-    { id: 'assistive-technology', title: 'Assistive Technology and Environmental Supports', defaultWords: 420 },
-    { id: 'risk-safeguarding', title: 'Risk Profile and Safeguarding Considerations', defaultWords: 540 },
-    { id: 'restrictive-practice', title: 'Restrictive Practice Considerations', defaultWords: 330 },
-    { id: 'support-worker-training', title: 'Capability and Training Requirements for Support Workers', defaultWords: 330 },
-    { id: 'standardised-assessment-summary', title: 'Assessment Findings and Clinical Interpretation', defaultWords: 420 },
-    { id: 'goals-outcomes', title: 'Goals and Expected Outcomes', defaultWords: 390 },
-    { id: 'alternatives-considered', title: 'Consideration of Alternatives', defaultWords: 420 },
-    { id: 'recommendations-funding', title: 'Recommendations and Funding Rationale', defaultWords: 780 },
-    { id: 'rationale-conclusion', title: 'Conclusion and Review Recommendations', defaultWords: 360 },
-]
 
 const DEFAULT_STRICT_TEMPLATE_POLICIES = getStrictTemplatePolicies()
 
@@ -1213,23 +1166,6 @@ function generateId(prefix) {
     return `${prefix}-${Math.random().toString(36).slice(2, 10)}`
 }
 
-function normalizeFcaPromptConfig(input) {
-    const source = input && typeof input === 'object' && !Array.isArray(input) ? input : {}
-    const sectionMinWords = source.sectionMinWords && typeof source.sectionMinWords === 'object' && !Array.isArray(source.sectionMinWords)
-        ? Object.fromEntries(Object.entries(source.sectionMinWords).map(([key, value]) => {
-            const parsed = Number.parseInt(String(value || '').trim(), 10)
-            return [String(key || '').trim(), Number.isFinite(parsed) && parsed > 0 ? parsed : null]
-        }).filter(([, value]) => value !== null))
-        : {}
-    const globalMinWords = Number.parseInt(String(source.minWords || source.minimumWords || '').trim(), 10)
-    return {
-        systemPromptTemplate: String(source.systemPromptTemplate || '').trim() || FCA_OPENAI_SYSTEM_PROMPT_TEMPLATE_DEFAULT,
-        userPromptTemplate: String(source.userPromptTemplate || '').trim() || FCA_OPENAI_USER_PROMPT_TEMPLATE_DEFAULT,
-        minWords: Number.isFinite(globalMinWords) && globalMinWords > 0 ? globalMinWords : null,
-        sectionMinWords: Object.keys(sectionMinWords).length > 0 ? sectionMinWords : {},
-    }
-}
-
 function normalizeReportTypeConfig(input, reportTypeId = '') {
     const source = input && typeof input === 'object' && !Array.isArray(input) ? input : {}
     const normalized = {}
@@ -1342,6 +1278,7 @@ function normalizeSettings(input) {
         strictTemplatePolicies: policyOptions,
         reportTypes,
         templates,
+        assessmentTemplates: normalizeAssessmentTemplates(candidate.assessmentTemplates),
         config: {
             defaultReportTypeId: knownTypeIds.has(requestedDefault) ? requestedDefault : reportTypes[0].id,
             includeSourceNotesByDefault: candidate?.config?.includeSourceNotesByDefault !== false,
@@ -1354,6 +1291,9 @@ function normalizeSettings(input) {
             reportHeaderText: String(candidate?.config?.reportHeaderText || '').trim(),
             reportHeaderLogoUrl: String(candidate?.config?.reportHeaderLogoUrl || '').trim(),
             daysHoursAvailable: String(candidate?.config?.daysHoursAvailable || '').trim(),
+            fcaAssessorName: String(candidate?.config?.fcaAssessorName || '').trim(),
+            fcaAssessorCredentials: String(candidate?.config?.fcaAssessorCredentials || '').trim(),
+            fcaReportPurpose: String(candidate?.config?.fcaReportPurpose || '').trim(),
             hasProviderApiKeys: candidate?.config?.hasProviderApiKeys && typeof candidate.config.hasProviderApiKeys === 'object'
                 ? candidate.config.hasProviderApiKeys
                 : { openai: false, claude: false, gemini: false },
@@ -1435,7 +1375,6 @@ export default function ReportSettingsPage() {
     const [isTemplateLibraryModalOpen, setIsTemplateLibraryModalOpen] = useState(false)
     const [isImportMenuOpen, setIsImportMenuOpen] = useState(false)
     const [fcaPromptModalTypeId, setFcaPromptModalTypeId] = useState('')
-    const [fcaPromptModalTab, setFcaPromptModalTab] = useState('templates')
     const [statusTone, setStatusTone] = useState('info')
     const [statusMessage, setStatusMessage] = useState('')
     const [editingTemplateId, setEditingTemplateId] = useState('')
@@ -2616,7 +2555,6 @@ export default function ReportSettingsPage() {
         const saved = await handleSave()
         if (!saved) return
         setFcaPromptModalTypeId('')
-        setFcaPromptModalTab('templates')
     }, [handleSave])
 
     const handleValidateTemplates = useCallback(async () => {
@@ -3041,10 +2979,7 @@ export default function ReportSettingsPage() {
                                         {type.id === NDIS_FCA_REPORT_TYPE.id && (
                                             <button
                                                 type="button"
-                                                onClick={() => {
-                                                    setFcaPromptModalTypeId(type.id)
-                                                    setFcaPromptModalTab('templates')
-                                                }}
+                                                onClick={() => setFcaPromptModalTypeId(type.id)}
                                                 className="whitespace-nowrap rounded-md border border-teal-200 bg-teal-50 px-2.5 py-1.5 text-xs font-medium text-teal-700 hover:bg-teal-100"
                                             >
                                                 Prompt Setup
@@ -3086,233 +3021,56 @@ export default function ReportSettingsPage() {
                                 </label>
 
                                 {type.id === NDIS_FCA_REPORT_TYPE.id && fcaPromptModalTypeId === type.id && (
-                                    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
-                                        <div className="h-[90vh] w-full max-w-4xl overflow-y-auto rounded-lg border border-gray-200 bg-white shadow-xl">
-                                            <div className="flex items-center justify-between border-b border-gray-200 px-5 py-4">
-                                                <div>
-                                                    <h3 className="text-base font-semibold text-gray-900">NDIS FCA Prompt Setup</h3>
-                                                    <p className="mt-1 text-sm text-gray-600">Configure templates and minimum-word targets for this report type.</p>
-                                                </div>
-                                                <button
-                                                    type="button"
-                                                    onClick={handleSaveAndCloseFcaPromptModal}
-                                                    disabled={saving || uploading || validatingTemplates}
-                                                    className="rounded-md border border-gray-300 bg-white px-2.5 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-60"
-                                                >
-                                                    {saving ? 'Saving...' : 'Save & Close'}
-                                                </button>
-                                            </div>
-                                            <div className="p-5">
-                                                <div className="inline-flex rounded-md border border-gray-200 bg-gray-50 p-1 text-xs font-medium">
-                                                    <button
-                                                        type="button"
-                                                        onClick={() => setFcaPromptModalTab('templates')}
-                                                        className={`rounded px-2.5 py-1.5 ${fcaPromptModalTab === 'templates' ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-600 hover:text-gray-900'}`}
-                                                    >
-                                                        Templates
-                                                    </button>
-                                                    <button
-                                                        type="button"
-                                                        onClick={() => setFcaPromptModalTab('word-count')}
-                                                        className={`rounded px-2.5 py-1.5 ${fcaPromptModalTab === 'word-count' ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-600 hover:text-gray-900'}`}
-                                                    >
-                                                        Word Count
-                                                    </button>
-                                                    <button
-                                                        type="button"
-                                                        onClick={() => setFcaPromptModalTab('language')}
-                                                        className={`rounded px-2.5 py-1.5 ${fcaPromptModalTab === 'language' ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-600 hover:text-gray-900'}`}
-                                                    >
-                                                        Language
-                                                    </button>
-                                                </div>
-
-                                                <p className="text-xs text-teal-700">Use template tokens: {'{{MIN_WORDS}}'}, {'{{SECTION_TITLE}}'}, {'{{PATIENT_NAME}}'}, {'{{PRACTICE_NAME}}'} (practice name, e.g. Acme OT), {'{{EVIDENCE_LINES_OR_NO_DIRECT_EVIDENCE}}'}, {'{{APPROVED_SNIPPETS_OR_NONE}}'}. {'{{DOMAIN}}'} still resolves, to the same practice name.</p>
-                                                <p className="mt-1 text-xs text-teal-700">Callout boxes: a {'>'} quote whose first line opens with <code>[!summary]</code> renders as a rose section-summary box, <code>[!evidence]</code> as a green weight-of-evidence box, <code>[!finding]</code> as an outlined navy finding box, and <code>[!recommendation]</code> or <code>[!opinion]</code> as a solid navy box for the funding request and closing clinical opinion.</p>
-
-                                                {fcaPromptModalTab === 'templates' && (
-                                                    <>
-                                                        <label className="mt-3 block">
-                                                            <span className="text-xs font-medium text-gray-700">System prompt template</span>
-                                                            <textarea
-                                                                value={String(type?.config?.fcaPromptConfig?.systemPromptTemplate || '')}
-                                                                onChange={(event) => updateReportType(type.id, {
-                                                                    config: {
-                                                                        ...(type?.config && typeof type.config === 'object' ? type.config : {}),
-                                                                        fcaPromptConfig: {
-                                                                            ...(type?.config?.fcaPromptConfig && typeof type.config.fcaPromptConfig === 'object' ? type.config.fcaPromptConfig : {}),
-                                                                            systemPromptTemplate: event.target.value,
-                                                                        },
-                                                                    },
-                                                                })}
-                                                                className="mt-1 min-h-24 w-full rounded-md border border-gray-300 px-3 py-2 text-sm"
-                                                                placeholder="System prompt template"
-                                                            />
-                                                        </label>
-
-                                                        <label className="mt-3 block">
-                                                            <span className="text-xs font-medium text-gray-700">User prompt template</span>
-                                                            <textarea
-                                                                value={String(type?.config?.fcaPromptConfig?.userPromptTemplate || '')}
-                                                                onChange={(event) => updateReportType(type.id, {
-                                                                    config: {
-                                                                        ...(type?.config && typeof type.config === 'object' ? type.config : {}),
-                                                                        fcaPromptConfig: {
-                                                                            ...(type?.config?.fcaPromptConfig && typeof type.config.fcaPromptConfig === 'object' ? type.config.fcaPromptConfig : {}),
-                                                                            userPromptTemplate: event.target.value,
-                                                                        },
-                                                                    },
-                                                                })}
-                                                                className="mt-1 min-h-36 w-full rounded-md border border-gray-300 px-3 py-2 text-sm font-mono"
-                                                                placeholder="User prompt template"
-                                                            />
-                                                        </label>
-                                                    </>
-                                                )}
-
-                                                {fcaPromptModalTab === 'word-count' && (
-                                                    <>
-                                                        <label className="mt-3 block">
-                                                            <span className="text-xs font-medium text-gray-700">Minimum words override</span>
-                                                            <input
-                                                                type="number"
-                                                                min="1"
-                                                                value={String(type?.config?.fcaPromptConfig?.minWords ?? '')}
-                                                                onChange={(event) => {
-                                                                    const nextValue = event.target.value
-                                                                    const parsed = Number.parseInt(nextValue, 10)
-                                                                    updateReportType(type.id, {
-                                                                        config: {
-                                                                            ...(type?.config && typeof type.config === 'object' ? type.config : {}),
-                                                                            fcaPromptConfig: {
-                                                                                ...(type?.config?.fcaPromptConfig && typeof type.config.fcaPromptConfig === 'object' ? type.config.fcaPromptConfig : {}),
-                                                                                minWords: nextValue === '' ? null : (Number.isFinite(parsed) && parsed > 0 ? parsed : null),
-                                                                            },
-                                                                        },
-                                                                    })
-                                                                }}
-                                                                className="mt-1 w-full rounded-md border border-gray-300 px-3 py-2 text-sm"
-                                                                placeholder="Leave blank to use section defaults"
-                                                            />
-                                                            <p className="mt-1 text-xs text-gray-500">Set a global minimum word count for FCA sections. Leave blank to keep each section’s built-in target.</p>
-                                                        </label>
-
-                                                        <div className="mt-3 rounded-md border border-gray-200 bg-white p-3">
-                                                            <div className="flex items-center justify-between gap-2">
-                                                                <p className="text-xs font-semibold uppercase tracking-wide text-gray-700">Section defaults</p>
-                                                                <p className="text-[11px] text-gray-500">Override individual FCA sections below</p>
-                                                            </div>
-                                                            <p className="mt-2 text-[11px] text-gray-500">
-                                                                These are the Standard targets. The builder’s Extended style multiplies each one (about 2.2×) and
-                                                                gives the executive summary its own larger target, so an override here scales with the style rather
-                                                                than replacing it.
-                                                            </p>
-                                                            <div className="mt-3 space-y-2">
-                                                                {FCA_SECTION_DEFAULTS.map((section) => {
-                                                                    const currentValue = type?.config?.fcaPromptConfig?.sectionMinWords?.[section.id]
-                                                                    return (
-                                                                        <label key={section.id} className="flex items-center gap-2 rounded-md border border-gray-200 bg-gray-50 px-2.5 py-2">
-                                                                            <div className="min-w-0 flex-1">
-                                                                                <p className="text-xs font-medium text-gray-800">{section.title}</p>
-                                                                                <p className="text-[11px] text-gray-500">Default: {section.defaultWords} words</p>
-                                                                            </div>
-                                                                            <input
-                                                                                type="number"
-                                                                                min="1"
-                                                                                value={currentValue ?? ''}
-                                                                                onChange={(event) => {
-                                                                                    const nextValue = event.target.value
-                                                                                    const parsed = Number.parseInt(nextValue, 10)
-                                                                                    const currentSectionMinWords = type?.config?.fcaPromptConfig?.sectionMinWords && typeof type.config.fcaPromptConfig.sectionMinWords === 'object'
-                                                                                        ? { ...type.config.fcaPromptConfig.sectionMinWords }
-                                                                                        : {}
-                                                                                    if (nextValue === '') {
-                                                                                        delete currentSectionMinWords[section.id]
-                                                                                    } else {
-                                                                                        currentSectionMinWords[section.id] = Number.isFinite(parsed) && parsed > 0 ? parsed : null
-                                                                                    }
-                                                                                    updateReportType(type.id, {
-                                                                                        config: {
-                                                                                            ...(type?.config && typeof type.config === 'object' ? type.config : {}),
-                                                                                            fcaPromptConfig: {
-                                                                                                ...(type?.config?.fcaPromptConfig && typeof type.config.fcaPromptConfig === 'object' ? type.config.fcaPromptConfig : {}),
-                                                                                                sectionMinWords: currentSectionMinWords,
-                                                                                            },
-                                                                                        },
-                                                                                    })
-                                                                                }}
-                                                                                className="w-24 rounded-md border border-gray-300 px-2 py-1.5 text-sm"
-                                                                                placeholder={String(section.defaultWords)}
-                                                                            />
-                                                                        </label>
-                                                                    )
-                                                                })}
-                                                            </div>
-                                                        </div>
-                                                    </>
-                                                )}
-
-                                                {fcaPromptModalTab === 'language' && (
-                                                    <div className="mt-3 rounded-md border border-gray-200 bg-white p-3">
-                                                        <div className="flex items-center justify-between gap-2">
-                                                            <p className="text-xs font-semibold uppercase tracking-wide text-gray-700">Approved language manifest</p>
-                                                            <p className="text-[11px] text-gray-500">Version {String(FCA_LANGUAGE_MANIFEST?.version || '')}</p>
-                                                        </div>
-                                                        <p className="mt-2 text-xs text-gray-500">Read-only stems and guardrails are used as optional style guidance during FCA section generation.</p>
-                                                        <div className="mt-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2">
-                                                            <p className="text-[11px] font-semibold uppercase tracking-wide text-amber-800">Prompt guardrails</p>
-                                                            <ul className="mt-1 space-y-1 text-[11px] text-amber-900">
-                                                                <li>• Do not copy approved stems verbatim.</li>
-                                                                <li>• Do not reuse generic template phrases such as “The purpose of this assessment”.</li>
-                                                                <li>• Prefer fresh, section-specific wording based on the supplied evidence.</li>
-                                                            </ul>
-                                                        </div>
-                                                        <div className="mt-3 space-y-3">
-                                                            {FCA_SECTION_DEFAULTS.map((section) => {
-                                                                const snippets = Array.isArray(FCA_LANGUAGE_MANIFEST?.sections?.[section.id])
-                                                                    ? FCA_LANGUAGE_MANIFEST.sections[section.id]
-                                                                    : []
-                                                                return (
-                                                                    <div key={section.id} className="rounded-md border border-gray-200 bg-gray-50 px-3 py-2">
-                                                                        <p className="text-xs font-medium text-gray-800">{section.title}</p>
-                                                                        {snippets.length === 0 ? (
-                                                                            <p className="mt-1 text-[11px] text-gray-500">No approved stems configured for this section.</p>
-                                                                        ) : (
-                                                                            <ul className="mt-2 space-y-2">
-                                                                                {snippets.map((snippet, snippetIndex) => (
-                                                                                    <li key={String(snippet?.id || `${section.id}-snippet-${snippetIndex + 1}`)} className="rounded border border-gray-200 bg-white px-2.5 py-2">
-                                                                                        <p className="text-xs text-gray-800">{String(snippet?.text || '')}</p>
-                                                                                        <p className="mt-1 text-[11px] text-gray-500">Tags: {Array.isArray(snippet?.tags) && snippet.tags.length > 0 ? snippet.tags.join(', ') : 'none'}</p>
-                                                                                    </li>
-                                                                                ))}
-                                                                            </ul>
-                                                                        )}
-                                                                    </div>
-                                                                )
-                                                            })}
-                                                        </div>
-                                                    </div>
-                                                )}
-
-                                                <div className="mt-3 flex justify-end">
-                                                    <button
-                                                        type="button"
-                                                        onClick={() => updateReportType(type.id, {
-                                                            config: {
-                                                                ...(type?.config && typeof type.config === 'object' ? type.config : {}),
-                                                                fcaPromptConfig: normalizeFcaPromptConfig({}),
-                                                            },
-                                                        })}
-                                                        className="rounded-md border border-gray-300 bg-white px-2.5 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-50"
-                                                    >
-                                                        Reset FCA prompt templates
-                                                    </button>
-                                                </div>
-                                            </div>
-                                        </div>
-                                    </div>
+                                    <FcaPromptSetupModal
+                                        promptConfig={type?.config?.fcaPromptConfig}
+                                        domainLabel={activeDomain}
+                                        subtitle={type?.name}
+                                        saving={saving || uploading || validatingTemplates}
+                                        onUpdatePromptConfig={(nextPromptConfig) => updateReportType(type.id, {
+                                            config: {
+                                                ...(type?.config && typeof type.config === 'object' ? type.config : {}),
+                                                fcaPromptConfig: nextPromptConfig,
+                                            },
+                                        })}
+                                        onSaveAndClose={handleSaveAndCloseFcaPromptModal}
+                                    />
                                 )}
                             </article>
+                        ))}
+                    </div>
+                </section>
+
+                {/* Which instrument template each drafter fills in. A participant's own agent
+                    settings can still override this for a funder-specific variant. */}
+                <section className="rounded-lg border border-gray-200 bg-white p-6 shadow-sm">
+                    <h2 className="text-lg font-semibold text-gray-900">Assessment templates</h2>
+                    <p className="mt-1 text-xs text-gray-600">
+                        The template each drafter fills in for every participant. Leave a drafter unset and the report builder asks
+                        which template to use the first time that agent is asked for an assessment.
+                    </p>
+                    <div className="mt-3 grid gap-3 sm:grid-cols-3">
+                        {ASSESSMENT_TEMPLATE_AGENTS.map((agent) => (
+                            <label key={agent.key} className="block">
+                                <span className="text-xs font-medium text-gray-700">{agent.label}</span>
+                                <select
+                                    value={normalizeAssessmentTemplates(settings.assessmentTemplates)[agent.key]}
+                                    onChange={(event) => setSettings((prev) => ({
+                                        ...prev,
+                                        assessmentTemplates: {
+                                            ...normalizeAssessmentTemplates(prev.assessmentTemplates),
+                                            [agent.key]: event.target.value,
+                                        },
+                                    }))}
+                                    className="mt-1 w-full rounded-md border border-gray-300 bg-white px-3 py-2 text-sm"
+                                >
+                                    <option value="">No template</option>
+                                    {settings.templates.map((template) => (
+                                        <option key={template.id} value={template.id}>
+                                            {template.name || `Template ${template.id}`}
+                                        </option>
+                                    ))}
+                                </select>
+                            </label>
                         ))}
                     </div>
                 </section>
@@ -3787,13 +3545,7 @@ export default function ReportSettingsPage() {
                                     <h3 className="text-base font-semibold text-gray-900">DOCX Preview</h3>
                                     <p className="mt-1 text-xs text-gray-600">{docxPreviewName || 'Template'}</p>
                                 </div>
-                                <button
-                                    type="button"
-                                    onClick={closeDocxPreview}
-                                    className="rounded-md border border-gray-300 bg-white px-3 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-50"
-                                >
-                                    Close
-                                </button>
+                                <ModalCloseButton onClick={closeDocxPreview} ariaLabel="Close DOCX preview" />
                             </div>
 
                             <div className="mt-4 min-h-0 flex-1 overflow-y-auto pr-1">
@@ -3830,13 +3582,10 @@ export default function ReportSettingsPage() {
                                     >
                                         {loadingTemplateLibrary ? 'Loading...' : 'Refresh'}
                                     </button>
-                                    <button
-                                        type="button"
+                                    <ModalCloseButton
                                         onClick={() => setIsTemplateLibraryModalOpen(false)}
-                                        className="rounded-md border border-gray-300 bg-white px-2.5 py-1 text-xs font-medium text-gray-700 hover:bg-gray-50"
-                                    >
-                                        Close
-                                    </button>
+                                        ariaLabel="Close template library"
+                                    />
                                 </div>
                             </div>
 
@@ -3883,14 +3632,11 @@ export default function ReportSettingsPage() {
                                     <h3 className="text-base font-semibold text-gray-900">Import Template Pack</h3>
                                     <p className="mt-1 text-sm text-gray-600">This will apply the selected package to the active domain.</p>
                                 </div>
-                                <button
-                                    type="button"
+                                <ModalCloseButton
                                     onClick={closeImportTemplatePackConfirm}
                                     disabled={importingTemplatePack}
-                                    className="rounded-md border border-gray-300 bg-white px-2.5 py-1 text-xs font-medium text-gray-700 hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-60"
-                                >
-                                    Close
-                                </button>
+                                    ariaLabel="Close import template pack"
+                                />
                             </div>
 
                             <div className="mt-4 rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
@@ -4022,6 +3768,61 @@ export default function ReportSettingsPage() {
                             />
                             <span className="mt-1 block text-xs text-gray-500">Optional. Blank uses the domain&apos;s own <code>/&lt;domain&gt;/logo.png</code>.</span>
                         </label>
+
+                        <div className="md:col-span-2 rounded-md border border-gray-200 bg-gray-50 p-3">
+                            <p className="text-xs font-semibold text-gray-900">FCA cover page</p>
+                            <p className="mt-0.5 text-xs text-gray-600">
+                                Pre-fills the final step of the FCA builder. Each report can still change these before it is queued.
+                                Leave the assessor fields blank to use the name and credentials from the report header line.
+                            </p>
+                            <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                                <label className="block">
+                                    <span className="text-xs font-medium text-gray-700">Assessing OT</span>
+                                    <input
+                                        type="text"
+                                        value={settings.config.fcaAssessorName || ''}
+                                        onChange={(event) => setSettings((prev) => ({
+                                            ...prev,
+                                            config: { ...prev.config, fcaAssessorName: event.target.value },
+                                        }))}
+                                        placeholder="e.g. Kate O'Callaghan"
+                                        className="mt-1 w-full rounded-md border border-gray-300 px-3 py-2 text-sm"
+                                    />
+                                    <span className="mt-1 block text-xs text-gray-500">Used for the <code>{'{{assessor_name}}'}</code> report placeholder.</span>
+                                </label>
+                                <label className="block">
+                                    <span className="text-xs font-medium text-gray-700">Credentials</span>
+                                    <input
+                                        type="text"
+                                        value={settings.config.fcaAssessorCredentials || ''}
+                                        onChange={(event) => setSettings((prev) => ({
+                                            ...prev,
+                                            config: { ...prev.config, fcaAssessorCredentials: event.target.value },
+                                        }))}
+                                        placeholder="e.g. Occupational Therapist · AHPRA registered"
+                                        className="mt-1 w-full rounded-md border border-gray-300 px-3 py-2 text-sm"
+                                    />
+                                    <span className="mt-1 block text-xs text-gray-500">Used for the <code>{'{{assessor_credentials}}'}</code> report placeholder.</span>
+                                </label>
+                            </div>
+                            <label className="mt-3 block">
+                                <span className="text-xs font-medium text-gray-700">Report purpose</span>
+                                <textarea
+                                    value={settings.config.fcaReportPurpose || ''}
+                                    onChange={(event) => setSettings((prev) => ({
+                                        ...prev,
+                                        config: { ...prev.config, fcaReportPurpose: event.target.value },
+                                    }))}
+                                    rows={2}
+                                    placeholder={FCA_DEFAULT_REPORT_PURPOSE}
+                                    className="mt-1 w-full rounded-md border border-gray-300 px-3 py-2 text-sm"
+                                />
+                                <span className="mt-1 block text-xs text-gray-500">
+                                    Used for the <code>{'{{report_purpose}}'}</code> line on the cover. Blank uses the built-in
+                                    &ldquo;{FCA_DEFAULT_REPORT_PURPOSE}&rdquo;.
+                                </span>
+                            </label>
+                        </div>
 
                         <label className="md:col-span-2">
                             <span className="text-xs font-medium text-gray-700">Days and hours available</span>

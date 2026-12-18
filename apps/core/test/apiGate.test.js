@@ -53,10 +53,24 @@ test('intake autosave is writable but its submission dump is not', () => {
   assert.equal(decideApiAccess({ pathname: '/api/intake/save', method: 'GET' }, {}).action, 'deny')
 })
 
+test('token-authorized self-service auth flows are reachable before sign-in', () => {
+  for (const request of [
+    { pathname: '/api/auth/password/forgot', method: 'POST' },
+    { pathname: '/api/auth/password/reset', method: 'POST' },
+    { pathname: '/api/auth/email/verify', method: 'POST' },
+    { pathname: '/api/auth/email/revert', method: 'POST' },
+  ]) {
+    const decision = decideApiAccess(request, {})
+    assert.equal(decision.action, 'allow', `${request.method} ${request.pathname}`)
+    assert.equal(decision.reason, 'public-allowlist')
+  }
+
+  assert.equal(decideApiAccess({ pathname: '/api/auth/password/reset', method: 'GET' }, {}).action, 'deny')
+  assert.equal(decideApiAccess({ pathname: '/api/auth/password/forgot', method: 'GET' }, {}).action, 'deny')
+})
+
 test('routes that used to be open to anyone are now denied', () => {
   const blocked = [
-    { pathname: '/api/relationships', method: 'POST' },
-    { pathname: '/api/relationships', method: 'GET' },
     { pathname: '/api/openai/models', method: 'GET' },
     { pathname: '/api/transcription/chunk', method: 'POST' },
     { pathname: '/api/domain-a/import', method: 'POST' },
@@ -99,11 +113,11 @@ test('a dynamic segment matches exactly one path segment', () => {
 
 test('a verified principal and the worker secret are allowed', () => {
   assert.equal(
-    decideApiAccess({ pathname: '/api/relationships', method: 'POST', authenticated: true }, {}).reason,
+    decideApiAccess({ pathname: '/api/content', method: 'POST', authenticated: true }, {}).reason,
     'admin'
   )
   assert.equal(
-    decideApiAccess({ pathname: '/api/relationships', method: 'POST', isService: true }, {}).reason,
+    decideApiAccess({ pathname: '/api/content', method: 'POST', isService: true }, {}).reason,
     'service'
   )
 })
@@ -138,7 +152,7 @@ test('presentation reads that plain <img> tags and public pages need stay open',
 })
 
 test('report mode logs instead of denying, so an unverified surface can be adopted safely', () => {
-  const decision = decideApiAccess({ pathname: '/api/relationships', method: 'POST' }, { API_GATE: 'report' })
+  const decision = decideApiAccess({ pathname: '/api/content', method: 'POST' }, { API_GATE: 'report' })
 
   assert.equal(decision.action, 'log')
   assert.equal(decision.status, undefined)

@@ -22,6 +22,19 @@ export const DATABASE_API_PREFIX = '/api/database/'
  */
 export const DATABASE_API_PUBLIC_PATHS = []
 
+/**
+ * Routes under the prefix that authorize their own caller with a scoped token
+ * instead of an admin session, and the methods they may answer.
+ *
+ * A `<audio>` element cannot send an Authorization header, so playback carries a
+ * short-lived token in the query string (`lib/recordingAccessToken.js`) and the route
+ * verifies it before touching the database. These are not public routes: without a
+ * valid token the handler answers 401.
+ */
+export const DATABASE_API_SELF_AUTHORIZED_ROUTES = [
+    { path: '/api/database/patient-recordings/:id/audio', methods: ['GET'] },
+]
+
 /** `enforce` blocks unauthenticated requests; `report` logs and lets them through. */
 export const GATE_MODES = ['enforce', 'report']
 
@@ -42,6 +55,33 @@ export function isPublicDatabaseApiPath(pathname) {
   return DATABASE_API_PUBLIC_PATHS.includes(normalized)
 }
 
+function matchesPattern(pattern, pathname) {
+  const expected = pattern.split('/').filter(Boolean)
+  const actual = pathname.split('/').filter(Boolean)
+
+  for (let index = 0; index < expected.length; index += 1) {
+      const segment = expected[index]
+      if (segment === '*') return true
+      if (actual[index] === undefined) return false
+      if (segment.startsWith(':')) continue
+      if (segment !== actual[index]) return false
+  }
+
+  return expected.length === actual.length
+}
+
+/**
+ * True when the route verifies a scoped token itself, for this method.
+ * A HEAD is served from the GET handler, so the two are equivalent here.
+ */
+export function isSelfAuthorizedDatabaseApiRequest(pathname, method = 'GET') {
+  const normalized = String(pathname || '').split('?')[0].split('#')[0].replace(/\/+$/, '')
+  const normalizedMethod = String(method || 'GET').toUpperCase().replace('HEAD', 'GET')
+  return DATABASE_API_SELF_AUTHORIZED_ROUTES.some(
+      (route) => route.methods.includes(normalizedMethod) && matchesPattern(route.path, normalized)
+  )
+}
+
 /**
  * Decide what to do with a request to the database API.
  *
@@ -59,6 +99,7 @@ export function decideDatabaseApiAccess(input, env = process.env) {
   if (input?.isService) return { action: 'allow', reason: 'service' }
   if (input?.authenticated) return { action: 'allow', reason: 'admin' }
   if (isPublicDatabaseApiPath(pathname)) return { action: 'allow', reason: 'public-allowlist' }
+  if (isSelfAuthorizedDatabaseApiRequest(pathname, method)) return { action: 'allow', reason: 'self-authorized' }
 
   if (resolveGateMode(env) === 'report') {
     return { action: 'log', reason: 'unauthenticated' }

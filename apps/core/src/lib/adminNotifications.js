@@ -2,8 +2,8 @@
  * Admin notifications - persistence and lookup helpers.
  *
  * Per-admin state lives in `user_settings` (see lib/appSettings.js), keyed by
- * (domain, username, key), so it works for DB-managed admins and for the
- * env-configured superadmin alike:
+ * (domain, user_id, key) with the username kept for compatibility, so it works
+ * for DB-managed admins and for the env-configured superadmin alike:
  *
  *   - `notificationPreferences` which notification types the admin wants emailed
  *   - `notificationLastSeenAt`  when they last opened the notification panel,
@@ -24,6 +24,7 @@
 import { detectDatabaseType, getDatabaseConnection } from '@/lib/database.js'
 import { missingTables } from './pgOptionalDdl.js'
 import { isSuperAdmin, verifyAdminToken } from '@/lib/auth.js'
+import { resolveAdminUsernameForToken } from './adminSessions.js'
 import { resolveInboundMessagesTableName } from '@/lib/inboundMessages.js'
 import {
     EQUIPMENT_QUOTE_REPLY_CATEGORY,
@@ -36,6 +37,7 @@ import { deleteUserSetting, getDomainSetting, getUserSetting, setUserSetting } f
 import { getSuperAdminConnection } from '@/lib/domainScopedConnection.js'
 import { enqueueOutboundEmail } from '@/lib/serviceClient.js'
 import { insertOutboundMessageRow } from '@/lib/outboundMessageQueue.js'
+import { getVerifiedPrimaryEmailByUsername, listVerifiedPrimaryEmailsForDomain } from './identityEmails.js'
 import {
     NOTIFICATION_AUDIENCE,
     NOTIFICATION_DELIVERY,
@@ -182,21 +184,22 @@ export async function resolveAdminNotificationScope(request) {
         return { error: 'Unauthorized: valid admin token required', status: 401 }
     }
 
-    const username = normalizeUsername(adminUser.username)
+    const username = normalizeUsername(await resolveAdminUsernameForToken(adminUser))
     if (!username) {
         return { error: 'Forbidden: admin username is missing', status: 403 }
     }
 
+    const sub = adminUser.sub || null
     const adminDomain = normalizeDomainKey(adminUser.domain)
     if (isSuperAdmin(adminUser)) {
-        return { adminUser, username, domain: readRequestedDomain(request) || null }
+        return { adminUser, sub, username, domain: readRequestedDomain(request) || null }
     }
 
     if (!adminDomain) {
         return { error: 'Forbidden: admin domain scope is missing', status: 403 }
     }
 
-    return { adminUser, username, domain: adminDomain }
+    return { adminUser, sub, username, domain: adminDomain }
 }
 
 /**
@@ -205,13 +208,13 @@ export async function resolveAdminNotificationScope(request) {
  * domain supplies the defaults an admin has not overridden, and also selects
  * which stored overrides apply.
  */
-export async function getAdminNotificationPreferences(username, { domain = null } = {}) {
+export async function getAdminNotificationPreferences(username, { domain = null, userId = null } = {}) {
     const normalizedUsername = normalizeUsername(username)
-    if (!normalizedUsername) return normalizeNotificationPreferences(null, domain)
+    if (!normalizedUsername && !userId) return normalizeNotificationPreferences(null, domain)
 
     const stored = await getUserSetting(
         resolveNotificationSettingsScope(domain),
-        normalizedUsername,
+        { userId, username: normalizedUsername },
         NOTIFICATION_PREFERENCES_KEY
     )
     return normalizeNotificationPreferences(parseJsonObject(stored), domain)
@@ -223,16 +226,17 @@ export async function getAdminNotificationPreferences(username, { domain = null 
  * enabling a type that is on by default drops its stored entry — and a map with
  * no differences left removes the row, letting later default changes apply.
  */
-export async function updateAdminNotificationPreferences(username, patch, { domain = null } = {}) {
+export async function updateAdminNotificationPreferences(username, patch, { domain = null, userId = null } = {}) {
     const normalizedUsername = normalizeUsername(username)
-    if (!normalizedUsername) {
+    if (!normalizedUsername && !userId) {
         throw new Error('A username is required to store notification preferences')
     }
 
     const scope = resolveNotificationSettingsScope(domain)
     const patchObject = patch && typeof patch === 'object' && !Array.isArray(patch) ? patch : {}
+    const identity = { userId, username: normalizedUsername }
 
-    const existing = await getUserSetting(scope, normalizedUsername, NOTIFICATION_PREFERENCES_KEY)
+    const existing = await getUserSetting(scope, identity, NOTIFICATION_PREFERENCES_KEY)
     const merged = {
         ...normalizeNotificationPreferences(parseJsonObject(existing), domain),
         ...patchObject,
@@ -240,8 +244,8 @@ export async function updateAdminNotificationPreferences(username, patch, { doma
     const stored = toStoredNotificationPreferences(merged, domain)
 
     if (Object.keys(stored).length === 0) {
-        await deleteUserSetting(scope, normalizedUsername, NOTIFICATION_PREFERENCES_KEY)
-    } else if (!(await setUserSetting(scope, normalizedUsername, NOTIFICATION_PREFERENCES_KEY, stored))) {
+        await deleteUserSetting(scope, identity, NOTIFICATION_PREFERENCES_KEY)
+    } else if (!(await setUserSetting(scope, identity, NOTIFICATION_PREFERENCES_KEY, stored))) {
         throw new Error('Failed to store notification preferences')
     }
 
@@ -252,21 +256,21 @@ export async function updateAdminNotificationPreferences(username, patch, { doma
  * When the admin last opened the notification panel for this feed scope. Null
  * means they have never looked, so the whole feed counts as unread.
  */
-export async function getAdminNotificationLastSeenAt(username, { domain = null } = {}) {
+export async function getAdminNotificationLastSeenAt(username, { domain = null, userId = null } = {}) {
     const normalizedUsername = normalizeUsername(username)
-    if (!normalizedUsername) return null
+    if (!normalizedUsername && !userId) return null
 
     const stored = await getUserSetting(
         resolveNotificationSettingsScope(domain),
-        normalizedUsername,
+        { userId, username: normalizedUsername },
         NOTIFICATION_LAST_SEEN_KEY
     )
     return toIsoString(stored)
 }
 
-export async function markAdminNotificationsSeen(username, seenAt = new Date(), { domain = null } = {}) {
+export async function markAdminNotificationsSeen(username, seenAt = new Date(), { domain = null, userId = null } = {}) {
     const normalizedUsername = normalizeUsername(username)
-    if (!normalizedUsername) {
+    if (!normalizedUsername && !userId) {
         throw new Error('A username is required to record the notification read position')
     }
 
@@ -275,7 +279,7 @@ export async function markAdminNotificationsSeen(username, seenAt = new Date(), 
 
     const saved = await setUserSetting(
         resolveNotificationSettingsScope(domain),
-        normalizedUsername,
+        { userId, username: normalizedUsername },
         NOTIFICATION_LAST_SEEN_KEY,
         isoValue
     )
@@ -290,17 +294,7 @@ export async function markAdminNotificationsSeen(username, seenAt = new Date(), 
  * when the account has none (the env-configured superadmin never does).
  */
 export async function getAdminNotificationEmail(username) {
-    const normalizedUsername = normalizeUsername(username)
-    if (!normalizedUsername) return null
-
-    return withConnection(async (connection) => {
-        const result = await connection.query(
-            'SELECT lower(email) AS email FROM admin_users WHERE lower(username) = $1',
-            [normalizedUsername]
-        )
-        const email = String(result.rows[0]?.email || '').trim()
-        return EMAIL_PATTERN.test(email) ? email : null
-    }).catch(() => null)
+    return getVerifiedPrimaryEmailByUsername(username)
 }
 
 function buildNotification({ id, type, title, summary, domain, timestamp, severity = 'info', source = 'activity', emailSuppressed = false }) {
@@ -554,13 +548,17 @@ async function findSuppressedNotificationRecipients(addresses, notificationTypeI
     const connection = await getSuperAdminConnection()
     try {
         const result = await connection.query(
-            `SELECT lower(u.email) AS email, s.value AS preferences
-             FROM admin_users u
+            `SELECT lower(e.address) AS email, s.value AS preferences
+             FROM user_emails e
+             JOIN users u ON u.id = e.user_id
              LEFT JOIN user_settings s
-               ON s.username = lower(u.username)
+               ON s.user_id = u.id
               AND s.domain = $2
               AND s.key = $3
-             WHERE lower(u.email) = ANY($1::text[])`,
+             WHERE e.verified_at IS NOT NULL
+               AND e.is_primary = TRUE
+               AND e.removed_at IS NULL
+               AND lower(e.address) = ANY($1::text[])`,
             [addresses, normalizedDomain, NOTIFICATION_PREFERENCES_KEY]
         )
 
@@ -695,26 +693,11 @@ export async function getDomainContactRecipient(domain) {
 }
 
 /**
- * Every admin inbox for a domain. These are the addresses notification
- * preferences are stored against, so each admin's own opt-out applies and an
- * admin without an email simply cannot be reached.
+ * Every admin verified primary inbox for a domain. Pending or unverified
+ * addresses are never notification destinations.
  */
 async function findDomainAdminEmails(connection, domain) {
-    try {
-        const result = await connection.query(
-            `SELECT lower(email) AS email
-             FROM admin_users
-             WHERE lower(domain) = $1 AND email IS NOT NULL`,
-            [domain]
-        )
-
-        return [...new Set((result?.rows || [])
-            .map((row) => String(row.email || '').trim().toLowerCase())
-            .filter((email) => EMAIL_PATTERN.test(email)))]
-    } catch (error) {
-        console.warn('Failed to load domain admin emails:', error?.message || error)
-        return []
-    }
+    return listVerifiedPrimaryEmailsForDomain(domain, connection)
 }
 
 /**

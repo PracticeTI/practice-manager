@@ -39,15 +39,15 @@ test('core content statements are idempotent and ordered', () => {
     // The public site reads these on the first request, so they must exist before any
     // worker or route touches content.
     const creates = statements.filter((sql) => sql.includes('CREATE TABLE'))
-    for (const table of ['system_settings', 'domain_settings', 'content', 'content_relationships', 'billing']) {
+    for (const table of ['system_settings', 'domain_settings', 'content', 'billing']) {
         assert.ok(
             creates.some((sql) => sql.includes(`IF NOT EXISTS ${table}`)),
             `${table} is created`
         )
     }
 
-    // content must precede content_relationships: it is a foreign-key target.
-    const contentIndex = statements.findIndex((sql) => sql.includes('CREATE TABLE IF NOT EXISTS content ('))
-    const relationshipsIndex = statements.findIndex((sql) => sql.includes('CREATE TABLE IF NOT EXISTS content_relationships'))
-    assert.ok(contentIndex >= 0 && relationshipsIndex > contentIndex)
+    assert.ok(
+        !statements.some((sql) => sql.includes('content_relationships')),
+        'the retired content_relationships table is not recreated on bootstrap'
+    )
 })

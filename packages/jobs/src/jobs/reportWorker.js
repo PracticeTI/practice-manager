@@ -3,6 +3,7 @@ import { ensureReportQueueTable, resolveReportQueueTableName } from './reportQue
 import { ensureScribeQueueTable, resolveScribeQueueTableName } from './scribeQueue.js'
 import { ensureTableSchema, runOptionalDdl } from '../pgOptionalDdl.js'
 import { extractBuilderFormData, generateFcaReportDraft, isFcaReportType, resolveTranscriptSelection } from './fcaReportGeneration.js'
+import { buildFcaCoverVariables, buildReportFromTemplate, formatAustralianDate, removeFcaTemplateScaffolding } from './fcaReportTemplate.js'
 import { requestChatCompletion, resolveChatApiKey, resolveChatProviderLabel, isUnsupportedChatProvider } from './chatModelRequest.js'
 import {
     EGRESS_CHANNEL_REPORT,
@@ -21,16 +22,17 @@ const DEFAULT_STALE_PROCESSING_MINUTES = 15
 const DEFAULT_FORMAL_REPORTS_TABLE = 'patient_reports'
 const DEFAULT_REPORT_DRAFTS_TABLE = 'patient_report_drafts'
 const DEFAULT_SCRIBE_SUMMARIES_TABLE = 'patient_transcript_summaries'
-const DEFAULT_REPORT_MODEL = 'gpt-4.1-mini'
+const DEFAULT_REPORT_MODEL = 'gpt-6.2-sol'
 const OTF10_REPORT_TYPE_HINTS = ['otf10', 'home-services-review', 'home services review']
 // Must match FCA_SCRIBE_SUMMARY_STYLE in ./scribeWorker.js.
 const FCA_SCRIBE_SUMMARY_STYLE = 'fca-functional-capacity'
 const DEFAULT_HSR_CREATOR_WORKER_PROMPT = 'You are an occupational therapist completing a TAC OTF10 Home Services Review draft. Use only the supplied Patient Notes and transcript Summary. Do not invent facts, dates, services, equipment, hours, contacts, or clinical findings.'
 
 // Standard (non-batch, short-context) list prices in USD per million tokens, verified on
-// 2026-11-04 against https://platform.claude.com/docs/en/about-claude/pricing and
-// https://developers.openai.com/api/docs/pricing. The same table lives in the app's
-// src/app/api/settings/domains/ai-usage/route.js - keep the two in step.
+// 2026-12-16 against https://platform.claude.com/docs/en/about-claude/pricing,
+// https://developers.openai.com/api/docs/pricing, https://ai.google.dev/gemini-api/docs/pricing,
+// https://api-docs.deepseek.com/quick_start/pricing/ and OpenRouter's model catalog. The same
+// table lives in the app's src/app/api/settings/domains/ai-usage/route.js - keep the two in step.
 //
 // Long-context and >100k-prompt bands are deliberately not modelled: these calls stay inside the
 // short-context band, where the listed rate is the one actually charged. A model missing from this
@@ -38,6 +40,7 @@ const DEFAULT_HSR_CREATOR_WORKER_PROMPT = 'You are an occupational therapist com
 // rather than relying on the fallback.
 const MODEL_PRICING_USD_PER_MILLION = {
     // Claude
+    'claude-fable-5-2': { input: 8.0, output: 40.0 },
     'claude-fable-5-1': { input: 10.0, output: 50.0 },
     'claude-fable-5': { input: 10.0, output: 50.0 },
     'claude-opus-5-5': { input: 4.0, output: 20.0 },
@@ -52,13 +55,37 @@ const MODEL_PRICING_USD_PER_MILLION = {
     'claude-sonnet-4-5': { input: 3.0, output: 15.0 },
     'claude-haiku-5-5': { input: 0.1, output: 0.5 },
     'claude-haiku-4-5': { input: 1.0, output: 5.0 },
-    // OpenRouter (namespaced ids; rates read from GET /v1/models on 2026-11-04)
+    // Gemini
+    'gemini-4-carbon': { input: 4.0, output: 20.0 },
+    'gemini-4-neon': { input: 3.0, output: 15.0 },
+    'gemini-4-hydrogen': { input: 1.5, output: 7.5 },
+    'gemini-3.8-flash': { input: 0.75, output: 3.75 },
+    'gemini-3.6-flash': { input: 0.75, output: 3.75 },
+    'gemini-3.5-flash-lite': { input: 0.3, output: 2.5 },
+    'gemini-3.1-flash-lite': { input: 0.25, output: 1.5 },
+    'gemini-2.5-flash': { input: 0.3, output: 2.5 },
+    'gemini-2.0-flash-lite': { input: 0.1, output: 0.4 },
+    // DeepSeek (peak rates; off-peak is half)
+    'deepseek-v4-pro': { input: 1.32, output: 3.96 },
+    'deepseek-flash': { input: 0.3, output: 1.2 },
+    // OpenRouter (namespaced ids; rates read from the OpenRouter catalog on 2026-12-14)
+    'moonshotai/kimi-k3.1-pro': { input: 0.21, output: 8.1 },
     'moonshotai/kimi-k3': { input: 0.2, output: 16.0 },
+    'qwen/qwen4-max': { input: 1.43, output: 4.28 },
     'qwen/qwen3.8-2.4t-a95b': { input: 2.0, output: 6.0 },
+    'minimax/minimax-m4': { input: 0.8, output: 3.1 },
     'minimax/minimax-m3.1-flash': { input: 0.15, output: 0.6 },
     'xiaomi/mimo-v2.6-pro': { input: 0.43, output: 0.87 },
     'z-ai/glm-5.3': { input: 0.08, output: 3.6 },
     // OpenAI
+    'gpt-6.3-astra': { input: 8.0, output: 40.0 },
+    'gpt-6.2-sol': { input: 2.0, output: 10.0 },
+    'gpt-6.1-terra': { input: 1.0, output: 5.0 },
+    'gpt-6-luna': { input: 0.1, output: 0.5 },
+    'gpt-6.2-astra': { input: 8.0, output: 40.0 },
+    'gpt-6-astra': { input: 10.0, output: 50.0 },
+    'gpt-6.1-sol': { input: 2.0, output: 10.0 },
+    'gpt-6-sol': { input: 2.0, output: 10.0 },
     'gpt-5.6-sol': { input: 4.0, output: 20.0 },
     'gpt-5.6-terra': { input: 2.0, output: 12.0 },
     'gpt-5.6-luna': { input: 0.2, output: 1.2 },
@@ -708,29 +735,6 @@ function splitPatientName(value) {
     }
 }
 
-function replaceTemplateTokenValue(templateSource, tokenName, value) {
-    const source = String(templateSource || '')
-    const replacement = String(value || '').trim()
-    if (!source || !replacement || !tokenName) {
-        return source
-    }
-
-    const escapedToken = String(tokenName).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-    const tokenPattern = `{{\\s*${escapedToken}\\s*}}`
-    if (/_rows$/i.test(tokenName)) {
-        const tableBodyPattern = new RegExp(
-            `(<tbody\\b[^>]*>)(?:(?!<\\/tbody>)[\\s\\S])*?${tokenPattern}(?:(?!<\\/tbody>)[\\s\\S])*?(<\\/tbody>)`,
-            'gi'
-        )
-        const withReplacedTableBody = source.replace(tableBodyPattern, `$1\n${replacement}\n$2`)
-        if (withReplacedTableBody !== source) {
-            return withReplacedTableBody
-        }
-    }
-
-    return source.replace(new RegExp(tokenPattern, 'gi'), replacement)
-}
-
 function buildTemplateVariableMap({ patientName, domain, practiceName, notes, jobId, additionalContext, identity = null, reportConfig = null }) {
     const { firstName, lastName } = splitPatientName(patientName)
     const reportDate = new Date().toISOString().slice(0, 10)
@@ -747,12 +751,12 @@ function buildTemplateVariableMap({ patientName, domain, practiceName, notes, jo
         patient_name: String(patientName || '').trim(),
         patient_name_first: firstName,
         patient_name_last: lastName,
-        report_date: reportDate,
+        report_date: formatAustralianDate(reportDate),
         domain: String(domain || '').trim(),
         practice_name: practice,
         practice,
         ndis_number: String(identity?.ndisNumber || '').trim(),
-        date_of_birth: String(identity?.dateOfBirth || '').trim(),
+        date_of_birth: formatAustralianDate(identity?.dateOfBirth),
         address: String(identity?.address || '').trim(),
         provider_name: providerLines[0] || '',
         provider_contact: providerLines.slice(1).join(' · '),
@@ -822,26 +826,26 @@ function buildOtf10VariableMap({ patientMetadata, generatedFields = null, report
     const fieldValue = (key, fallback = '') => String(generatedFields?.[key] || '').trim() || fallback
 
     return {
-        date_of_birth: patientIntakeValue(
+        date_of_birth: formatAustralianDate(patientIntakeValue(
             profile,
             ['date_of_birth', 'dob'],
             ['Date of birth'],
             ['dateOfBirth', 'date_of_birth']
-        ),
+        )),
         claim_number: patientIntakeValue(
             profile,
             ['claim_or_reference_number', 'tac_claim_number', 'ndis_number'],
             ['NDIS number/ TAC Claim Number/Work Cover Reference Number'],
             ['claimNumber', 'claim_number', 'ndisNumber', 'ndis_number']
         ),
-        accident_date: patientIntakeValue(
+        accident_date: formatAustralianDate(patientIntakeValue(
             profile,
             ['accident_date_if_tac', 'accident_date'],
             ['Accident date (if TAC)'],
             ['accidentDate', 'accident_date']
-        ),
-        review_date: new Date().toISOString().slice(0, 10),
-        initial_home_services_assessment_date: profileValue('initialHomeServicesAssessmentDate'),
+        )),
+        review_date: formatAustralianDate(new Date().toISOString().slice(0, 10)),
+        initial_home_services_assessment_date: formatAustralianDate(profileValue('initialHomeServicesAssessmentDate')),
         contributors_rows: tableRows(generatedFields?.contributors, ['name', 'relationship', 'contact', 'date', 'engagement']),
         household_goals: fieldValue('household_goals', OTF10_FIELD_UNAVAILABLE),
         social_situation_changes: fieldValue('social_situation_changes'),
@@ -859,7 +863,7 @@ function buildOtf10VariableMap({ patientMetadata, generatedFields = null, report
         summary_of_plan: fieldValue('summary_of_plan', OTF10_FIELD_UNAVAILABLE),
         further_assessment_recommendation: fieldValue('further_assessment_recommendation'),
         days_hours_available: configValue('daysHoursAvailable') || profileValue('daysHoursAvailable'),
-        provider_date: new Date().toISOString().slice(0, 10),
+        provider_date: formatAustralianDate(new Date().toISOString().slice(0, 10)),
         provider_details: configValue('providerDetails') || profileValue('providerDetails'),
         privacy_statement: '',
     }
@@ -985,82 +989,6 @@ async function generateOtf10Fields({
     // The document is local and a person reads it, so the real name goes back in. This is the
     // restore step for the report body; it never travels back to a model.
     return restoreIdentityDeep(parseJsonResponse(result.text), identity)
-}
-
-function buildReportFromTemplate({ templateContent, generatedReportMarkdown, variableMap }) {
-    const source = String(templateContent || '').trim()
-    if (!source) {
-        return String(generatedReportMarkdown || '').trim()
-    }
-
-    const hasGeneratedBodyToken = /{{\s*generated_report_body\s*}}/i.test(source)
-    const hasTemplateTokens = /{{\s*[a-z0-9_]+\s*}}/i.test(source)
-
-    let hydrated = source
-    for (const [tokenName, tokenValue] of Object.entries(variableMap || {})) {
-        hydrated = replaceTemplateTokenValue(hydrated, tokenName, tokenValue)
-    }
-
-    // Cover-page tokens are optional: a patient record without an NDIS number or the domain
-    // without provider details must not leave literal {{token}} text on the cover.
-    for (const tokenName of ['ndis_number', 'date_of_birth', 'address', 'provider_name', 'provider_contact', 'provider_details']) {
-        hydrated = hydrated.replace(new RegExp(`{{\\s*${tokenName}\\s*}}`, 'gi'), '')
-    }
-
-    const generatedBody = String(generatedReportMarkdown || '').trim()
-    if (!generatedBody) {
-        return hydrated
-    }
-
-    if (hasGeneratedBodyToken) {
-        const withEmbeddedBody = replaceTemplateTokenValue(hydrated, 'generated_report_body', generatedBody)
-        if (withEmbeddedBody !== hydrated) {
-            return withEmbeddedBody
-        }
-        return hydrated
-    }
-
-    // Tokenized templates already define structure; avoid duplicating large generated sections.
-    if (hasTemplateTokens) {
-        return hydrated
-    }
-
-    return `${hydrated}\n\n---\n\n${generatedBody}`
-}
-
-function removeFcaTemplateScaffolding(markdown) {
-    const output = []
-    let removingNotice = false
-    let removingGeneratedHeader = false
-
-    for (const line of String(markdown || '').replace(/\r\n/g, '\n').split('\n')) {
-        const heading = /^#{1,6}\s+(.+?)\s*#*\s*$/.exec(line.trim())
-        const headingText = String(heading?.[1] || '').trim().toLowerCase()
-
-        if (removingNotice) {
-            if (!heading) continue
-            removingNotice = false
-        }
-
-        if (removingGeneratedHeader) {
-            if (!line.trim() || /^(?:participant|practice):/i.test(line.trim())) continue
-            removingGeneratedHeader = false
-        }
-
-        if (headingText === 'clinical draft notice') {
-            removingNotice = true
-            continue
-        }
-        if (headingText === 'generated report body') continue
-        if (headingText === 'functional capacity assessment (draft)') {
-            removingGeneratedHeader = true
-            continue
-        }
-
-        output.push(line)
-    }
-
-    return output.join('\n').replace(/\n{3,}/g, '\n\n').trim()
 }
 
 function buildFormalReport({ patientName, domain, practiceName, notes, transcripts, job }) {
@@ -1327,6 +1255,33 @@ async function fetchPatientNotesText(connection, dbType, domain, patientId) {
     }
 }
 
+/**
+ * The practice timezone for a domain: the first admin user assigned to it that has one.
+ *
+ * Reports format appointment times in the practice's local zone, not the worker host's, and the
+ * domain admin profile is where the app already stores that choice.
+ */
+async function readDomainAdminTimeZone(connection, dbType, domain) {
+    const key = String(domain || '').trim().toLowerCase()
+    if (!key) return ''
+
+    try {
+        const rows = dbType === 'postgresql'
+            ? (await connection.query(
+                `SELECT timezone FROM admin_users WHERE LOWER(domain) = $1 AND timezone IS NOT NULL AND timezone <> '' ORDER BY id ASC LIMIT 1`,
+                [key]
+            )).rows
+            : (await connection.execute(
+                `SELECT timezone FROM admin_users WHERE LOWER(domain) = ? AND timezone IS NOT NULL AND timezone <> '' ORDER BY id ASC LIMIT 1`,
+                [key]
+            ))[0]
+        return String(rows?.[0]?.timezone || '').trim()
+    } catch (error) {
+        if (isMissingTableError(error)) return ''
+        throw error
+    }
+}
+
 async function fetchPatientContextPostgres(connection, domain, patientId) {
     const summariesTable = resolveScribeSummariesTableName()
     const notesText = await fetchPatientNotesText(connection, 'postgresql', domain, patientId)
@@ -1500,7 +1455,7 @@ async function upsertFormalReportPostgres(connection, table, report) {
                                 $6::integer,
                                 $7::text,
                                 $8::bigint,
-        'ready',
+        $9::text,
         NOW(),
         NOW()
       )
@@ -1512,7 +1467,7 @@ async function upsertFormalReportPostgres(connection, table, report) {
         transcript_count = EXCLUDED.transcript_count,
         source_metadata_json = EXCLUDED.source_metadata_json,
         last_job_id = EXCLUDED.last_job_id,
-        status = 'ready',
+        status = EXCLUDED.status,
         updated_at = NOW()
       RETURNING id
     `,
@@ -1524,7 +1479,8 @@ async function upsertFormalReportPostgres(connection, table, report) {
             report.sourceNotes,
             report.transcriptCount,
             JSON.stringify(report.sourceMetadata),
-            report.lastJobId
+            report.lastJobId,
+            report.reviewRequired ? 'needs_review' : 'ready'
         ]
     )
 
@@ -1546,7 +1502,7 @@ async function upsertFormalReportMySql(connection, table, report) {
         status,
         created_at,
         updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'ready', UTC_TIMESTAMP(), UTC_TIMESTAMP())
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, UTC_TIMESTAMP(), UTC_TIMESTAMP())
       ON DUPLICATE KEY UPDATE
         patient_name = VALUES(patient_name),
         report_markdown = VALUES(report_markdown),
@@ -1554,7 +1510,7 @@ async function upsertFormalReportMySql(connection, table, report) {
         transcript_count = VALUES(transcript_count),
         source_metadata_json = VALUES(source_metadata_json),
         last_job_id = VALUES(last_job_id),
-        status = 'ready',
+        status = VALUES(status),
         updated_at = UTC_TIMESTAMP()
     `,
         [
@@ -1565,7 +1521,8 @@ async function upsertFormalReportMySql(connection, table, report) {
             report.sourceNotes,
             report.transcriptCount,
             JSON.stringify(report.sourceMetadata),
-            report.lastJobId
+            report.lastJobId,
+            report.reviewRequired ? 'needs_review' : 'ready'
         ]
     )
 
@@ -1596,7 +1553,7 @@ async function insertFormalReportDraftPostgres(connection, table, report) {
                 $6::integer,
                 $7::text,
                 $8::bigint,
-                'ready',
+                $9::text,
                 NOW(),
                 NOW()
             )
@@ -1611,7 +1568,8 @@ async function insertFormalReportDraftPostgres(connection, table, report) {
             report.sourceNotes,
             report.transcriptCount,
             JSON.stringify(report.sourceMetadata),
-            report.lastJobId
+            report.lastJobId,
+            report.reviewRequired ? 'needs_review' : 'ready'
         ]
     )
 
@@ -1633,7 +1591,7 @@ async function insertFormalReportDraftMySql(connection, table, report) {
                 status,
                 created_at,
                 updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'ready', UTC_TIMESTAMP(), UTC_TIMESTAMP())
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, UTC_TIMESTAMP(), UTC_TIMESTAMP())
         `,
         [
             report.domain,
@@ -1643,7 +1601,8 @@ async function insertFormalReportDraftMySql(connection, table, report) {
             report.sourceNotes,
             report.transcriptCount,
             JSON.stringify(report.sourceMetadata),
-            report.lastJobId
+            report.lastJobId,
+            report.reviewRequired ? 'needs_review' : 'ready'
         ]
     )
 
@@ -1727,13 +1686,32 @@ async function processReportJobLocally(connection, dbType, formalReportsTable, r
     let otf10GeneratedFields = null
     let generationMetadata = null
     let generationEngine = 'two-report-worker-mvp'
+    let reportOutput = null
 
     const isFca = isFcaReportType(queuedReportTypeId) || isFcaReportType(queuedReportTypeName)
     const isOtf10 = isOtf10ReportType(queuedReportTypeId) || isOtf10ReportType(queuedReportTypeName)
+    let builderFormData = extractBuilderFormData(queuedMetadata)
+    // Participant pronouns are settled on the Current Facts step before queuing. A report cannot be
+    // written without them, so fail the job rather than falling back to a pronoun-less draft.
+    if (isFca && !String(builderFormData?.participantPronouns || '').trim()) {
+        throw new Error('FCA report generation requires participant pronouns. Enter them on the Current Facts step and queue the report again.')
+    }
+    if (isFca && builderFormData) {
+        // Appointment times in the report-details table are rendered in the practice's zone.
+        const timeZone = await readDomainAdminTimeZone(connection, dbType, domain)
+        if (timeZone) builderFormData = { ...builderFormData, timeZone }
+    }
 
     if (isFca) {
         try {
-            const builderFormData = extractBuilderFormData(queuedMetadata)
+            const reportTocOverride = builderFormData?.fcaReportContext?.includeTableOfContents
+            const practiceTocDefault = queuedMetadata?.reportTypeConfig?.fcaPromptConfig
+                ?.includeTableOfContentsByDefault !== false
+            reportOutput = {
+                includeTableOfContents: typeof reportTocOverride === 'boolean'
+                    ? reportTocOverride
+                    : practiceTocDefault,
+            }
             const hasTranscriptText = hasAnyTranscriptText(transcripts)
             // FCA evidence now comes from the FCA-specific summary style, so a report cannot be
             // generated until every included transcript has one (or the clinician supplied it at
@@ -1868,6 +1846,14 @@ async function processReportJobLocally(connection, dbType, formalReportsTable, r
         generatedFields: otf10GeneratedFields,
         reportConfig: resolvedTemplate?.reportConfig,
     })
+    // The FCA cover's assessor and purpose carry the practice defaults, overridden by whatever the
+    // clinician left on the builder's final step for this report run.
+    const fcaCoverVariables = isFca
+        ? buildFcaCoverVariables({
+            builderFormData,
+            reportConfig: resolvedTemplate?.reportConfig,
+        })
+        : {}
 
     const composedReportMarkdown = buildReportFromTemplate({
         templateContent: queuedTemplateContent,
@@ -1875,6 +1861,7 @@ async function processReportJobLocally(connection, dbType, formalReportsTable, r
         variableMap: {
             ...templateVariables,
             ...otf10Variables,
+            ...fcaCoverVariables,
         },
     })
     const reportMarkdown = isFca && queuedTemplateContent
@@ -1887,6 +1874,10 @@ async function processReportJobLocally(connection, dbType, formalReportsTable, r
         model: resolveUsageModel(payload),
         providerUsage: generationMetadata?.usage || null,
     })
+    const generationQa = generationMetadata && typeof generationMetadata === 'object'
+        ? generationMetadata.qa
+        : null
+    const reviewRequired = isFca && generationQa?.pass === false
 
     const sourceMetadata = {
         generatedAt: new Date().toISOString(),
@@ -1905,6 +1896,7 @@ async function processReportJobLocally(connection, dbType, formalReportsTable, r
         reportTemplateId: String(queuedMetadata.reportTemplateId || resolvedTemplate?.id || '').trim() || null,
         templateApplied: Boolean(queuedTemplateContent),
         additionalContext: String(queuedMetadata.additionalContext || '').trim() || null,
+        reportOutput,
         generationMetadata,
         transcriptEvidenceSource: generationMetadata?.transcriptEvidenceSource || null,
         usage
@@ -1918,7 +1910,8 @@ async function processReportJobLocally(connection, dbType, formalReportsTable, r
         sourceNotes: notes || null,
         transcriptCount: transcripts.length,
         sourceMetadata,
-        lastJobId: row.id
+        lastJobId: row.id,
+        reviewRequired,
     }
 
     if (dbType === 'postgresql') {
@@ -2308,7 +2301,9 @@ export const __testOnly = {
     buildReportUsage,
     removeFcaTemplateScaffolding,
     buildTemplateVariableMap,
+    buildFcaCoverVariables,
     buildOtf10VariableMap,
+    readDomainAdminTimeZone,
     tableRows,
     enrichTranscriptsWithSummaries,
     findTranscriptsMissingFcaSummary,

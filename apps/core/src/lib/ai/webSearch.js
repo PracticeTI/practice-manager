@@ -2,8 +2,10 @@
 //
 // OpenAI, Claude and Gemini each expose a *provider-executed* search tool, so
 // the model searches the web itself and we only see the final answer plus the
-// citations. DeepSeek has no equivalent and returns an explicit unsupported
-// error rather than silently answering from memory.
+// citations. OpenRouter does the same through its `web` plugin on chat
+// completions and reports the citations as `url_citation` annotations. DeepSeek
+// has no equivalent and returns an explicit unsupported error rather than
+// silently answering from memory.
 
 import { generateText, stepCountIs } from 'ai'
 import { createOpenAI } from '@ai-sdk/openai'
@@ -14,6 +16,7 @@ import {
     AI_PROVIDER_DEEPSEEK,
     AI_PROVIDER_GEMINI,
     AI_PROVIDER_OPENAI,
+    AI_PROVIDER_OPENROUTER,
     getAiProviderMeta,
     normalizeAiProvider,
 } from './providers.js'
@@ -23,6 +26,7 @@ import { EGRESS_CHANNEL_WEB_SEARCH, guardOutgoingChat } from '../privacy/index.j
 
 const DEFAULT_MAX_STEPS = 4
 const MAX_ERROR_MESSAGE_LENGTH = 600
+const OPENROUTER_WEB_PLUGIN_MAX_RESULTS = 5
 
 function buildSearchTool(config) {
     const { apiKey, baseUrl, provider } = config
@@ -103,6 +107,79 @@ function collectSearchQueries(result) {
     return Array.from(new Set(queries.map((query) => String(query).trim()).filter(Boolean)))
 }
 
+function buildOpenRouterMessages(guarded) {
+    const messages = Array.isArray(guarded?.messages) ? guarded.messages : []
+    if (!guarded?.system) return messages
+    return [{ role: 'system', content: String(guarded.system) }, ...messages]
+}
+
+function collectOpenRouterSources(message) {
+    const annotations = Array.isArray(message?.annotations) ? message.annotations : []
+    const entries = []
+
+    for (const annotation of annotations) {
+        if (annotation?.type !== 'url_citation') continue
+        const citation = annotation.url_citation || annotation
+        if (citation?.url) entries.push({ url: citation.url, title: citation.title })
+    }
+
+    return dedupeSources(entries)
+}
+
+function readOpenRouterMessageText(message) {
+    const content = message?.content
+    if (typeof content === 'string') return content
+    if (!Array.isArray(content)) return ''
+    return content
+        .map((part) => (typeof part === 'string' ? part : String(part?.text || '')))
+        .join('')
+}
+
+async function generateOpenRouterWebSearch({ config, guarded, signal }) {
+    const endpoint = `${String(config.baseUrl || '').replace(/\/+$/, '')}/chat/completions`
+    const response = await fetch(endpoint, {
+        method: 'POST',
+        headers: {
+            Authorization: `Bearer ${config.apiKey}`,
+            'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+            model: config.model,
+            messages: buildOpenRouterMessages(guarded),
+            plugins: [{ id: 'web', max_results: OPENROUTER_WEB_PLUGIN_MAX_RESULTS }],
+        }),
+        ...(signal ? { signal } : {}),
+    })
+    const payload = await response.json().catch(() => ({}))
+
+    if (!response.ok) {
+        const status = Number(response.status)
+        return {
+            ok: false,
+            status: status >= 400 && status <= 599 ? status : 502,
+            text: '',
+            sources: [],
+            searchQueries: [],
+            provider: config.provider,
+            model: config.model,
+            error: String(payload?.error?.message || `Web search failed (HTTP ${response.status})`)
+                .slice(0, MAX_ERROR_MESSAGE_LENGTH),
+        }
+    }
+
+    const message = payload?.choices?.[0]?.message || {}
+    return {
+        ok: true,
+        status: 200,
+        text: readOpenRouterMessageText(message),
+        sources: collectOpenRouterSources(message),
+        searchQueries: [],
+        provider: config.provider,
+        model: config.model,
+        usage: payload.usage,
+    }
+}
+
 /**
  * Run a web-grounded completion.
  *
@@ -113,6 +190,7 @@ export async function generateWebSearch({
     system,
     provider,
     model,
+    domainSettings,
     signal,
     maxSteps = DEFAULT_MAX_STEPS,
 } = {}) {
@@ -127,11 +205,11 @@ export async function generateWebSearch({
             searchQueries: [],
             provider: resolvedProvider,
             model: '',
-            error: 'No configured provider supports web search. Use OpenAI, Claude or Gemini.',
+            error: 'No configured provider supports web search. Use OpenAI, Claude, Gemini or OpenRouter.',
         }
     }
 
-    const config = resolveAiConfig({ provider: resolvedProvider, model })
+    const config = resolveAiConfig({ provider: resolvedProvider, model, domainSettings })
 
     if (!config.hasApiKey) {
         return {
@@ -143,20 +221,6 @@ export async function generateWebSearch({
             provider: config.provider,
             model: config.model,
             error: `${config.providerLabel} API key is not configured.`,
-        }
-    }
-
-    const tool = buildSearchTool(config)
-    if (!tool) {
-        return {
-            ok: false,
-            status: 400,
-            text: '',
-            sources: [],
-            searchQueries: [],
-            provider: config.provider,
-            model: config.model,
-            error: `${getAiProviderMeta(config.provider).label} does not support web search.`,
         }
     }
 
@@ -174,6 +238,21 @@ export async function generateWebSearch({
         }
     }
 
+    const isOpenRouter = config.provider === AI_PROVIDER_OPENROUTER
+    const tool = isOpenRouter ? null : buildSearchTool(config)
+    if (!isOpenRouter && !tool) {
+        return {
+            ok: false,
+            status: 400,
+            text: '',
+            sources: [],
+            searchQueries: [],
+            provider: config.provider,
+            model: config.model,
+            error: `${getAiProviderMeta(config.provider).label} does not support web search.`,
+        }
+    }
+
     try {
         // Research is not patient-scoped, but callers can still paste a record into a search box.
         // The guard strips contact details and named individuals either way.
@@ -181,6 +260,11 @@ export async function generateWebSearch({
             { system, messages: [{ role: 'user', content: String(prompt || '') }] },
             { channel: EGRESS_CHANNEL_WEB_SEARCH }
         )
+
+        if (isOpenRouter) {
+            return await generateOpenRouterWebSearch({ config, guarded, signal })
+        }
+
         const result = await generateText({
             model: createSearchModel(config),
             ...(guarded.system ? { system: guarded.system } : {}),

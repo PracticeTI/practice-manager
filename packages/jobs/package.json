@@ -10,7 +10,11 @@
     "./enqueue": "./src/enqueue.js",
     "./queues": "./src/queues.js",
     "./read": "./src/read.js",
-    "./workerRunAuth": "./src/jobs/workerRunAuth.js"
+    "./workerRunAuth": "./src/jobs/workerRunAuth.js",
+    "./fcaLanguageManifest": "./src/jobs/fcaLanguageManifest.js",
+    "./fcaPromptDefaults": "./src/jobs/fcaPromptDefaults.js",
+    "./fcaReportGeneration": "./src/jobs/fcaReportGeneration.js",
+    "./fcaReportTemplate": "./src/jobs/fcaReportTemplate.js"
   },
   "engines": {
     "node": ">=22.13.0 <23 || >=24"

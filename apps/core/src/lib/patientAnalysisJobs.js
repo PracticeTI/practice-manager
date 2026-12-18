@@ -15,6 +15,7 @@
 
 import { enqueueAnalysisTask } from '@/lib/serviceClient'
 import { buildReportAiUsagePayload } from '@/lib/reportAiUsagePayload'
+import { DOMAIN_AI_FEATURE_ANALYSIS } from '@/lib/domainAiFeatures'
 import { loadAnalysisEvidenceDocuments } from '@/lib/analysisEvidenceDocuments'
 import { missingTables, runOptionalDdl } from './pgOptionalDdl.js'
 
@@ -168,7 +169,7 @@ async function enqueuePatientAnalysisJobLocalFallback({ connection, patientId, p
 export async function enqueuePatientAnalysisJob({ connection, patientId, patientName, domain, metadata, documents, eventType = 'analyst_enabled', source = 'one:patient-agent-toggle' }) {
     // The analyst runs on a model, so the domain's AI selection has to travel with the job exactly
     // as it does for report generation. Without it the analyst has no provider, model, or base URL.
-    const aiUsage = await buildReportAiUsagePayload(domain)
+    const aiUsage = await buildReportAiUsagePayload(domain, { feature: DOMAIN_AI_FEATURE_ANALYSIS })
     const evidenceDocuments = Array.isArray(documents)
         ? documents
         : await loadAnalysisEvidenceDocuments({ domain, patientId })

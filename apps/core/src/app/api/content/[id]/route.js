@@ -104,14 +104,6 @@ async function getContentById(connection, id) {
   return result.rows[0] || null
 }
 
-async function getRelationships(connection, id) {
-  const result = await connection.query(
-    'SELECT * FROM content_relationships WHERE source_id = $1 ORDER BY position',
-    [id]
-  )
-  return result.rows
-}
-
 /**
  * GET /api/content/:id
  * PATCH /api/content/:id
@@ -139,18 +131,9 @@ export async function GET(request, context) {
       )
     }
 
-    const relationships = await getRelationships(connection, id)
-    const formattedRelationships = (relationships || []).map(rel => ({
-      type: rel.relationship_type,
-      target_id: rel.target_id,
-      direction: 'out',
-      role: rel.role ?? null,
-      position: rel.position ?? null
-    }))
-
     return NextResponse.json({
       success: true,
-      content: buildNodeResponse(row, formattedRelationships)
+      content: buildNodeResponse(row)
     })
   } catch (error) {
     console.error('Error fetching content:', error)
@@ -341,12 +324,6 @@ export async function DELETE(request, context) {
 
     const rowDomain = getEffectiveContentDomain(existing)
     if (rowDomain) await applySessionRlsContext(connection, { domain: rowDomain })
-
-    // Delete relationships first
-    await connection.query(
-      'DELETE FROM content_relationships WHERE source_id = $1 OR target_id = $1',
-      [id]
-    )
 
     // Delete the content
     await connection.query('DELETE FROM content WHERE id = $1', [id])

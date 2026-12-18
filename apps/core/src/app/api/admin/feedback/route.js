@@ -4,7 +4,11 @@ import { resolveAdminDomainScope } from '@/lib/adminDomainScope'
 import { getDomainBoundConnection } from '@/lib/domainScopedConnection'
 import { getDomainSetting } from '@/lib/appSettings'
 import { isFeedbackPageFeatureEnabled } from '@/lib/domainFeatureFlags'
-import { normalizeFeedbackSubmission } from '@/lib/userFeedback'
+import {
+    normalizeFeedbackSelections,
+    normalizeFeedbackStatusFilter,
+    normalizeFeedbackSubmission,
+} from '@/lib/userFeedback'
 
 export const runtime = 'nodejs'
 
@@ -47,6 +51,10 @@ export async function GET(request) {
 
     const domain = String(context.domain || '').trim().toLowerCase()
     const limit = parseLimit(searchParams.get('limit'))
+    const statusFilter = normalizeFeedbackStatusFilter(searchParams.get('status'))
+    if (statusFilter.error) {
+        return NextResponse.json({ success: false, error: statusFilter.error }, { status: statusFilter.status })
+    }
 
     try {
         if (!(await isFeedbackEnabledForDomain(domain))) {
@@ -61,10 +69,32 @@ export async function GET(request) {
         try {
             connection = await getDomainBoundConnection(domain)
 
+            const conditions = ['f.domain = $1', 'f.deleted_at IS NULL']
+            const params = [domain]
+            if (statusFilter.status) {
+                params.push(statusFilter.status)
+                conditions.push(`f.status = $${params.length}`)
+            }
+            params.push(limit)
+
             const result = await connection.query(
                 `SELECT f.id, f.category, f.status, f.body, f.username, f.external_ref,
                         f.created_at, f.updated_at, f.resolved_at,
                         (SELECT count(*)::int FROM user_feedback_selections s WHERE s.feedback_id = f.id) AS selection_count,
+                        COALESCE((
+                            SELECT json_agg(json_build_object(
+                                'id', s.id,
+                                'position', s.position,
+                                'targetType', s.target_type,
+                                'targetId', s.target_id,
+                                'targetField', s.target_field,
+                                'selectionText', s.selection_text,
+                                'selectionAnchor', s.selection_anchor,
+                                'createdAt', s.created_at
+                            ) ORDER BY s.position, s.id)
+                            FROM user_feedback_selections s
+                            WHERE s.feedback_id = f.id
+                        ), '[]'::json) AS selections,
                         COALESCE((
                             SELECT json_agg(json_build_object(
                                 'id', n.id,
@@ -76,10 +106,10 @@ export async function GET(request) {
                             WHERE n.feedback_id = f.id
                         ), '[]'::json) AS notes
                  FROM user_feedback f
-                 WHERE f.domain = $1 AND f.deleted_at IS NULL
+                 WHERE ${conditions.join(' AND ')}
                  ORDER BY f.created_at DESC
-                 LIMIT $2`,
-                [domain, limit]
+                 LIMIT $${params.length}`,
+                params
             )
 
             return NextResponse.json({
@@ -94,6 +124,7 @@ export async function GET(request) {
                     username: row.username,
                     externalRef: row.external_ref || '',
                     selectionCount: Number(row.selection_count) || 0,
+                    selections: normalizeFeedbackSelections(row.selections),
                     createdAt: row.created_at,
                     updatedAt: row.updated_at,
                     resolvedAt: row.resolved_at,

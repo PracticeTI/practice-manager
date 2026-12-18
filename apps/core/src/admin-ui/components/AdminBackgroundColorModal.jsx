@@ -1,6 +1,7 @@
 'use client'
 
 import { useState, useEffect } from 'react'
+import ModalCloseButton from '@/components/ModalCloseButton'
 
 export default function AdminBackgroundColorModal({ isOpen, onClose, domain, onSave, loading }) {
     const [color, setColor] = useState('#f8fafc')
@@ -67,14 +68,7 @@ export default function AdminBackgroundColorModal({ isOpen, onClose, domain, onS
                         <h2 className="text-xl font-semibold text-gray-900">Admin Panel Background Color</h2>
                         <p className="text-sm text-gray-600 mt-1">Customize the background color for {domain} admin pages</p>
                     </div>
-                    <button
-                        onClick={onClose}
-                        className="text-gray-600 hover:text-gray-900 transition-colors"
-                    >
-                        <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
-                        </svg>
-                    </button>
+                    <ModalCloseButton onClick={onClose} ariaLabel="Close admin background color settings" />
                 </div>
 
                 <div className="p-6 space-y-6">
@@ -151,13 +145,6 @@ export default function AdminBackgroundColorModal({ isOpen, onClose, domain, onS
                                 className="px-4 py-2 bg-gray-200 text-gray-900 hover:bg-gray-300 disabled:opacity-50 disabled:cursor-not-allowed font-medium text-sm"
                             >
                                 Reset to Homepage Color
-                            </button>
-                            <button
-                                onClick={onClose}
-                                disabled={saving || loading}
-                                className="px-4 py-2 bg-gray-100 text-gray-700 hover:bg-gray-200 disabled:opacity-50 disabled:cursor-not-allowed font-medium text-sm"
-                            >
-                                Close
                             </button>
                         </div>
                     </div>

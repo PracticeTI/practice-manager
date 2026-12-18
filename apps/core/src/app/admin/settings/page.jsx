@@ -23,6 +23,7 @@ import {
   resolveSimulationUsername,
 } from '@/lib/adminSimulationTargets'
 import { DEFAULT_REPORT_AI_PROVIDER_MODELS, normalizeReportAiProviderModels } from '@/lib/reportAiProviders'
+import { getAiProviderMeta } from '@/lib/ai/providers'
 import {
   AI_SERVICE_KEYS,
   AI_SERVICE_META,
@@ -40,42 +41,34 @@ const SUPERADMIN_TOKEN_BACKUP_STORAGE_KEY = 'admin_superadmin_token_backup_v1'
 const SUPERADMIN_USERNAME_BACKUP_STORAGE_KEY = 'admin_superadmin_username_backup_v1'
 const ADMIN_TOOLS_VISIBLE_STORAGE_KEY = 'admin_tools_visible_v1'
 
-const OPENAI_MODEL_OPTIONS = [
-  'gpt-5.5',
-  'gpt-5',
-  'gpt-5-mini',
-  'gpt-5-nano',
-  'gpt-4.1',
-  'gpt-4.1-mini',
-  'gpt-4o',
-  'gpt-4o-mini'
-]
-
-const CLAUDE_MODEL_OPTIONS = [
-  'claude-opus-5-5',
-  'claude-sonnet-5-5',
-  'claude-haiku-5-5',
-  'claude-fable-5-1',
-  'claude-opus-5',
-  'claude-sonnet-5'
-]
-
-const GEMINI_MODEL_OPTIONS = [
-  'gemini-2.5-pro',
-  'gemini-2.5-flash',
-  'gemini-2.0-flash'
-]
-
-const DEEPSEEK_MODEL_OPTIONS = [
-  'deepseek-chat',
-  'deepseek-reasoner'
-]
+const OPENAI_MODEL_OPTIONS = getAiProviderMeta('openai').modelOptions
+const CLAUDE_MODEL_OPTIONS = getAiProviderMeta('claude').modelOptions
+const GEMINI_MODEL_OPTIONS = getAiProviderMeta('gemini').modelOptions
+const DEEPSEEK_MODEL_OPTIONS = getAiProviderMeta('deepseek').modelOptions
 
 const MODEL_TIER_OPTIONS = [
   { key: 'flagship', label: 'Flagship' },
   { key: 'balanced', label: 'Balanced' },
   { key: 'value', label: 'Value' },
 ]
+
+function getJwtPayload(token) {
+  if (!token || !token.includes('.')) return null
+  try {
+    const parts = token.split('.')
+    if (parts.length !== 3) return null
+    const base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/')
+    const paddedBase64 = `${base64}${'='.repeat((4 - (base64.length % 4)) % 4)}`
+    return JSON.parse(atob(paddedBase64))
+  } catch {
+    return null
+  }
+}
+
+function isEmergencyBreakGlassToken(token) {
+  const payload = getJwtPayload(token)
+  return Boolean(payload) && payload.sv === undefined
+}
 
 function getAuthLabelForToken(token) {
   if (token === 'localhost-dev-admin-bypass-token') {
@@ -86,7 +79,11 @@ function getAuthLabelForToken(token) {
     return 'Signed in via Preview admin bypass as'
   }
 
-  return 'Signed in via ADMIN_USERNAME/ADMIN_PASSWORD as'
+  if (isEmergencyBreakGlassToken(token)) {
+    return 'Signed in via emergency break-glass as'
+  }
+
+  return 'Signed in as'
 }
 
 function getSignInMethodForToken(token) {
@@ -98,26 +95,15 @@ function getSignInMethodForToken(token) {
     return 'Preview admin bypass'
   }
 
-  return 'ADMIN_USERNAME/ADMIN_PASSWORD'
+  if (isEmergencyBreakGlassToken(token)) {
+    return 'ADMIN_USERNAME/ADMIN_PASSWORD (emergency break-glass)'
+  }
+
+  return 'Email and password'
 }
 
 function getJwtUsername(token) {
-  if (token && token.includes('.')) {
-    try {
-      const parts = token.split('.')
-      if (parts.length !== 3) return null
-      const payloadSegment = parts[1]
-      const base64 = payloadSegment.replace(/-/g, '+').replace(/_/g, '/')
-      const paddedBase64 = `${base64}${'='.repeat((4 - (base64.length % 4)) % 4)}`
-      const payloadText = atob(paddedBase64)
-      const payload = JSON.parse(payloadText)
-      return payload?.username || null
-    } catch {
-      return null
-    }
-  }
-
-  return null
+  return getJwtPayload(token)?.username || null
 }
 
 function getDisplayUsername(token, savedUsername) {
@@ -2085,7 +2071,7 @@ export default function BackendPage() {
                                 <option key={option.id} value={option.id}>{option.label}</option>
                               ))}
                             </select>
-                            {selected === 'openrouter' ? (
+                            {selected === 'openrouter' && !(selectedOption?.models?.length > 0) ? (
                               <input
                                 list="openrouter-model-options"
                                 value={openRouterModelDrafts[modelDraftKey] ?? selectedModel}

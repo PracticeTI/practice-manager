@@ -23,11 +23,25 @@ const config = {
     // The `conventionalcommits` preset is pinned to 9.x on purpose: 10.x rejects the
     // conventional-changelog-writer@8 that @semantic-release/release-notes-generator@14 installs
     // ("requires conventional-changelog-writer@9 or newer") and fails every release.
-    ['@semantic-release/release-notes-generator', { preset: 'conventionalcommits' }],
+    [
+      '@semantic-release/release-notes-generator',
+      {
+        preset: 'conventionalcommits',
+        linkCompare: false,
+        linkReferences: false,
+        commit: false,
+      },
+    ],
     // The version is written by the release pull request, so refuse to tag any other one.
     './scripts/semantic-release/verify-release-version.mjs',
     // Creates the GitHub Release for the tag semantic-release itself creates and pushes.
-    '@semantic-release/github',
+    [
+      '@semantic-release/github',
+      {
+        successCommentCondition: false,
+        failCommentCondition: false,
+      },
+    ],
   ],
 }
 

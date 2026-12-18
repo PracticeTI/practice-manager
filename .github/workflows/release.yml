@@ -133,10 +133,11 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: write # push the tag
-      issues: write # comment on issues resolved by the release
-      pull-requests: write # comment on pull requests included in the release
+      issues: read
+      pull-requests: read
     outputs:
       published: ${{ steps.release.outputs.published }}
+      version: ${{ steps.state.outputs.version }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -173,6 +174,159 @@ jobs:
         run: |
           npx semantic-release
           echo "published=true" >> "$GITHUB_OUTPUT"
+
+  release-source:
+    name: Publish source archive
+    needs: publish
+    if: needs.publish.outputs.published == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      GCS_BUCKET: practice-manager-releases
+      RELEASE_VERSION: ${{ needs.publish.outputs.version }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Authenticate to Google Cloud
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.GCS_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCS_RELEASE_SERVICE_ACCOUNT }}
+
+      - name: Set up Google Cloud CLI
+        uses: google-github-actions/setup-gcloud@v2
+
+      - name: Create and upload source archive
+        run: |
+          set -e
+          ARCHIVE="Practice-Manager-${RELEASE_VERSION}-source.zip"
+          git archive --format=zip --prefix="practice-manager-${RELEASE_VERSION}/" HEAD -o "$ARCHIVE"
+          gcloud storage cp "$ARCHIVE" "gs://${GCS_BUCKET}/latest/"
+          gcloud storage cp "$ARCHIVE" "gs://${GCS_BUCKET}/latest/Practice-Manager-source.zip"
+          gcloud storage cp "$ARCHIVE" "gs://${GCS_BUCKET}/releases/${RELEASE_VERSION}/"
+
+  release-macos:
+    name: Publish macOS installer
+    needs: publish
+    if: needs.publish.outputs.published == 'true'
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            runner: macos-13
+          - arch: arm64
+            runner: macos-14
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      GCS_BUCKET: practice-manager-releases
+      RELEASE_VERSION: ${{ needs.publish.outputs.version }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: 'apps/core/.nvmrc'
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build and package macOS installer
+        run: |
+          set -e
+          npm run build:desktop
+          npm run package:mac:${{ matrix.arch }} --workspace @practice-manager/desktop
+
+      - name: Authenticate to Google Cloud
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.GCS_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCS_RELEASE_SERVICE_ACCOUNT }}
+
+      - name: Set up Google Cloud CLI
+        uses: google-github-actions/setup-gcloud@v2
+
+      - name: Upload macOS installers
+        run: |
+          set -e
+          DMG="$(find apps/desktop/release -maxdepth 1 -type f -name "*-mac-${{ matrix.arch }}.dmg" | sort | head -n 1)"
+          ZIP="$(find apps/desktop/release -maxdepth 1 -type f -name "*-mac-${{ matrix.arch }}.zip" | sort | head -n 1)"
+          test -n "$DMG"
+          test -n "$ZIP"
+          for FILE in "$DMG" "$ZIP"; do
+            EXT="${FILE##*.}"
+            NAME="Practice-Manager-macOS-${{ matrix.arch }}.${EXT}"
+            gcloud storage cp "$FILE" "gs://${GCS_BUCKET}/latest/${NAME}"
+            gcloud storage cp "$FILE" "gs://${GCS_BUCKET}/releases/${RELEASE_VERSION}/${NAME}"
+          done
+
+  release-windows:
+    name: Publish Windows installer
+    needs: publish
+    if: needs.publish.outputs.published == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      GCS_BUCKET: practice-manager-releases
+      RELEASE_VERSION: ${{ needs.publish.outputs.version }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: 'apps/core/.nvmrc'
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build and package Windows installer
+        shell: bash
+        run: |
+          set -e
+          npm run build:desktop
+          npm run package:win:x64 --workspace @practice-manager/desktop
+
+      - name: Authenticate to Google Cloud
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.GCS_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCS_RELEASE_SERVICE_ACCOUNT }}
+
+      - name: Set up Google Cloud CLI
+        uses: google-github-actions/setup-gcloud@v2
+
+      - name: Upload Windows installer
+        shell: bash
+        run: |
+          set -e
+          EXE="$(find apps/desktop/release -maxdepth 1 -type f -name '*.exe' | sort | head -n 1)"
+          test -n "$EXE"
+          gcloud storage cp "$EXE" "gs://${GCS_BUCKET}/latest/Practice-Manager-Windows-x64.exe"
+          gcloud storage cp "$EXE" "gs://${GCS_BUCKET}/releases/${RELEASE_VERSION}/Practice-Manager-Windows-x64.exe"
 
   # The release pull request merges into `main` only, so merging `main` back is what keeps `preview`
   # carrying the version and CHANGELOG it wrote — otherwise the next promotion conflicts on

@@ -4,6 +4,7 @@
 // these, so status text and date formatting stay identical in both places.
 
 import { buildFormFieldList, isEmptyAnswer } from './forms.js'
+import { formatAustralianDate } from './australianDate.js'
 
 const FORM_TIME_ZONE = 'Australia/Melbourne'
 
@@ -51,6 +52,16 @@ function toAnswerText(answer) {
     return String(answer)
 }
 
+function formatEntryAnswer(entry) {
+    const text = toAnswerText(entry?.answer)
+    if (!text) return ''
+    const type = String(entry?.type || '').toLowerCase()
+    const isDate = type.includes('date')
+        || entry?.fieldId === 'date_of_birth'
+        || entry?.fieldId === 'accident_date_if_tac'
+    return isDate ? formatAustralianDate(text) : text
+}
+
 /**
  * Group an imported submission into its answered questions, in form order, so
  * the UI can render it as read-only sections.
@@ -64,7 +75,7 @@ export function buildFormSections(form) {
         const row = {
             key: `${name}:${entry.question}`,
             question: entry.question,
-            answer: toAnswerText(entry.answer),
+            answer: formatEntryAnswer(entry),
             fieldLabel: entry.fieldLabel,
             matched: Boolean(entry.fieldId),
         }

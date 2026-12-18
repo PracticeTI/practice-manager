@@ -17,7 +17,7 @@ import { execFileSync } from 'node:child_process'
 import semanticRelease from 'semantic-release'
 
 import { readReleaseState } from './release-state.mjs'
-import { RELEASE_MANIFESTS, writeReleaseFiles } from './write-release-files.mjs'
+import { RELEASE_MANIFESTS, sanitizeReleaseLinks, writeReleaseFiles } from './write-release-files.mjs'
 
 const BASE_BRANCH = 'main'
 const RELEASE_BRANCH = 'release/next'
@@ -68,14 +68,15 @@ async function main() {
 
   const { version, notes } = next.nextRelease
   if (!notes) throw new Error(`semantic-release computed ${version} without release notes`)
+  const safeNotes = sanitizeReleaseLinks(notes)
 
   if (dryRun) {
-    logger.log(`Would open a release pull request for ${version}:\n\n${notes}`)
+    logger.log(`Would open a release pull request for ${version}:\n\n${safeNotes}`)
     return
   }
 
   git(['checkout', '--force', '-B', RELEASE_BRANCH], { stdio: 'inherit' })
-  await writeReleaseFiles({ cwd, version, notes, logger })
+  await writeReleaseFiles({ cwd, version, notes: safeNotes, logger })
 
   git(['add', '--', ...ASSETS])
   if (git(['status', '--porcelain', '--', ...ASSETS]).trim() === '') {
@@ -93,7 +94,7 @@ async function main() {
     GIT_COMMITTER_NAME: BOT_NAME,
     GIT_COMMITTER_EMAIL: BOT_EMAIL,
   }
-  git(['commit', '-m', `chore(release): ${version}`, '-m', notes], { env: releaseEnv, stdio: 'inherit' })
+  git(['commit', '-m', `chore(release): ${version}`, '-m', safeNotes], { env: releaseEnv, stdio: 'inherit' })
   git(['push', '--force', 'origin', `HEAD:${RELEASE_BRANCH}`], { env: releaseEnv, stdio: 'inherit' })
 
   const open = JSON.parse(
@@ -107,7 +108,7 @@ async function main() {
     '',
     'The branch is rebuilt from `main` on every push to it, so do not commit to this branch.',
     '',
-    notes,
+    safeNotes,
   ].join('\n')
 
   if (open.length > 0) {

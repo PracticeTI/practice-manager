@@ -1,6 +1,8 @@
 import { NextResponse } from 'next/server'
 import { isSuperAdmin, verifyAdminToken } from '@/lib/auth'
 import { readReportSettingsForDomain, writeReportSettingsForDomain } from '@/lib/reportSettingsStore'
+import { readDomainPracticeName } from '@/lib/domainPracticeName'
+import { readDomainAdminTimeZone } from '@/lib/adminUsers'
 import { mergeLibraryTemplates } from '@/lib/templateLibraryServer'
 import { readAiProviderModelCatalog } from '@/lib/aiProviderModelCatalog'
 import {
@@ -21,6 +23,9 @@ import {
 	normalizeReportTypeTemplateSettings,
 	validateReportTypeTemplateBindings,
 } from '@/lib/reportTemplatePolicies'
+import { normalizeFcaLanguageManifestOverride } from '@/lib/fcaLanguageManifest'
+import { ASSESSMENT_TEMPLATE_AGENT_KEYS, normalizeAssessmentTemplates } from '@/lib/assessmentTemplates'
+import { FCA_VOICE_PROMPT_DEFAULT } from '@/lib/fcaPromptDefaults'
 
 const DEFAULT_REPORT_TYPE = {
 	id: 'general-progress',
@@ -69,6 +74,10 @@ const DEFAULT_CONFIG = {
 	reportHeaderText: '',
 	reportHeaderLogoUrl: '',
 	daysHoursAvailable: '',
+	// FCA cover defaults. Each report can still change them on the builder's final step.
+	fcaAssessorName: '',
+	fcaAssessorCredentials: '',
+	fcaReportPurpose: '',
 	aiProvider: DEFAULT_REPORT_AI_PROVIDER,
 	aiModelTier: DEFAULT_REPORT_AI_TIER,
 	providerModels: DEFAULT_REPORT_AI_PROVIDER_MODELS,
@@ -82,38 +91,6 @@ const DEFAULT_CONFIG = {
 }
 
 const KEEP_EXISTING_API_KEY_SENTINEL = '__UNCHANGED__'
-
-const FCA_OPENAI_SYSTEM_PROMPT_TEMPLATE_DEFAULT = [
-	'You are an expert occupational therapist writing FCA report sections for NDIS plan review.',
-	'Use only the supplied participant evidence; approved language stems are loose style guidance, never facts.',
-	'Do not invent diagnoses, scores, dates, medications, incidents, support hours, or assessment findings.',
-	'Write in professional Australian clinical English: specific, measured, readable, and grounded in real-world function.',
-	'Aim for about {{MIN_WORDS}} words, but evidence takes priority over length; never pad or repeat content to reach a target.',
-	'The report shell supplies the cover page and starts every numbered section on a new A4 page. Do not add a cover page, a second title, page-break markup, or a horizontal rule yourself.',
-].join(' ')
-
-const FCA_OPENAI_USER_PROMPT_TEMPLATE_DEFAULT = [
-	'Section: {{SECTION_TITLE}}',
-	'',
-	'Participant: {{PATIENT_NAME}}',
-	'',
-	'Practice: {{PRACTICE_NAME}}',
-	'',
-	'Evidence:',
-	'- {{EVIDENCE_LINES_OR_NO_DIRECT_EVIDENCE}}',
-	'',
-	'Approved language stems (style guidance only):',
-	'- {{APPROVED_SNIPPETS_OR_NONE}}',
-	'',
-	'Output requirements: link each relevant functional impact to practical support implications; attribute sources only as specifically as the evidence permits.',
-	'Evidence may include [Evidence source: ...] labels. Use these to distinguish input categories, but do not copy the labels into the report or treat them as proof of who observed or said something.',
-	'Write in the assessing OT’s clinical voice. Use first person for the OT’s assessment or observations only when the evidence explicitly identifies them; otherwise attribute reports to the named source when available and never invent a speaker.',
-	'Do not claim direct observation, a formal assessment, family or support-worker report, or a clinical-record finding unless the evidence identifies that source.',
-	'Separate current supports from requested supports. State exact hours and schedules only when the evidence supplies them. Include standardised measures only when instrument and result are explicitly documented; preserve scores and comparisons exactly.',
-	'Boxed callouts: open a blockquote with [!summary], [!evidence], [!finding], [!recommendation] or [!opinion]; the system guidance says when each applies. Put the lead-in label in bold at the start of the box, and keep tables and lists outside it.',
-	'Keep the section title as the main heading and use the provided topic headings as level-three headings when supported by evidence. Format the opening executive-summary recommendation as a short standalone callout; use concise lists or tables when they improve scanning. State each finding once, and avoid stock phrases, repetition, filler, template notices, and raw context dumps.',
-	'Layout: the template supplies the cover page and the report assembler starts every numbered section on a new A4 page. Do not add a cover page, duplicate title, page-break markup, or "---" separators to the section body.',
-].join('\n')
 
 function normalizeDomainKey(value) {
 	return String(value || '').trim().toLowerCase()
@@ -148,8 +125,9 @@ function resolveScopedDomain(adminUser, requestedDomain) {
 
 function normalizeFcaPromptConfig(input) {
 	const source = input && typeof input === 'object' && !Array.isArray(input) ? input : {}
-	const systemPromptTemplate = String(source.systemPromptTemplate || '').trim() || FCA_OPENAI_SYSTEM_PROMPT_TEMPLATE_DEFAULT
-	const userPromptTemplate = String(source.userPromptTemplate || '').trim() || FCA_OPENAI_USER_PROMPT_TEMPLATE_DEFAULT
+	// Only the voice block is editable per domain. The mechanical rules are written by the worker,
+	// so a saved user prompt template is deliberately dropped instead of being merged with them.
+	const systemPromptTemplate = String(source.systemPromptTemplate || '').trim() || FCA_VOICE_PROMPT_DEFAULT
 	const minWords = Number.parseInt(String(source.minWords || source.minimumWords || '').trim(), 10)
 	// Per-section targets are edited on the report settings Word Count tab. Keeping them in the
 	// normalised shape stops a save from silently discarding a domain's overrides.
@@ -160,11 +138,16 @@ function normalizeFcaPromptConfig(input) {
 		}).filter(([, value]) => value !== null))
 		: {}
 
+	const languageManifest = normalizeFcaLanguageManifestOverride(source.languageManifest)
+
 	return {
 		systemPromptTemplate,
-		userPromptTemplate,
 		minWords: Number.isFinite(minWords) && minWords > 0 ? minWords : null,
 		sectionMinWords,
+		includeTableOfContentsByDefault: source.includeTableOfContentsByDefault !== false,
+		// Absent means the domain uses the built-in approved stems; a stored override replaces the
+		// stems for the sections it names.
+		...(languageManifest ? { languageManifest } : {}),
 	}
 }
 
@@ -273,6 +256,9 @@ function normalizeConfig(input, reportTypes, existingAimlApiKey = '', providerMo
 		reportHeaderText: String(source.reportHeaderText || '').trim(),
 		reportHeaderLogoUrl: String(source.reportHeaderLogoUrl || '').trim(),
 		daysHoursAvailable: String(source.daysHoursAvailable || '').trim(),
+		fcaAssessorName: String(source.fcaAssessorName || '').trim(),
+		fcaAssessorCredentials: String(source.fcaAssessorCredentials || '').trim(),
+		fcaReportPurpose: String(source.fcaReportPurpose || '').trim(),
 		aiProvider: provider,
 		aiModelTier: tier,
 		providerModels,
@@ -303,6 +289,8 @@ function buildResponseSettings(payload, providerModelsCatalog = null) {
 	return {
 		reportTypes,
 		templates,
+		// One practice-wide template per assessment drafter, overridable per participant.
+		assessmentTemplates: normalizeAssessmentTemplates(payload?.assessmentTemplates),
 		strictTemplatePolicies: getStrictTemplatePolicies(),
 		config: {
 			...config,
@@ -344,7 +332,18 @@ export async function GET(request) {
 			reportTypes: stored?.settings?.reportTypes,
 			templates: stored?.templates,
 			config: stored?.settings?.config,
+			assessmentTemplates: stored?.settings?.assessmentTemplates,
 		}, catalog?.models)
+
+		// The practice display name and timezone head the report-details table. The worker receives
+		// them with the queued job; the builder's front-page preview reads them here so the page
+		// matches.
+		const [practiceName, timeZone] = await Promise.all([
+			readDomainPracticeName(domain),
+			readDomainAdminTimeZone(domain),
+		])
+		settings.practiceName = practiceName
+		settings.timeZone = timeZone || 'Australia/Sydney'
 
 		return NextResponse.json({ success: true, settings })
 	} catch (error) {
@@ -395,17 +394,29 @@ export async function PATCH(request) {
 			)
 		}
 		const config = normalizeConfig(incoming.config, reportTypes, existingConfig.aimlApiKey, catalog?.models)
+		const assessmentTemplates = normalizeAssessmentTemplates(incoming.assessmentTemplates)
+		const missingTemplates = ASSESSMENT_TEMPLATE_AGENT_KEYS
+			.map((key) => assessmentTemplates[key])
+			.filter((id) => id && !templatesForValidation.some((template) => String(template?.id || '').trim() === id))
+		if (missingTemplates.length > 0) {
+			return NextResponse.json(
+				{ error: `Assessment templates are not in this practice's library: ${missingTemplates.join(', ')}` },
+				{ status: 400 }
+			)
+		}
 
 		const persisted = await writeReportSettingsForDomain(domain, {
 			reportTypes,
 			templates,
 			config,
+			assessmentTemplates,
 		})
 
 		const settings = buildResponseSettings({
 			reportTypes: persisted?.settings?.reportTypes,
 			templates: await mergeLibraryTemplates(domain, persisted?.templates),
 			config: persisted?.settings?.config,
+			assessmentTemplates: persisted?.settings?.assessmentTemplates,
 		}, catalog?.models)
 
 		return NextResponse.json({ success: true, settings })
