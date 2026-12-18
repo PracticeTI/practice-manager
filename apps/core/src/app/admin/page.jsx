@@ -5,7 +5,6 @@ import { useRouter } from 'next/navigation'
 import Image from 'next/image'
 import { Accessibility, BarChart3, BookOpen, Brain, Briefcase, CalendarClock, Check, ChevronLeft, ChevronRight, ClipboardList, Contact, CreditCard, Files, FileText, GripVertical, ListTodo, Mail, MessageSquare, MessageSquarePlus, NotebookPen, PackageSearch, Pencil, RotateCcw, Stethoscope, UsersRound, Wrench, X } from 'lucide-react'
 import DatabaseSetupModal from '@/admin-ui/components/DatabaseSetupModal'
-import SetupRequiredModal from '@/admin-ui/components/SetupRequiredModal'
 import AdminHeader from '@/admin-ui/components/AdminHeader'
 import { TOOL_CARD_ACCENTS, TOOL_CARD_ICONS } from '@/admin-ui/components/toolCardTheme'
 import { PATIENT_DOCUMENT_TYPE_ACCENTS, PATIENT_DOCUMENT_TYPE_ICONS } from '@/admin-ui/components/patientDocumentTheme'
@@ -418,20 +417,12 @@ function DocumentTypeTile({ item, detailed = false }) {
   )
 }
 
-function hasConfiguredAiProvider(status) {
-  const providers = Array.isArray(status?.providers) ? status.providers : []
-  if (providers.length > 0) return providers.some((provider) => provider?.configured === true)
-  return status?.configured === true
-}
-
 export default function AdminDashboard() {
   const [isAuthenticated, setIsAuthenticated] = useState(false)
   const [loading, setLoading] = useState(true)
   const [showDbSetup, setShowDbSetup] = useState(false)
-  const [setupDismissed, setSetupDismissed] = useState(false)
   const [openAiStatus, setOpenAiStatus] = useState(null)
   const [databaseConfigured, setDatabaseConfigured] = useState(null)
-  const [aiProviderConfigured, setAiProviderConfigured] = useState(null)
   const [backendOnline, setBackendOnline] = useState(null)
   const [showBackendOfflineWarning, setShowBackendOfflineWarning] = useState(false)
   const [showContentModal, setShowContentModal] = useState(false)
@@ -610,7 +601,6 @@ export default function AdminDashboard() {
     setBackendOnline(typeof payload.backendOnline === 'boolean' ? payload.backendOnline : null)
     setOpenAiStatus(payload.openAiStatus ?? null)
     setDatabaseConfigured(typeof payload.databaseConfigured === 'boolean' ? payload.databaseConfigured : null)
-    setAiProviderConfigured(payload.openAiStatus ? hasConfiguredAiProvider(payload.openAiStatus) : null)
     setDisplayPolicy(normalizeDisplayPolicy(payload.displayPolicy))
     setQuickActionsConfig(normalizeAdminQuickActionsConfig(payload.quickActionsConfig))
     setHomePageBlockEditorEnabled(payload.homePageBlockEditorEnabled === true)
@@ -2212,12 +2202,10 @@ export default function AdminDashboard() {
       const data = await response.json()
       console.log('OpenAI status:', data)
       setOpenAiStatus(data)
-      setAiProviderConfigured(hasConfiguredAiProvider(data))
       return data
     } catch (error) {
       console.error('Failed to check OpenAI status:', error)
       setOpenAiStatus(null)
-      setAiProviderConfigured(null)
       return null
     }
   }
@@ -3892,14 +3880,6 @@ export default function AdminDashboard() {
         onSetup={handleDatabaseSetup}
         onTestConnection={testDatabaseConnection}
       />
-      <SetupRequiredModal
-        isOpen={!setupDismissed && (databaseConfigured === false || aiProviderConfigured === false)}
-        onClose={() => setSetupDismissed(true)}
-        databaseConfigured={databaseConfigured}
-        domainKey={getDashboardDomainKey()}
-        onConfigured={() => checkOpenAiStatus()}
-      />
-
       {showAuthTestModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
           <div className="w-full max-w-5xl rounded-2xl bg-white shadow-2xl">

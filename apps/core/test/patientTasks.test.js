@@ -16,8 +16,10 @@ import {
     buildContactEnquiryHref,
     buildPatientTaskGroups,
     buildPatientTaskHref,
+    buildPracticeSetupGroup,
     flattenPatientTaskItems,
     isContactEnquiryGroup,
+    isPracticeSetupGroup,
     summarizePatientTasks,
 } from '../src/lib/patientTasks.js'
 import {
@@ -261,6 +263,30 @@ test('the flattened list keeps the group order and honours the limit', () => {
         ['9:equipment']
     )
     assert.deepEqual(flattenPatientTaskItems(groups, 0), [])
+})
+
+test('first-run setup is represented as practice tasks instead of patient work', () => {
+    const group = buildPracticeSetupGroup({
+        databaseConfigured: false,
+        aiProviderConfigured: false,
+    })
+
+    assert.equal(isPracticeSetupGroup(group), true)
+    assert.equal(group.groupKey, 'practice-setup')
+    assert.deepEqual(group.items.map((item) => item.key), [
+        'practice-setup:database',
+        'practice-setup:ai-provider',
+    ])
+    assert.equal(group.items[1].href, '/admin/tools?setup=1')
+
+    const summary = summarizePatientTasks([group])
+    assert.equal(summary.patientCount, 0)
+    assert.equal(summary.total, 2)
+    assert.equal(summary.summaryText, '2 setup tasks are on your list.')
+    assert.equal(buildPracticeSetupGroup({
+        databaseConfigured: true,
+        aiProviderConfigured: true,
+    }), null)
 })
 
 test('the summary counts items and patients for the header sentence', () => {

@@ -39,7 +39,7 @@ export const TASK_ENTRIES_TABLE = 'task_entries'
 export const TASK_ENTRY_WINDOW_DAYS = 30
 
 /** The queue's own order, so the ledger sorts rows the way the derivation does. */
-const KIND_ORDER = ['quotes', 'equipment', 'report', 'enquiries']
+const KIND_ORDER = ['setup', 'quotes', 'equipment', 'report', 'enquiries']
 
 const ENTRY_COLUMNS = `id, domain, item_key, fingerprint, group_key, group_name, kind,
     patient_id, patient_name, worker_label, title, detail, action_label, href, item_count,

@@ -15,7 +15,10 @@
     "test": "node --test \"test/**/*.test.js\"",
     "prepare:standalone": "node ../../deploy/desktop/prepare-standalone.mjs",
     "package:dir": "electron-builder --config ../../deploy/desktop/electron-builder.yml --dir",
-    "package": "electron-builder --config ../../deploy/desktop/electron-builder.yml"
+    "package": "electron-builder --config ../../deploy/desktop/electron-builder.yml",
+    "package:mac:x64": "electron-builder --config ../../deploy/desktop/electron-builder.yml --mac --x64",
+    "package:mac:arm64": "electron-builder --config ../../deploy/desktop/electron-builder.yml --mac --arm64",
+    "package:win:x64": "electron-builder --config ../../deploy/desktop/electron-builder.yml --win --x64"
   },
   "dependencies": {
     "async-exit-hook": "^2.0.1",

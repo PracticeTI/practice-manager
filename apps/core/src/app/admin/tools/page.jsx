@@ -157,6 +157,10 @@ export default function ToolsAdminPage() {
                 setRecyclingEnabled(recyclingEnabledForDomain)
                 setIsAuthenticated(true)
 
+                if (new URLSearchParams(window.location.search).get('setup') === '1') {
+                    setSetupOpen(true)
+                }
+
                 const databaseResponse = await fetch('/api/database/check', {
                     headers: { Authorization: `Bearer ${token}` },
                     cache: 'no-store',
