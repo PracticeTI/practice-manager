@@ -3,21 +3,24 @@ import assert from 'node:assert/strict'
 
 import {
     buildConfig,
-    DEFAULT_ADMIN_USERNAME,
+    DESKTOP_ADMIN_EMAIL_DOMAIN,
     generateAdminCredentials,
     prepareExternalDatabase,
     testDatabaseConnection,
+    upgradeLegacyAdminCredentials,
 } from '../src/firstRun.js'
 
 const VALID_URL = 'postgresql://practice:secret@db.example.com:5432/practice_manager'
 
-test('generates random administrator credentials for the desktop install', () => {
+test('generates a real administrator identity for the desktop install', () => {
     const first = generateAdminCredentials()
     const second = generateAdminCredentials()
 
-    assert.equal(first.username, DEFAULT_ADMIN_USERNAME)
+    assert.match(first.username, /^admin-[0-9a-f]{8}$/)
+    assert.equal(first.email, `${first.username}@${DESKTOP_ADMIN_EMAIL_DOMAIN}`)
     assert.ok(first.password.length >= 32)
     assert.notEqual(first.password, second.password)
+    assert.notEqual(first.email, second.email)
 })
 
 test('builds a settings object with generated admin credentials and JWT secret', () => {
@@ -28,15 +31,35 @@ test('builds a settings object with generated admin credentials and JWT secret',
         database: { mode: 'external', connectionString: VALID_URL },
     })
 
-    assert.equal(config.version, 1)
+    assert.equal(config.version, 2)
     assert.equal(config.database.connectionString, VALID_URL)
-    assert.equal(config.admin.username, 'admin')
+    assert.match(config.admin.username, /^admin-[0-9a-f]{8}$/)
+    assert.equal(config.admin.email, `${config.admin.username}@${DESKTOP_ADMIN_EMAIL_DOMAIN}`)
     assert.ok(config.admin.password.length >= 32)
     assert.ok(config.jwtSecret.length >= 32)
     assert.notEqual(config.admin.password, other.admin.password)
     assert.notEqual(config.jwtSecret, other.jwtSecret)
 
     assert.throws(() => buildConfig({ database: {} }), /connection string/i)
+})
+
+test('upgrades legacy settings to a generated identity while keeping password and secrets', () => {
+    const legacy = {
+        version: 1,
+        createdAt: '2026-12-16T02:23:52.059Z',
+        database: { mode: 'local', connectionString: VALID_URL },
+        admin: { username: 'admin', password: 'legacy-password' },
+        jwtSecret: 'legacy-jwt-secret',
+    }
+    const upgraded = upgradeLegacyAdminCredentials(legacy)
+
+    assert.equal(upgraded.version, 2)
+    assert.equal(upgraded.jwtSecret, 'legacy-jwt-secret')
+    assert.equal(upgraded.database, legacy.database)
+    assert.match(upgraded.admin.username, /^admin-[0-9a-f]{8}$/)
+    assert.equal(upgraded.admin.email, `${upgraded.admin.username}@${DESKTOP_ADMIN_EMAIL_DOMAIN}`)
+    assert.equal(upgraded.admin.password, 'legacy-password')
+    assert.equal(upgradeLegacyAdminCredentials(upgraded), upgraded)
 })
 
 test('tests a healthy connection and reports the database', async () => {

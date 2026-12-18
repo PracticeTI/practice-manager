@@ -162,7 +162,7 @@ async function ensureLocalDatabase(config) {
 }
 
 async function boot() {
-  const { configToEnv, readConfig } = await import('../src/config.js')
+  const { configToEnv, readConfig, writeConfig } = await import('../src/config.js')
   const { runPreflight } = await import('../src/preflight.js')
   const { embeddedNodeEnv, resolveStandaloneDir, startCoreServer } = await import('./launchPlan.js')
 
@@ -179,15 +179,33 @@ async function boot() {
 
   // Development escape hatch: a checkout that exports DATABASE_URL can skip the wizard.
   if (!config && process.env.DATABASE_URL) {
-    config = {
+    const { buildConfig } = await import('../src/firstRun.js')
+    config = buildConfig({
       database: { mode: 'external', connectionString: process.env.DATABASE_URL },
-      admin: { username: process.env.ADMIN_USERNAME, password: process.env.ADMIN_PASSWORD },
       jwtSecret: process.env.JWT_SECRET,
-    }
+    })
   }
 
   if (!config) {
     openSetupWindow()
+    return
+  }
+
+  let settingsNeedWrite = false
+  if (config.admin && (!config.admin.email || !config.admin.username || !config.admin.password)) {
+    const { upgradeLegacyAdminCredentials } = await import('../src/firstRun.js')
+    const upgraded = upgradeLegacyAdminCredentials(config)
+    if (upgraded?.admin?.email && upgraded?.admin?.username && upgraded?.admin?.password) {
+      config = upgraded
+      settingsNeedWrite = true
+    }
+  }
+
+  if (!config.admin?.email || !config.admin?.username || !config.admin?.password) {
+    await stopWithError(
+      'Settings need updating',
+      'This settings file is missing administrator sign-in details. Delete the settings file and reopen Practice Manager to run setup again.'
+    )
     return
   }
 
@@ -199,6 +217,11 @@ async function boot() {
     }
     envOverrides = configToEnv({ ...config, database: { ...config.database, connectionString } })
     await applyDatabaseSchema(connectionString)
+    const { ensureDesktopSuperadmin } = await import('../src/adminAccount.js')
+    await ensureDesktopSuperadmin({ connectionString, admin: config.admin })
+    if (settingsNeedWrite) {
+      await writeConfig({ configDir: configDir(), config })
+    }
   } catch (error) {
     await stopWithError('The database is not ready', error?.message || String(error))
     return
@@ -241,10 +264,11 @@ async function boot() {
   launched.adminToken = ''
   launched.adminUsername = ''
 
-  if (config.admin?.username && config.admin?.password) {
+  if (config.admin?.email && config.admin?.password) {
     try {
-      launched.adminToken = await signInForDesktop(started.baseUrl, config.admin)
-      launched.adminUsername = config.admin.username
+      const signedIn = await signInForDesktop(started.baseUrl, config.admin)
+      launched.adminToken = signedIn.token
+      launched.adminUsername = signedIn.username
       console.log('[shell] automatic sign-in ready')
     } catch (error) {
       console.error(`[shell] automatic sign-in failed: ${error?.message || error}`)
@@ -262,12 +286,15 @@ async function signInForDesktop(baseUrl, admin, { attempts = 20, delayMs = 500 }
       const response = await fetch(`${baseUrl}/api/auth/login`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ username: admin.username, password: admin.password }),
+        body: JSON.stringify({ email: admin.email, password: admin.password }),
       })
       if (!response.ok) throw new Error(`login returned HTTP ${response.status}`)
       const payload = await response.json()
       if (!payload?.token) throw new Error('login response did not include a token')
-      return payload.token
+      return {
+        token: payload.token,
+        username: payload.username || admin.username || '',
+      }
     } catch (error) {
       lastError = error
       if (attempt < attempts - 1) {
@@ -358,10 +385,15 @@ async function handleLocalSetup(payload) {
     sendSetupProgress('Applying database schema…')
     await applyDatabaseSchema(started.connectionString)
 
-    sendSetupProgress('Saving settings…')
     const config = buildConfig({
       database: { mode: 'local', connectionString: started.connectionString, local: settings },
     })
+
+    sendSetupProgress('Creating your administrator account…')
+    const { ensureDesktopSuperadmin } = await import('../src/adminAccount.js')
+    await ensureDesktopSuperadmin({ connectionString: started.connectionString, admin: config.admin })
+
+    sendSetupProgress('Saving settings…')
     await writeConfig({ configDir: dir, config })
     sendSetupProgress('Setup complete')
     return { ok: true }
@@ -396,13 +428,18 @@ async function handleAdvancedSetup(payload) {
     sendSetupProgress('Applying database schema…')
     await applyDatabaseSchema(connectionString)
 
+    const config = buildConfig({ database: { mode, connectionString } })
+
+    sendSetupProgress('Creating your administrator account…')
+    const { ensureDesktopSuperadmin } = await import('../src/adminAccount.js')
+    await ensureDesktopSuperadmin({ connectionString, admin: config.admin })
+
     if (launched.localPostgres) {
       await stopLocalPostgres(launched.localPostgres)
       launched.localPostgres = null
     }
 
     sendSetupProgress('Saving settings…')
-    const config = buildConfig({ database: { mode, connectionString } })
     await writeConfig({ configDir: configDir(), config })
     sendSetupProgress('Setup complete')
     return { ok: true }
@@ -420,6 +457,28 @@ function registerSetupIpc() {
       version: app.getVersion(),
       adminToken: launched.adminToken || '',
       adminUsername: launched.adminUsername || '',
+    }
+  })
+
+  ipcMain.handle('pm:admin-credentials', async (event, updates) => {
+    const senderUrl = event.senderFrame?.url || ''
+    if (!launched.baseUrl || !senderUrl.startsWith(launched.baseUrl)) {
+      return { ok: false, error: 'Blocked origin' }
+    }
+    try {
+      const { readConfig, writeConfig } = await import('../src/config.js')
+      const current = await readConfig({ configDir: configDir() })
+      if (!current?.admin) return { ok: false, error: 'No desktop administrator settings' }
+      if (typeof updates?.password === 'string' && updates.password) {
+        current.admin.password = updates.password
+      }
+      if (typeof updates?.email === 'string' && updates.email.trim()) {
+        current.admin.email = updates.email.trim().toLowerCase()
+      }
+      await writeConfig({ configDir: configDir(), config: current })
+      return { ok: true }
+    } catch (error) {
+      return { ok: false, error: error?.message || String(error) }
     }
   })
 

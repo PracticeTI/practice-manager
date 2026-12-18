@@ -3,7 +3,7 @@
  *
  * Stores admin users in an `admin_users` table. Seeded superadmins are real
  * identity accounts with the `superadmin` role; ADMIN_USERNAME / ADMIN_PASSWORD
- * remain only as temporary break-glass during the transition. Every DB-managed
+ * remain only as an opt-in emergency break-glass. Every DB-managed
  * user carries an assignable role from
  * [`adminRoles.js`](./adminRoles.js); a role that requires a domain also stores
  * the domain that restricts which hostnames the admin can administer.

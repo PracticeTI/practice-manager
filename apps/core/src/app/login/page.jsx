@@ -255,8 +255,8 @@ export default function LoginPage() {
 
                     <div className="mt-6 p-4 bg-gray-50 border border-gray-300">
                         <p className="text-xs text-gray-600">
-                            <strong>Break-glass:</strong> <code className="bg-gray-100 px-1">ADMIN_USERNAME</code> and
-                            {' '}<code className="bg-gray-100 px-1">ADMIN_PASSWORD</code> still work temporarily while existing deployments transition.
+                            <strong>Emergency access:</strong> <code className="bg-gray-100 px-1">ADMIN_USERNAME</code> and
+                            {' '}<code className="bg-gray-100 px-1">ADMIN_PASSWORD</code> are honoured only when both are explicitly set in the server environment.
                         </p>
                     </div>
                 </div>

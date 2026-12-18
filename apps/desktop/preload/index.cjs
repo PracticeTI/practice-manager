@@ -27,4 +27,5 @@ try {
 
 contextBridge.exposeInMainWorld('practiceManager', {
   info: () => ipcRenderer.invoke('pm:info'),
+  updateAdminCredentials: (values) => ipcRenderer.invoke('pm:admin-credentials', values),
 })

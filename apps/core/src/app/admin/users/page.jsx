@@ -555,8 +555,8 @@ export default function AdminUsersPage() {
                         <p className="text-xs text-gray-400">
                             Superadmins are seeded as real identity accounts with verified email addresses and cannot be
                             assigned or reshaped here; run the superadmin seed once per additional address. <code className="bg-gray-100 px-1 rounded">ADMIN_USERNAME</code> /
-                            {' '}<code className="bg-gray-100 px-1 rounded">ADMIN_PASSWORD</code> remain temporary break-glass for
-                            existing deployments. Roles are defined in <code className="bg-gray-100 px-1 rounded">src/lib/adminRoles.js</code>;
+                            {' '}<code className="bg-gray-100 px-1 rounded">ADMIN_PASSWORD</code> remain an opt-in emergency break-glass when both are
+                            explicitly set. Roles are defined in <code className="bg-gray-100 px-1 rounded">src/lib/adminRoles.js</code>;
                             only a domain admin carries a domain.
                         </p>
                     </div>

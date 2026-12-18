@@ -168,6 +168,7 @@ export function isSuperAdmin(user) {
 
     // A scoped bypass must never be promoted by matching ADMIN_USERNAME.
     if (user.bypass) return false
+    // The env fallback is an opt-in emergency path, not a second primary login.
 
     const configuredSuperAdminUsername = getConfiguredSuperAdminUsername()
     if (!configuredSuperAdminUsername || !user.username) return false

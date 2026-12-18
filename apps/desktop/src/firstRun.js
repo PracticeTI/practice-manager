@@ -13,17 +13,46 @@ import { describeConnectionString } from './preflight.js'
 import { applySchema } from './schema.js'
 import { withDatabaseName } from './setup.js'
 
-export const DEFAULT_ADMIN_USERNAME = 'admin'
+export const DESKTOP_ADMIN_EMAIL_DOMAIN = 'desktop.local'
 
 export function generateJwtSecret() {
   return crypto.randomBytes(48).toString('base64url')
 }
 
-/** Random superadmin password for the desktop install; the shell signs itself in. */
+/**
+ * Generated superadmin identity for a desktop install. The shell signs itself
+ * in with this email/password and stores it in the protected settings file.
+ */
 export function generateAdminCredentials() {
+  const username = `admin-${crypto.randomBytes(4).toString('hex')}`
   return {
-    username: DEFAULT_ADMIN_USERNAME,
+    username,
+    email: `${username}@${DESKTOP_ADMIN_EMAIL_DOMAIN}`,
     password: crypto.randomBytes(24).toString('base64url'),
+  }
+}
+
+/**
+ * Upgrade settings written before Solos used the identity model.
+ *
+ * Keeps the stored JWT secret and database settings, gives the administrator a
+ * fresh identity handle/email (avoiding a collision with a re-keyed stub user),
+ * and preserves the existing password so automatic sign-in continues to work.
+ */
+export function upgradeLegacyAdminCredentials(config) {
+  if (!config || typeof config !== 'object') return config
+  const admin = config.admin
+  if (admin?.email && admin?.username && admin?.password) return config
+  if (!admin?.password) return config
+
+  const generated = generateAdminCredentials()
+  return {
+    ...config,
+    version: 2,
+    admin: {
+      ...generated,
+      password: admin.password,
+    },
   }
 }
 
@@ -35,7 +64,7 @@ export function buildConfig({
 } = {}) {
   if (!database?.connectionString) throw new Error('A database connection string is required')
   return {
-    version: 1,
+    version: 2,
     createdAt: now.toISOString(),
     database,
     admin,

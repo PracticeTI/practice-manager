@@ -42,7 +42,7 @@ export async function POST(request) {
       return response
     }
 
-    // 1. Check superadmin env-var credentials first
+    // 1. Optional emergency break-glass: env credentials only when both are explicitly set.
     const adminUsername = process.env.ADMIN_USERNAME
     const adminPassword = process.env.ADMIN_PASSWORD
 

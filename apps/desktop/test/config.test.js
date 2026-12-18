@@ -17,12 +17,16 @@ function tempDir() {
 }
 
 const SAMPLE_CONFIG = {
-    version: 1,
+    version: 2,
     database: {
         mode: 'external',
         connectionString: 'postgresql://practice:secret@db.example.com:5432/practice',
     },
-    admin: { username: 'admin', password: 'correct horse battery' },
+    admin: {
+        username: 'admin-abcd1234',
+        email: 'admin-abcd1234@desktop.local',
+        password: 'correct horse battery',
+    },
     jwtSecret: 'jwt-secret-value',
 }
 
@@ -79,8 +83,8 @@ test('maps saved settings to core server environment variables', () => {
 
     assert.equal(env.DATABASE_URL, SAMPLE_CONFIG.database.connectionString)
     assert.equal(env.JWT_SECRET, SAMPLE_CONFIG.jwtSecret)
-    assert.equal(env.ADMIN_USERNAME, 'admin')
-    assert.equal(env.ADMIN_PASSWORD, 'correct horse battery')
+    assert.equal(env.ADMIN_USERNAME, undefined)
+    assert.equal(env.ADMIN_PASSWORD, undefined)
 })
 
 test('requires a connection string to build the server environment', () => {

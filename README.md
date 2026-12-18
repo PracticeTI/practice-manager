@@ -155,11 +155,22 @@ Windows** only. On first launch the app opens a setup wizard:
   region cannot be changed after the project is created. Use the session pooler connection
   string (port 5432), not the transaction pooler (6543), for migrations.
 
-The wizard generates a random administrator password and JWT secret (there is no account form
-to fill in), and applies `packages/db/supabase/migrations` from the bundled copy. The desktop
-window signs itself in automatically with the generated account; the login page still guards
-direct browser access to the loopback server. Settings live under the app's userData directory
-(`settings.json`, owner-only permissions; local cluster settings in `local-postgres.json`).
+The wizard generates a JWT secret and a real superadmin identity — a generated handle/email
+(`admin-<id>@desktop.local`) and random password (there is no account form to fill in) — and
+applies `packages/db/supabase/migrations` from the bundled copy. It seeds the account into
+`admin_users`, `users`, `user_emails` and `user_credentials`; the desktop window signs itself in
+automatically with that email and password through `/api/auth/login`, the same identity login
+hosted deployments use. No `ADMIN_USERNAME` / `ADMIN_PASSWORD` environment variables are passed
+to the server. Settings live under the app's userData directory (`settings.json`, owner-only
+permissions; local cluster settings in `local-postgres.json`).
+
+For emergency access, `ADMIN_USERNAME` and `ADMIN_PASSWORD` remain an opt-in break-glass when
+both are explicitly set in the server environment; hosted preview/production and desktop do not
+set them. On Solo, the generated superadmin credentials live in `settings.json`; if that file is
+lost, delete it (keep `local-postgres.json`) and reopen the app to run setup again — it creates a
+new superadmin identity without touching existing data. On a hosted or self-hosted database, run
+the superadmin seed against the database, or temporarily set the break-glass environment
+variables.
 
 No Node.js or PostgreSQL installation is required: the core server runs on **Electron's
 embedded Node 24 runtime** (spawned with `ELECTRON_RUN_AS_NODE=1`), and the default database

@@ -52,6 +52,24 @@ const MODEL_TIER_OPTIONS = [
   { key: 'value', label: 'Value' },
 ]
 
+function getJwtPayload(token) {
+  if (!token || !token.includes('.')) return null
+  try {
+    const parts = token.split('.')
+    if (parts.length !== 3) return null
+    const base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/')
+    const paddedBase64 = `${base64}${'='.repeat((4 - (base64.length % 4)) % 4)}`
+    return JSON.parse(atob(paddedBase64))
+  } catch {
+    return null
+  }
+}
+
+function isEmergencyBreakGlassToken(token) {
+  const payload = getJwtPayload(token)
+  return Boolean(payload) && payload.sv === undefined
+}
+
 function getAuthLabelForToken(token) {
   if (token === 'localhost-dev-admin-bypass-token') {
     return 'Signed in via Localhost dev bypass as'
@@ -61,7 +79,11 @@ function getAuthLabelForToken(token) {
     return 'Signed in via Preview admin bypass as'
   }
 
-  return 'Signed in via ADMIN_USERNAME/ADMIN_PASSWORD as'
+  if (isEmergencyBreakGlassToken(token)) {
+    return 'Signed in via emergency break-glass as'
+  }
+
+  return 'Signed in as'
 }
 
 function getSignInMethodForToken(token) {
@@ -73,26 +95,15 @@ function getSignInMethodForToken(token) {
     return 'Preview admin bypass'
   }
 
-  return 'ADMIN_USERNAME/ADMIN_PASSWORD'
+  if (isEmergencyBreakGlassToken(token)) {
+    return 'ADMIN_USERNAME/ADMIN_PASSWORD (emergency break-glass)'
+  }
+
+  return 'Email and password'
 }
 
 function getJwtUsername(token) {
-  if (token && token.includes('.')) {
-    try {
-      const parts = token.split('.')
-      if (parts.length !== 3) return null
-      const payloadSegment = parts[1]
-      const base64 = payloadSegment.replace(/-/g, '+').replace(/_/g, '/')
-      const paddedBase64 = `${base64}${'='.repeat((4 - (base64.length % 4)) % 4)}`
-      const payloadText = atob(paddedBase64)
-      const payload = JSON.parse(payloadText)
-      return payload?.username || null
-    } catch {
-      return null
-    }
-  }
-
-  return null
+  return getJwtPayload(token)?.username || null
 }
 
 function getDisplayUsername(token, savedUsername) {

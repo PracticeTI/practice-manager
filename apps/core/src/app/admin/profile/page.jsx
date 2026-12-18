@@ -148,6 +148,11 @@ export default function AdminProfilePage() {
             if (data.token) {
                 persistAdminSession(data.token, data.username || profile?.username)
             }
+            if (typeof window !== 'undefined' && window.practiceManager?.updateAdminCredentials) {
+                await window.practiceManager
+                    .updateAdminCredentials({ password: newPassword })
+                    .catch(() => {})
+            }
             setCurrentPassword('')
             setNewPassword('')
             setConfirmPassword('')

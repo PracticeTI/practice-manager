@@ -92,7 +92,5 @@ export function configToEnv(config) {
 
   const env = { DATABASE_URL: connectionString }
   if (config.jwtSecret) env.JWT_SECRET = config.jwtSecret
-  if (config.admin?.username) env.ADMIN_USERNAME = config.admin.username
-  if (config.admin?.password) env.ADMIN_PASSWORD = config.admin.password
   return env
 }

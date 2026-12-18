@@ -38,6 +38,11 @@ export default function AdminEmailChangePage() {
                     setMessage(data.error || 'This link is invalid or has expired.')
                     return
                 }
+                if (action === 'verify' && data.email && window.practiceManager?.updateAdminCredentials) {
+                    await window.practiceManager
+                        .updateAdminCredentials({ email: data.email })
+                        .catch(() => {})
+                }
                 setSuccess(true)
                 setEmail(data.email || '')
                 setMessage(
