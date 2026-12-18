@@ -1,5 +1,81 @@
 # Changelog
 
+## 1.3.0 (2026-12-18)
+
+### Features
+
+* add feedback feature for admin and superadmin ca38ee4
+* add patient recordings and chunk management for live transcription audio c1b319d
+* add per-feature AI model and API key configuration 8a8a366
+* add report feedback overlay and submission functionality 4c41039
+* add setup and import/export utility cards to admin tools with corresponding icons and actions b47816a
+* added /code source page deb0e78
+* **admin-cards:** add Admin Card Sizes page with various card components and layout dc5c496
+* **assessment:** add markdown normalization for assessment score sheets and corresponding tests 3d549df
+* **assessment:** implement auto-linking of assessment sheets based on latest drafts 7c5e40a
+* **auth:** enhance admin authentication flow with stable subject resolution and username fallback d4eef7e
+* **auth:** implement password reset and change functionality for admin accounts 3daf944
+* **deploy:** add one-shot worker compose stacks for dev and production 0755b96
+* enhance admin login process with email identifier and rate limiting 0a56d5f
+* enhance admin user management with self-update capabilities and database connection handling 366a96e
+* enhance AI service integration with OpenRouter for web search and transcription 69758b2
+* Enhance domain-specific AI provider configurations 0109aca
+* enhance FCA report generation and template handling 22ac7ba
+* enhance feedback management with superadmin controls 74038f4
+* enhance first-run setup experience with architecture-specific tasks and improved release packaging 3f81824
+* enhance guardrails to prevent attributing findings to clinical notes and records in FCA report generation 5e5e774
+* enhance report details with additional fields and improve preview functionality 9db0dcc
+* enhance report generation and estimation logic for FCA reports c1a5f85
+* enhance standalone preparation by filtering out desktop release artifacts 00bd32a
+* enhance superadmin identity creation and update emergency access documentation ce881a6
+* **fca:** add assessment drafting and analyst run control f2e8d73
+* **fca:** add updatable Word table of contents 587e40f
+* **fca:** give each domain one editable voice prompt 38c9094
+* **fca:** let each domain override the approved language stems 0d6bfdf
+* **fca:** link assessment score sheets into the report 0c5427b
+* **fca:** review and adjust the prompt from the builder 241e015
+* **feedback:** add notes functionality to feedback submissions 168fdca
+* **feedback:** let superadmins annotate feedback for the practice f2133bf
+* Implement admin identity backfill process and enhance identity model with new columns a234bf0
+* implement Australian date input component and enhance date formatting across the application 8a053d8
+* implement email change flow for admin users 455c7e9
+* implement legacy password hash loading and enhance rate limit table management 7028170
+* implement ModalCloseButton component and replace existing close buttons across various modals 835de13
+* implement superadmin account seeding and update related functionalities 1eb0ded
+* **inbound-email:** enhance domain inference for inbound emails and add tests e4d1925
+* **jobs:** enhance environment health tracking and worker reporting 4f27d7c
+* **patients:** enhance assessment agent handling and job status updates ed53727
+* **patients:** implement temporary agent card placement override and related sorting logic e158e24
+* **patients:** simplify FCA summary label and adjust summary style order logic d0f18b4
+* remove AGPL-3.0 source link and related text from footer 54e151f
+* reposition ModalCloseButton for improved accessibility and layout d483669
+* require participant pronouns for FCA report queuing and enhance handling in builder 6a7ef74
+* sanitize release notes by stripping GitHub issue and commit references 2fd4c4a
+* **scribe:** prevent action items for assessment drafts and update related logic 05087af
+* **suggestions:** add stable comparison keys for concern and intervention suggestions 90340e4
+* **suggestions:** implement pending suggestions logic for concerns and interventions to avoid duplicates 0371c84
+* **tables:** implement formal report and draft table management with schema handling f249f68
+* update admin authentication flow and add self-service auth routes a639015
+* Update AI service provider order and enhance validation tests for advanced setup f993a84
+* update callout variant handling and tests for recommendation and funding request 3c63b98
+* update NDIS FCA report builder and queue summary to enhance clarity and remove unnecessary fields bce7a39
+* update participant source step for booking contact in FCA report builder 15807d1
+* update report details to retain unfilled fields as "Not provided" and adjust occupational therapist display 7c640dc
+* update status badge styling for feedback entries a2e40cd
+* update superadmin seeding process and enhance related documentation 547a65b
+
+### Bug Fixes
+
+* **db:** add the content_relationships keys only where content.id is unique c2f871f
+* **db:** let a branch's owner login assume the runtime role 4aeb4f5
+* **deploy:** keep the one-shot stack's environment in deploy/docker/env f9249cb
+* **deploy:** update database URL handling for one-shot stacks to prevent misconfiguration 1d2dc29
+* **docs:** add notes on CRLF issues for POSIX shell scripts and enforce LF line endings af3a326
+* **fca:** keep every reviewed support in the report 1f8e713
+* **patients:** keep agent card controls inside the artwork frame 3d891cc
+* **transcript:** adjust styling for TranscriptRowsDisplay component 2e540ee
+* update last updated date in product commitments and licensing decisions 04a17a7
+
 ## 1.2.0 (2026-11-25)
 
 ### Features
