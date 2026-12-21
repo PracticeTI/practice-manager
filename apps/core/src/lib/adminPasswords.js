@@ -226,7 +226,7 @@ export async function resetPasswordWithToken({ token, password, confirmPassword 
         await connection.query('BEGIN')
         try {
             const stored = await connection.query(
-                `SELECT t.id, t.user_id, t.purpose, u.username, u.legacy_admin_user_id
+                `SELECT t.id, t.user_id, t.purpose, u.username
                  FROM user_tokens t
                  JOIN users u ON u.id = t.user_id
                  WHERE t.purpose = ANY($2::text[])
@@ -250,17 +250,6 @@ export async function resetPasswordWithToken({ token, password, confirmPassword 
                     SET password_hash = EXCLUDED.password_hash, updated_at = NOW()`,
                 [entry.user_id, newHash]
             )
-            if (entry.legacy_admin_user_id !== null && entry.legacy_admin_user_id !== undefined) {
-                await connection.query(
-                    'UPDATE admin_users SET password_hash = $2 WHERE id = $1',
-                    [entry.legacy_admin_user_id, newHash]
-                )
-            } else {
-                await connection.query(
-                    'UPDATE admin_users SET password_hash = $2 WHERE lower(username) = lower($1)',
-                    [entry.username, newHash]
-                )
-            }
             const versioned = await connection.query(
                 `UPDATE users
                     SET session_version = COALESCE(session_version, 1) + 1,
@@ -321,7 +310,7 @@ export async function changeAdminPassword({ admin, currentPassword, newPassword,
                 'SELECT password_hash FROM user_credentials WHERE user_id = $1',
                 [user.id]
             )
-            const storedHash = credential.rows?.[0]?.password_hash || admin.password_hash || ''
+            const storedHash = credential.rows?.[0]?.password_hash || ''
             if (!(await verifyPassword(currentPassword, storedHash))) {
                 await connection.query('ROLLBACK')
                 return { error: 'Current password is incorrect', status: 400 }
@@ -333,10 +322,6 @@ export async function changeAdminPassword({ admin, currentPassword, newPassword,
                  ON CONFLICT (user_id) DO UPDATE
                     SET password_hash = EXCLUDED.password_hash, updated_at = NOW()`,
                 [user.id, newHash]
-            )
-            await connection.query(
-                'UPDATE admin_users SET password_hash = $2 WHERE id = $1',
-                [admin.id, newHash]
             )
             const versioned = await connection.query(
                 `UPDATE users

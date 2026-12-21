@@ -1,15 +1,12 @@
 /**
  * Admin login resolution and throttling.
  *
- * Email is the primary login identifier, resolved through the verified primary
- * `user_emails` row and then `user_credentials`. The legacy `admin_users`
- * username lookup stays as a fallback for one release while existing bookmarks
- * and the env-configured superadmin transition.
+ * Email is the login identifier, resolved through the verified primary
+ * `user_emails` row and then `user_credentials`.
  */
 
 import { detectDatabaseType, getDatabaseConnection } from './database.js'
 import { consumeRateLimit } from './rateLimits.js'
-import { findAdminUserByUsername } from './adminUsers.js'
 
 export const LOGIN_RATE_LIMITS = {
     ip: { limit: 20, windowSeconds: 15 * 60 },
@@ -86,11 +83,7 @@ export async function findAdminLoginByEmail(identifier) {
 
 export async function resolveAdminLoginCandidate(identifier) {
     const byEmail = await findAdminLoginByEmail(identifier).catch(() => null)
-    if (byEmail) return { ...byEmail, authMethod: 'email' }
-
-    const byUsername = await findAdminUserByUsername(identifier).catch(() => null)
-    if (byUsername) return { ...byUsername, authMethod: 'username' }
-    return null
+    return byEmail ? { ...byEmail, authMethod: 'email' } : null
 }
 
 export async function checkLoginRateLimits({ identifier, ip }) {

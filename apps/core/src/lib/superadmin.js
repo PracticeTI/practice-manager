@@ -202,13 +202,13 @@ async function seedSuperadminAccountOnConnection(connection, {
         }
 
         const insertedAdmin = await connection.query(
-            `INSERT INTO admin_users (username, password_hash, role, domain, email, timezone)
-             VALUES ($1, $2, 'superadmin', NULL, $3, NULL)
-             RETURNING id, username, password_hash, role, domain, email, timezone, created_at`,
-            [handle, passwordHash, address]
+            `INSERT INTO admin_users (username, role, domain, email, timezone)
+             VALUES ($1, 'superadmin', NULL, $2, NULL)
+             RETURNING id, username, role, domain, email, timezone, created_at`,
+            [handle, address]
         )
         const adminRow = insertedAdmin.rows[0]
-        const user = await ensureAdminIdentity(connection, adminRow)
+        const user = await ensureAdminIdentity(connection, { ...adminRow, email: address, password_hash: passwordHash })
 
         let inviteToken = null
         let expiresAt = null

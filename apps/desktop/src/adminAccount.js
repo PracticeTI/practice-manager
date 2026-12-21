@@ -2,9 +2,9 @@
  * Desktop administrator account in the shared identity model.
  *
  * Solo uses the same authentication tables as a hosted deployment: the first-run
- * wizard creates a real superadmin identity (`admin_users` + `users` +
+ * wizard creates a real superadmin identity (`admin_users` profile row + `users` +
  * `user_emails` + `user_credentials`) and the shell signs in with the generated
- * email and password. No environment-only credential is involved.
+ * email and password. Passwords live only in `user_credentials`.
  */
 
 import crypto from 'node:crypto'
@@ -103,10 +103,10 @@ export async function ensureDesktopSuperadmin({ connectionString, admin, connect
 
       const passwordHash = await hashAdminPassword(password)
       const insertedAdmin = await client.query(
-        `INSERT INTO admin_users (username, password_hash, role, domain, email, timezone)
-         VALUES ($1, $2, 'superadmin', NULL, $3, NULL)
-         RETURNING id, username, password_hash, role, domain, email, timezone, created_at`,
-        [username, passwordHash, email]
+        `INSERT INTO admin_users (username, role, domain, email, timezone)
+         VALUES ($1, 'superadmin', NULL, $2, NULL)
+         RETURNING id, username, role, domain, email, timezone, created_at`,
+        [username, email]
       )
       const adminRow = insertedAdmin.rows[0]
 

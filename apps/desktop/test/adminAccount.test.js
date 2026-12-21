@@ -35,7 +35,7 @@ function fakeConnection(initial = {}) {
         }
         if (text.startsWith('INSERT INTO admin_users')) {
             adminId += 1
-            const row = { id: adminId, username: params[0], password_hash: params[1], role: 'superadmin', domain: null, email: params[2], timezone: null, created_at: new Date() }
+            const row = { id: adminId, username: params[0], role: 'superadmin', domain: null, email: params[1], timezone: null, created_at: new Date() }
             state.adminUsers.push(row)
             return { rows: [row], rowCount: 1 }
         }
@@ -85,6 +85,7 @@ test('creates a superadmin identity for a fresh desktop database', async () => {
     assert.equal(result.username, ADMIN.username)
     assert.equal(connection.state.adminUsers.length, 1)
     assert.equal(connection.state.adminUsers[0].role, 'superadmin')
+    assert.equal(connection.state.adminUsers[0].password_hash, undefined)
     assert.equal(connection.state.users.length, 1)
     assert.equal(connection.state.users[0].role, 'superadmin')
     assert.equal(connection.state.credentials.length, 1)

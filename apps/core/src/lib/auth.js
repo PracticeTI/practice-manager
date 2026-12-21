@@ -151,29 +151,12 @@ export async function verifyAdminToken(token, context = {}) {
     return (await isAdminSessionVersionValid(candidate)) ? candidate : null
 }
 
-function getConfiguredSuperAdminUsername() {
-    const configuredUsername = typeof process.env.ADMIN_USERNAME === 'string'
-        ? process.env.ADMIN_USERNAME.trim()
-        : ''
-
-    return configuredUsername || null
-}
-
 /**
  * Return true if the resolved user has superadmin privileges.
  */
 export function isSuperAdmin(user) {
     if (!user) return false
-    if (user.role === 'superadmin') return true
-
-    // A scoped bypass must never be promoted by matching ADMIN_USERNAME.
-    if (user.bypass) return false
-    // The env fallback is an opt-in emergency path, not a second primary login.
-
-    const configuredSuperAdminUsername = getConfiguredSuperAdminUsername()
-    if (!configuredSuperAdminUsername || !user.username) return false
-
-    return user.username.trim().toLowerCase() === configuredSuperAdminUsername.toLowerCase()
+    return user.role === 'superadmin'
 }
 
 /**

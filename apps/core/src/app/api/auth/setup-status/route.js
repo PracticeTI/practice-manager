@@ -15,15 +15,10 @@ export async function GET() {
     const previewAdminDomain = resolvePreviewBypassDomain()
     const previewAdminUsername = process.env.ADMIN_PREVIEW_USERNAME || 'vercel-preview'
     
-    const hasUsername = !!process.env.ADMIN_USERNAME
-    const hasPassword = !!process.env.ADMIN_PASSWORD
-    const breakGlassConfigured = hasUsername && hasPassword
     const superadminConfigured = await hasSuperadminAccount().catch(() => false)
-    const configured = breakGlassConfigured || superadminConfigured
 
     return NextResponse.json({
-      configured,
-      breakGlassConfigured,
+      configured: superadminConfigured,
       superadminConfigured,
       isLocalhost,
       isProduction,

@@ -252,13 +252,6 @@ export default function LoginPage() {
                             <li>Sign in with the email address and password.</li>
                         </ol>
                     </div>
-
-                    <div className="mt-6 p-4 bg-gray-50 border border-gray-300">
-                        <p className="text-xs text-gray-600">
-                            <strong>Emergency access:</strong> <code className="bg-gray-100 px-1">ADMIN_USERNAME</code> and
-                            {' '}<code className="bg-gray-100 px-1">ADMIN_PASSWORD</code> are honoured only when both are explicitly set in the server environment.
-                        </p>
-                    </div>
                 </div>
             </div>
         )
@@ -279,7 +272,7 @@ export default function LoginPage() {
                         </label>
                         <input
                             id="email"
-                            type="text"
+                            type="email"
                             value={identifier}
                             onChange={(e) => setIdentifier(e.target.value)}
                             className="w-full px-3 py-2 border border-gray-300 text-gray-900 focus:outline-none focus:border-gray-400 focus:ring-1 focus:ring-gray-400"
@@ -287,7 +280,6 @@ export default function LoginPage() {
                             autoComplete="username"
                             required
                         />
-                        <p className="mt-1 text-xs text-gray-500">Existing usernames still work during the transition.</p>
                     </div>
 
                     <div>
