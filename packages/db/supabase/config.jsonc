@@ -4,7 +4,8 @@
   // Only declared properties are pushed, so the sections this deployment does not use (api,
   // auth, storage, realtime, analytics) stay exactly as the base project has them.
   // Reference: https://supabase.com/docs/guides/local-development/cli/config
-  "project_id": "practice-manager",
+  // Synthetic local project id: private domain names must not appear under supabase/.
+  "project_id": "public-preview",
 
   "db": {
     // Declared explicitly because branching reads this file to decide whether to replay
