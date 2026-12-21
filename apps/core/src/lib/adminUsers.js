@@ -1,12 +1,11 @@
 /**
  * Admin users - DB helpers for role-based access control.
  *
- * Stores admin users in an `admin_users` table. Seeded superadmins are real
- * identity accounts with the `superadmin` role; ADMIN_USERNAME / ADMIN_PASSWORD
- * remain only as an opt-in emergency break-glass. Every DB-managed
- * user carries an assignable role from
- * [`adminRoles.js`](./adminRoles.js); a role that requires a domain also stores
- * the domain that restricts which hostnames the admin can administer.
+ * Stores admin profiles in an `admin_users` table. Passwords live only in the
+ * identity model's `user_credentials`; seeded superadmins are real identity
+ * accounts with the `superadmin` role. Every DB-managed user carries an assignable
+ * role from [`adminRoles.js`](./adminRoles.js); a role that requires a domain also
+ * stores the domain that restricts which hostnames the admin can administer.
  *
  * Each user profile also carries an optional contact `email` and IANA
  * `timezone` (e.g. Australia/Sydney).
@@ -73,6 +72,9 @@ export async function hashPassword(password) {
     return `${salt}:${derivedKey.toString('hex')}`
 }
 
+/** Maximum length of the email-derived prefix in a generated admin handle. */
+export const ADMIN_USERNAME_PREFIX_MAX_LENGTH = 24
+
 /**
  * Generate the internal handle for a new admin account.
  *
@@ -82,7 +84,11 @@ export async function hashPassword(password) {
  */
 export function generateAdminUsername({ email = '' } = {}) {
     const local = String(email || '').trim().toLowerCase().split('@')[0] || ''
-    const base = local.replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 24)
+    const base = local
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-+|-+$/g, '')
+        .slice(0, ADMIN_USERNAME_PREFIX_MAX_LENGTH)
+        .replace(/-+$/g, '')
     const suffix = randomBytes(4).toString('hex')
     return base ? `${base}-${suffix}` : `admin-${suffix}`
 }
@@ -106,7 +112,6 @@ async function ensureAdminUsersTable(client, dbType) {
             CREATE TABLE IF NOT EXISTS admin_users (
                 id SERIAL PRIMARY KEY,
                 username VARCHAR(100) UNIQUE NOT NULL,
-                password_hash TEXT NOT NULL,
                 role VARCHAR(50) NOT NULL DEFAULT 'admin',
                 domain VARCHAR(100),
                 email VARCHAR(255),
@@ -173,7 +178,7 @@ export async function findAdminUserByUsername(username) {
     try {
         await ensureAdminUsersTable(client, dbType)
         const result = await client.query(
-            `SELECT id, username, password_hash, role, domain, email, timezone
+            `SELECT ${ADMIN_USER_COLUMNS}
              FROM admin_users
              WHERE lower(username) = lower($1)
              ORDER BY (username = $1) DESC, username ASC
@@ -246,7 +251,7 @@ export async function findAdminUserBySub(sub) {
     const client = await getDatabaseConnection()
     try {
         const result = await client.query(
-            `SELECT a.id, a.username, a.password_hash, a.role, a.domain, a.email, a.timezone, a.created_at
+            `SELECT a.id, a.username, a.role, a.domain, a.email, a.timezone, a.created_at
              FROM users u
              JOIN admin_users a
                ON a.id = u.legacy_admin_user_id
@@ -311,19 +316,22 @@ export async function createAdminUser({
     const client = providedConnection || await getDatabaseConnection()
     try {
         await ensureAdminUsersTable(client, dbType)
-        const result = await client.query(
-            `INSERT INTO admin_users (username, password_hash, role, domain, email, timezone)
-             VALUES ($1, $2, $3, $4, $5, $6)
-             RETURNING ${ADMIN_USER_COLUMNS}`,
-            [username, passwordHash, role, domain, email, timezone]
-        )
-        const created = result.rows[0]
+        await client.query('BEGIN')
         try {
-            await ensureAdminIdentity(client, { ...created, password_hash: passwordHash })
+            const result = await client.query(
+                `INSERT INTO admin_users (username, role, domain, email, timezone)
+                 VALUES ($1, $2, $3, $4, $5)
+                 RETURNING ${ADMIN_USER_COLUMNS}`,
+                [username, role, domain, email, timezone]
+            )
+            const created = result.rows[0]
+            await ensureAdminIdentity(client, { ...created, email, password_hash: passwordHash })
+            await client.query('COMMIT')
+            return created
         } catch (error) {
-            console.warn('[admin-users] failed to create identity row:', error?.message || error)
+            await client.query('ROLLBACK').catch(() => { })
+            throw error
         }
-        return created
     } finally {
         if (!providedConnection) await releaseClient(client, dbType)
     }

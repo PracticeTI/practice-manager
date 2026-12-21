@@ -32,9 +32,8 @@ async function resolveProfileRecord(request) {
     const user = await verifyAdminToken(auth.replace('Bearer ', ''))
     if (!user) return { response: unauthorizedResponse('Invalid or missing auth token') }
 
-    // The primary superadmin (ADMIN_USERNAME / ADMIN_PASSWORD) and the bypass
-    // principals authenticate without an `admin_users` row. Prefer the stable
-    // `sub` claim and fall back to `username` for older tokens.
+    // Bypass principals authenticate without an `admin_users` row. Resolve the
+    // profile from the stable `sub` claim, with a `username` fallback for older tokens.
     const record = await findAdminUserForTokenUser(user)
     if (!record) return { error: 'This session has no stored profile', status: 404 }
 

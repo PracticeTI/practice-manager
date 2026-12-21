@@ -120,9 +120,9 @@ export async function resolveAdminUsernameForToken(user) {
 }
 
 /**
- * True when the token's session generation still matches the account's. A user
- * without an identity row (env superadmin, legacy record, bypass) has no
- * revocation state and stays valid.
+ * True when the token's session generation still matches the account's. A bypass
+ * or synthetic principal without an identity row has no revocation state and
+ * stays valid.
  */
 export async function isAdminSessionVersionValid(payload) {
     const sub = typeof payload?.sub === 'string' ? payload.sub.trim() : ''

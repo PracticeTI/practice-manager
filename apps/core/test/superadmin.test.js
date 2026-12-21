@@ -43,7 +43,7 @@ function fakeSeedConnection(accounts = []) {
             if (text.startsWith('SELECT 1 FROM admin_users WHERE lower(username)')) return { rows: [] }
             if (text.startsWith('INSERT INTO admin_users')) {
                 adminId += 1
-                const [handle, passwordHash, email] = params
+                const [handle, email] = params
                 accountsByEmail.set(email, {
                     id: `user-${adminId}`,
                     username: handle,
@@ -55,7 +55,6 @@ function fakeSeedConnection(accounts = []) {
                     rows: [{
                         id: adminId,
                         username: handle,
-                        password_hash: passwordHash,
                         role: 'superadmin',
                         domain: null,
                         email,

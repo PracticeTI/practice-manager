@@ -1,6 +1,6 @@
 # Authentication roadmap
 
-Last updated: 2026-11-25
+Last updated: 2026-12-21
 
 How admin accounts identify a person today, and the two milestones that move them onto a
 verified-email identity with federated sign-in. The executable work lives on GitHub:
@@ -15,23 +15,24 @@ was drafted there; `/admin` and its API routes now live in `apps/core`.
 
 | Piece | Where |
 |-------|-------|
-| Admin accounts | `admin_users` in [`apps/core/src/lib/adminUsers.js`](../../apps/core/src/lib/adminUsers.js): `id, username UNIQUE, password_hash, role, domain, email (nullable, not unique), timezone` |
-| Superadmins | Real identity accounts seeded one per address by [`apps/core/scripts/seed-superadmin.mjs`](../../apps/core/scripts/seed-superadmin.mjs) with the `superadmin` role and verified primary email (invite link to set password); more than one superadmin is supported; `ADMIN_USERNAME` / `ADMIN_PASSWORD` remain an opt-in emergency break-glass in [`apps/core/src/lib/auth.js`](../../apps/core/src/lib/auth.js); Solo/desktop seeds its own superadmin during setup |
-| Session | HS256 JWT `{ username, role, domain }`, 24h, held in `localStorage.adminToken` |
+| Admin profiles | `admin_users` in [`apps/core/src/lib/adminUsers.js`](../../apps/core/src/lib/adminUsers.js): `id, username UNIQUE, role, domain, email (nullable, not unique), timezone`; the legacy `password_hash` column was dropped once credentials moved to `user_credentials` |
+| Superadmins | Real identity accounts seeded one per address by [`apps/core/scripts/seed-superadmin.mjs`](../../apps/core/scripts/seed-superadmin.mjs) with the `superadmin` role and verified primary email (invite link to set password); more than one superadmin is supported; Solo/desktop seeds its own superadmin during setup; `ADMIN_USERNAME` / `ADMIN_PASSWORD` break-glass is retired |
+| Session | HS256 JWT `{ sub, username, role, domain, sv }`, 24h, held in `localStorage.adminToken` |
 | Dev bypass | `localhost-dev-admin-bypass-token` and `vercel-preview-admin-bypass-token` in [`apps/core/src/lib/clientAdminAuth.js`](../../apps/core/src/lib/clientAdminAuth.js) |
 | Row-level security | `app.current_user_id` / compatibility `app.current_username` / `app.current_domain`, bound in [`apps/core/src/lib/postgresRlsContext.js`](../../apps/core/src/lib/postgresRlsContext.js) and enforced by the `user_settings` policy in [`apps/core/src/lib/rlsPolicies.js`](../../apps/core/src/lib/rlsPolicies.js) |
 | Per-admin state | `user_settings`, keyed `(domain, user_id, key)` with `username` retained for compatibility — dashboard layout, notification preferences, notification read position |
 | Identity model | [`apps/core/src/lib/identitySchema.js`](../../apps/core/src/lib/identitySchema.js) — the five tables below, created by `db:init` and `db:prepare`; the backfill and email-change flow write them, and notification resolution reads verified primary addresses |
-| Admin identity backfill | [`apps/core/scripts/backfill-admin-users-identity.mjs`](../../apps/core/scripts/backfill-admin-users-identity.mjs) — dry run by default, `--apply` to copy `admin_users` into `users`, `user_emails` and `user_credentials`; `users.legacy_admin_user_id` records the old id and `users.username` keeps the login/RLS key reachable |
+| Admin identity backfill | [`apps/core/scripts/backfill-admin-users-identity.mjs`](../../apps/core/scripts/backfill-admin-users-identity.mjs) — dry run by default, `--apply` to copy `admin_users` into `users`, `user_emails` and `user_credentials`; `users.legacy_admin_user_id` records the old id and `users.username` keeps the internal handle/RLS key reachable |
 | Email changes | [`apps/core/src/lib/identityEmails.js`](../../apps/core/src/lib/identityEmails.js) — profile/users edits create a pending `user_emails` claim with single-use verify and revert links (`/admin/email-change`), then flip primary and retire the old row on verification |
-| Admin login | [`apps/core/src/lib/adminLogin.js`](../../apps/core/src/lib/adminLogin.js) — `/api/auth/login` resolves the verified primary `user_emails` row and `user_credentials`, falls back to `admin_users.username`, and rate-limits per IP and account; new admins get generated internal handles |
+| Admin login | [`apps/core/src/lib/adminLogin.js`](../../apps/core/src/lib/adminLogin.js) — `/api/auth/login` resolves the verified primary `user_emails` row and `user_credentials`, rate-limits per IP and account; legacy username login and `ADMIN_USERNAME` / `ADMIN_PASSWORD` break-glass are removed; new admins get generated internal handles |
 | Password reset | [`apps/core/src/lib/adminPasswords.js`](../../apps/core/src/lib/adminPasswords.js) — one-hour single-use `password_reset` tokens emailed to the verified primary address; reset and profile password change bump `users.session_version` to revoke outstanding sessions (`/admin/profile` mints a fresh token for the current session) |
-| Token subject | [`apps/core/src/lib/adminSessions.js`](../../apps/core/src/lib/adminSessions.js) — admin tokens carry the stable `sub` (`users.id`) alongside `username`, `role`, `domain` and `sv`; tokens without `sub` still verify and consumers prefer `sub ?? username` |
+| Token subject | [`apps/core/src/lib/adminSessions.js`](../../apps/core/src/lib/adminSessions.js) — admin tokens carry the stable `sub` (`users.id`) alongside `username`, `role`, `domain` and `sv`; consumers prefer `sub` and fall back to `username` only for old tokens |
 | Identity package | [`packages/identity`](../../packages/identity) — placeholder, intended home for the model below |
-| Migrations | [`packages/db/supabase/migrations`](../../packages/db/supabase/migrations) — empty, intended home for the schema change. Until then the interim `identitySchema.js` is the migration of record |
+| Migrations | [`packages/db/supabase/migrations`](../../packages/db/supabase/migrations) — migration of record, including `20261221000000_retire_legacy_admin_auth.sql` which drops the legacy `admin_users.password_hash` column |
 
-Today `username` is the login key and `email` is a contact address used for notifications only.
-An email change is therefore *not* an identity change, and nothing is in flight.
+Email is now the login key and `user_emails` carries its verification state. `username` is an
+internal handle kept for routing and row-level security compatibility, not something a person
+signs in with.
 
 ## Why email change becomes a schema problem
 
@@ -95,7 +96,7 @@ RLS compatibility anchor until #8 re-keys `user_settings` on `users.id`; the col
 | [#6](https://github.com/PracticeTI/practice-manager/issues/6) | Password reset by email, built on `user_tokens` | #4 |
 | [#7](https://github.com/PracticeTI/practice-manager/issues/7) | `sub` claim in admin tokens with a `username` compatibility window | #2, #3 |
 | [#8](https://github.com/PracticeTI/practice-manager/issues/8) | Re-key `user_settings` on `user_id` and update the RLS predicate | #7 |
-| [#9](https://github.com/PracticeTI/practice-manager/issues/9) | Seed the superadmin as a real identity; retire `ADMIN_USERNAME` / `ADMIN_PASSWORD` | #5 |
+| [#9](https://github.com/PracticeTI/practice-manager/issues/9) | Seed the superadmin as a real identity; retire `ADMIN_USERNAME` / `ADMIN_PASSWORD` — done, along with the legacy username login fallback and the `admin_users.password_hash` column | #5 |
 
 Sequencing notes:
 
@@ -158,6 +159,10 @@ Sequencing notes:
   maps each row back to `admin_users.id` so the backfill is re-runnable. A duplicate address
   gets one verified primary (lowest `admin_users.id` unless `--verify-admin` selects another);
   the remaining rows are left unverified and non-primary.
+- **Legacy authentication is retired.** Login accepts only a verified primary address and
+  `user_credentials`; the `admin_users.username` lookup fallback, `ADMIN_USERNAME` /
+  `ADMIN_PASSWORD` break-glass, legacy password-hash loading and the `admin_users.password_hash`
+  column are gone. Passwords live only in `user_credentials`.
 - **Identity tables are protected by RLS policies issued only to the backend runtime role.**
   They hold addresses and password hashes; Supabase `anon`, `authenticated`, and other public
   roles remain denied even if public schema table grants exist.

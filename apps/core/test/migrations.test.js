@@ -69,6 +69,18 @@ test('user_settings is re-keyed on user_id with a compatibility RLS predicate', 
     assert.match(sql, /app\.current_username/)
 })
 
+test('retires the legacy admin_users password column while preserving unmapped hashes', () => {
+    const repoRoot = path.resolve(import.meta.dirname, '..', '..', '..')
+    const migration = listMigrations(path.join(repoRoot, 'packages', 'db', 'supabase', 'migrations'))
+        .find((entry) => entry.name.includes('retire_legacy_admin_auth'))
+    assert.ok(migration, 'legacy auth retirement migration exists')
+
+    const sql = fs.readFileSync(migration.file, 'utf8')
+    assert.match(sql, /INSERT INTO public\.user_credentials/i)
+    assert.match(sql, /ON CONFLICT \(user_id\) DO NOTHING/i)
+    assert.match(sql, /ALTER TABLE public\.admin_users DROP COLUMN IF EXISTS password_hash/i)
+})
+
 test('restores admin_users identity keys and lets an admin update only their own row', () => {
     const repoRoot = path.resolve(import.meta.dirname, '..', '..', '..')
     const migration = listMigrations(path.join(repoRoot, 'packages', 'db', 'supabase', 'migrations'))

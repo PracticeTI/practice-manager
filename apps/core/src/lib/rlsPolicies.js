@@ -169,11 +169,12 @@ export const PUBLIC_READ_TABLES = ['content']
 //
 export const GLOBAL_STATE_TABLES = ['system_settings']
 
-// Admin identities. Login resolves a username before any token, domain or
+// Admin profiles. Login resolves an identity before any token, domain or
 // per-admin setting exists, and notification delivery looks up other admins'
-// addresses, so reads cannot be scoped to the current user. Inserts and deletes
-// stay superadmin-only, matching the users API. An admin may update their own row
-// through the profile route, so updates also match the session's username.
+// addresses, so reads cannot be scoped to the current user. Credentials live in
+// the service-only user_credentials table. Inserts and deletes stay superadmin-
+// only, matching the users API. An admin may update their own row through the
+// profile route, so updates also match the session's username.
 export const ADMIN_IDENTITY_TABLES = ['admin_users']
 
 export const RLS_POLICY_TABLES = [

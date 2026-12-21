@@ -65,11 +65,6 @@ function getJwtPayload(token) {
   }
 }
 
-function isEmergencyBreakGlassToken(token) {
-  const payload = getJwtPayload(token)
-  return Boolean(payload) && payload.sv === undefined
-}
-
 function getAuthLabelForToken(token) {
   if (token === 'localhost-dev-admin-bypass-token') {
     return 'Signed in via Localhost dev bypass as'
@@ -77,10 +72,6 @@ function getAuthLabelForToken(token) {
 
   if (token === 'vercel-preview-admin-bypass-token') {
     return 'Signed in via Preview admin bypass as'
-  }
-
-  if (isEmergencyBreakGlassToken(token)) {
-    return 'Signed in via emergency break-glass as'
   }
 
   return 'Signed in as'
@@ -93,10 +84,6 @@ function getSignInMethodForToken(token) {
 
   if (token === 'vercel-preview-admin-bypass-token') {
     return 'Preview admin bypass'
-  }
-
-  if (isEmergencyBreakGlassToken(token)) {
-    return 'ADMIN_USERNAME/ADMIN_PASSWORD (emergency break-glass)'
   }
 
   return 'Email and password'

@@ -42,24 +42,7 @@ export async function POST(request) {
       return response
     }
 
-    // 1. Optional emergency break-glass: env credentials only when both are explicitly set.
-    const adminUsername = process.env.ADMIN_USERNAME
-    const adminPassword = process.env.ADMIN_PASSWORD
-
-    if (
-      adminUsername &&
-      adminPassword &&
-      identifier === normalizeLoginIdentifier(adminUsername) &&
-      password === adminPassword
-    ) {
-      const token = await issueAdminToken({ username: adminUsername, role: 'superadmin' })
-      const response = NextResponse.json({ token, username: adminUsername })
-      setCookieOnResponse(response)
-      return response
-    }
-
-    // 2. Email login through the verified primary address and credentials,
-    // falling back to the legacy username lookup for one release.
+    // Email login through the verified primary address and credentials.
     let dbUser = null
     try {
       dbUser = await resolveAdminLoginCandidate(identifier)

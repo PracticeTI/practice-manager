@@ -37,7 +37,7 @@ function sortAdmins(adminRows) {
  * as unverified, non-primary claims. Rows without an address are reported and
  * still get a user and credential.
  *
- * @param {Array<{ id: number, username: string, password_hash: string, role?: string, domain?: string|null, email?: string|null, timezone?: string|null, created_at?: string|Date|null }>} adminRows
+ * @param {Array<{ id: number, username: string, password_hash?: string|null, role?: string, domain?: string|null, email?: string|null, timezone?: string|null, created_at?: string|Date|null }>} adminRows
  * @param {{ verifiedAdminIds?: Iterable<number|string> }} [options]
  */
 export function analyzeAdminBackfill(adminRows, options = {}) {
@@ -119,7 +119,7 @@ export function analyzeAdminBackfill(adminRows, options = {}) {
             domain: admin.domain ?? null,
             timezone: admin.timezone ?? null,
             createdAt: admin.created_at ?? null,
-            passwordHash: admin.password_hash,
+            passwordHash: admin.password_hash ?? null,
             email: address
                 ? {
                     address,

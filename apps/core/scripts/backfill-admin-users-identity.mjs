@@ -6,7 +6,8 @@
 //                      `legacy_admin_user_id`, carrying username/role/domain/timezone
 //   user_emails      - one primary, verified address; duplicate addresses keep one
 //                      verified primary and leave the others unverified
-//   user_credentials - the existing scrypt `salt:hash` unchanged
+//   user_credentials - the existing scrypt `salt:hash` unchanged when the legacy
+//                      `admin_users.password_hash` column has not been dropped yet
 //
 // Dry run by default: the writes run inside a transaction and are rolled back.
 // Pass `--apply` to commit. Re-running is idempotent.
@@ -87,11 +88,12 @@ async function readAdminUsers(client) {
          WHERE table_schema = 'public' AND table_name = 'admin_users'`
     )
     const names = new Set(columns.rows.map((row) => row.column_name))
+    const passwordHashColumn = names.has('password_hash') ? 'password_hash' : 'NULL::text AS password_hash'
     const emailColumn = names.has('email') ? 'email' : 'NULL::text AS email'
     const timezoneColumn = names.has('timezone') ? 'timezone' : 'NULL::text AS timezone'
 
     const result = await client.query(
-        `SELECT id, username, password_hash, role, domain, ${emailColumn}, ${timezoneColumn}, created_at
+        `SELECT id, username, ${passwordHashColumn}, role, domain, ${emailColumn}, ${timezoneColumn}, created_at
          FROM admin_users
          ORDER BY id ASC`
     )
@@ -160,24 +162,26 @@ async function backfillEntry(client, entry, counts) {
         counts.usersCreated += 1
     }
 
-    const credential = await client.query(
-        'SELECT password_hash FROM user_credentials WHERE user_id = $1',
-        [userId]
-    )
-    if (credential.rows.length === 0) {
-        await client.query(
-            'INSERT INTO user_credentials (user_id, password_hash) VALUES ($1, $2)',
-            [userId, entry.passwordHash]
+    if (entry.passwordHash) {
+        const credential = await client.query(
+            'SELECT password_hash FROM user_credentials WHERE user_id = $1',
+            [userId]
         )
-        counts.credentialsCreated += 1
-    } else if (credential.rows[0].password_hash !== entry.passwordHash) {
-        await client.query(
-            'UPDATE user_credentials SET password_hash = $2, updated_at = NOW() WHERE user_id = $1',
-            [userId, entry.passwordHash]
-        )
-        counts.credentialsUpdated += 1
-    } else {
-        counts.credentialsUnchanged += 1
+        if (credential.rows.length === 0) {
+            await client.query(
+                'INSERT INTO user_credentials (user_id, password_hash) VALUES ($1, $2)',
+                [userId, entry.passwordHash]
+            )
+            counts.credentialsCreated += 1
+        } else if (credential.rows[0].password_hash !== entry.passwordHash) {
+            await client.query(
+                'UPDATE user_credentials SET password_hash = $2, updated_at = NOW() WHERE user_id = $1',
+                [userId, entry.passwordHash]
+            )
+            counts.credentialsUpdated += 1
+        } else {
+            counts.credentialsUnchanged += 1
+        }
     }
 
     if (!entry.email) {

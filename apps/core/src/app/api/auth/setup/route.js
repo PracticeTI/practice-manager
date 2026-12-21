@@ -14,7 +14,7 @@ export async function POST(request) {
       return NextResponse.json(
         {
           error: 'Setup not allowed in production',
-          message: 'Create the superadmin with `npm run seed:superadmin --workspace @practice-manager/core -- --email <address> --apply` (invite email) or set ADMIN_USERNAME / ADMIN_PASSWORD as temporary break-glass.',
+          message: 'Create the superadmin with `npm run seed:superadmin --workspace @practice-manager/core -- --email <address> --apply` (invite email).',
           isProduction: true
         },
         { status: 403 }

@@ -2,8 +2,7 @@
  * Admin notifications - persistence and lookup helpers.
  *
  * Per-admin state lives in `user_settings` (see lib/appSettings.js), keyed by
- * (domain, user_id, key) with the username kept for compatibility, so it works
- * for DB-managed admins and for the env-configured superadmin alike:
+ * (domain, user_id, key) with the username kept for compatibility:
  *
  *   - `notificationPreferences` which notification types the admin wants emailed
  *   - `notificationLastSeenAt`  when they last opened the notification panel,
