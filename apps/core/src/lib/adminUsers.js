@@ -72,6 +72,9 @@ export async function hashPassword(password) {
     return `${salt}:${derivedKey.toString('hex')}`
 }
 
+/** Maximum length of the email-derived prefix in a generated admin handle. */
+export const ADMIN_USERNAME_PREFIX_MAX_LENGTH = 24
+
 /**
  * Generate the internal handle for a new admin account.
  *
@@ -81,7 +84,11 @@ export async function hashPassword(password) {
  */
 export function generateAdminUsername({ email = '' } = {}) {
     const local = String(email || '').trim().toLowerCase().split('@')[0] || ''
-    const base = local.replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 24)
+    const base = local
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-+|-+$/g, '')
+        .slice(0, ADMIN_USERNAME_PREFIX_MAX_LENGTH)
+        .replace(/-+$/g, '')
     const suffix = randomBytes(4).toString('hex')
     return base ? `${base}-${suffix}` : `admin-${suffix}`
 }
