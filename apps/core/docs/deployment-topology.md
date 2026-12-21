@@ -46,7 +46,7 @@ and pull-request deployments run alongside it for feedback; they do not replace 
 | Deployment | Source | Purpose | Database |
 |---|---|---|---|
 | Preview environment | `preview` branch | Sign-off gate before `main`. The only pre-production deployment with a stable hostname and the overlay mounted. | Dedicated preview database. |
-| Pull-request previews | Every other branch | Fast review of one change; parallel work without clobbering QA. | Its own [database branch](../../../docs/deployment/supabase-branching.md), or no write access to the preview database. |
+| Pull-request previews | Every other branch | Fast review of one change; parallel work without clobbering QA. | Its own database branch, or no write access to the preview database. |
 
 The overlay reaches the Preview environment by scoping `PRIVATE_OVERLAY_TOKEN` and
 `PRIVATE_OVERLAY_REQUIRED` to the Preview environment's `preview` branch, so pull-request previews
