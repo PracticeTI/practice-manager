@@ -1,7 +1,7 @@
 # Recordings
 
 The original audio behind a live transcription. Transcripts are built from 7-second
-PCM chunks that are sent to the provider and discarded, so without this nothing lets a
+PCM chunks that are sent to the provider and discarded, so this feature lets a
 practitioner check what was actually said.
 
 ## What is stored

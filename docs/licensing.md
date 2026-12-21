@@ -11,7 +11,7 @@ software.
 It is not legal advice. The licence text in [LICENSE](../LICENSE) is authoritative. The promises
 that sit alongside the licence — what is free, what is paid, and how the project is funded — are in
 [product-commitments.md](product-commitments.md). Decisions, with the date each was taken, and
-outstanding work are recorded in [roadmap/licensing-decisions.md](roadmap/licensing-decisions.md).
+outstanding work are maintained in the private project records.
 
 ## 1. Scope — what the licence covers
 
@@ -100,7 +100,7 @@ after publication it cannot be reversed.
 - **Appropriate Legal Notices** must be preserved, and an interactive interface must display
   them or offer a way to reach them. For us that is the Source link in the app footer; the
   About → Licences screen is still outstanding (see
-  [roadmap/licensing-decisions.md](roadmap/licensing-decisions.md)).
+  the project’s private roadmap records).
 
 ### What AGPL-3.0 does not do
 
