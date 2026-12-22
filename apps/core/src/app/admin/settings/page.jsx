@@ -8,6 +8,7 @@ import DatabaseSetupModal from '@/admin-ui/components/DatabaseSetupModal'
 import BraveApiSetupModal from '@/admin-ui/components/BraveApiSetupModal'
 import OpenAiSetupModal from '@/admin-ui/components/OpenAiSetupModal'
 import CustomerCohortsPanel from '@/admin-ui/components/CustomerCohortsPanel'
+import ReleaseMetricsPanel from '@/components/ReleaseMetricsPanel'
 import AdminHeader from '@/admin-ui/components/AdminHeader'
 import { getAdminAuthHeaders, getOrCreateAdminTokenForLocalhost, getCurrentUser, persistAdminSession, clearAdminSession } from '@/lib/clientAdminAuth'
 import { DEFAULT_DOMAIN_MODE, detectDomainFromHostname, getEffectiveDomainMode } from '@/lib/domainMode'
@@ -1870,6 +1871,7 @@ export default function BackendPage() {
                 </div>
 
                 <CustomerCohortsPanel />
+                {isSuperAdmin && <ReleaseMetricsPanel />}
 
                 {/* API Integrations */}
                 <div className="border border-gray-300 rounded-lg p-4 lg:col-span-2">
