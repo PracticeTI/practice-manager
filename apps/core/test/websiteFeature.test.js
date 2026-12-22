@@ -36,8 +36,13 @@ test('a stored Website value wins over the edition default', () => {
 })
 
 test('isWebsiteFeatureEnabled reads the flag off the stored record', () => {
+    assert.equal(isWebsiteFeatureEnabled(null, 'default', CLOUD), false)
+    assert.equal(isWebsiteFeatureEnabled(null, 'default', SOLO), false)
+    assert.equal(isWebsiteFeatureEnabled(undefined, 'default', CLOUD), false)
     assert.equal(isWebsiteFeatureEnabled({ websiteEnabled: true }, 'default', SOLO), true)
+    assert.equal(isWebsiteFeatureEnabled({ websiteEnabled: true }, 'default', CLOUD), true)
     assert.equal(isWebsiteFeatureEnabled({ websiteEnabled: false }, 'default', CLOUD), false)
+    assert.equal(isWebsiteFeatureEnabled({ websiteEnabled: false }, 'default', SOLO), false)
     assert.equal(isWebsiteFeatureEnabled({}, 'default', SOLO), false)
     assert.equal(isWebsiteFeatureEnabled({}, 'default', CLOUD), true)
 })

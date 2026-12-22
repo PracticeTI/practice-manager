@@ -313,10 +313,11 @@ export function isFeedbackPageFeatureEnabled(settings, domainKey, env = process.
 /**
  * True when the domain's public website should answer at `/`.
  *
- * The default depends on the edition (see `getDefaultWebsiteFeatureFlag`), so a
- * stored value is what lets a solo install opt in and a hosted deployment opt out.
+ * A missing management record leaves the website off. For existing records,
+ * the default depends on the edition (see `getDefaultWebsiteFeatureFlag`).
  */
 export function isWebsiteFeatureEnabled(settings, domainKey, env = process.env) {
+    if (settings == null) return false
     return normalizeDomainFeatureFlags(settings, domainKey, env)[WEBSITE_FEATURE_FLAG_KEY]
 }
 
