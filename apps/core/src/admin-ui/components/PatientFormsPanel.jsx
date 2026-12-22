@@ -1,7 +1,7 @@
 'use client'
 
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { ClipboardList, RefreshCw, Trash2 } from 'lucide-react'
+import { ClipboardList, Link2, RefreshCw, Trash2 } from 'lucide-react'
 import { getOrCreateAdminTokenForLocalhost } from '@/lib/clientAdminAuth'
 import { buildFormSections, countFormAnswers, formatFormDateTime } from '@/lib/formDisplay'
 
@@ -46,6 +46,9 @@ export default function PatientFormsPanel({
     const [expandedId, setExpandedId] = useState(null)
     const [busyRowId, setBusyRowId] = useState(null)
     const [rowError, setRowError] = useState('')
+    const [linkFormOpen, setLinkFormOpen] = useState(false)
+    const [unlinkedForms, setUnlinkedForms] = useState([])
+    const [loadingUnlinked, setLoadingUnlinked] = useState(false)
 
     const flashNotice = useCallback((message, tone = 'success') => {
         setNotice({ message, tone })
@@ -83,6 +86,56 @@ export default function PatientFormsPanel({
         refreshForms()
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [showArchived])
+
+    const refreshUnlinkedForms = useCallback(async () => {
+        if (!canManage) return
+        setLoadingUnlinked(true)
+        setRowError('')
+        try {
+            const query = new URLSearchParams({
+                domain,
+                unlinked: '1',
+                limit: '200',
+            })
+            const name = String(patientName || '').trim()
+            if (name) query.set('search', name)
+            const data = await requestJson(`/api/database/forms?${query.toString()}`, { cache: 'no-store' })
+            setUnlinkedForms(Array.isArray(data?.data) ? data.data : [])
+        } catch (error) {
+            setUnlinkedForms([])
+            setRowError(error?.message || 'Failed to load unlinked forms')
+        } finally {
+            setLoadingUnlinked(false)
+        }
+    }, [canManage, domain, patientName])
+
+    const toggleLinkForm = useCallback(() => {
+        const next = !linkFormOpen
+        setLinkFormOpen(next)
+        if (next) refreshUnlinkedForms()
+    }, [linkFormOpen, refreshUnlinkedForms])
+
+    const updateFormLink = useCallback(async (row, nextPatientId) => {
+        setBusyRowId(row.id)
+        setRowError('')
+        try {
+            const query = new URLSearchParams({ domain })
+            await requestJson(`/api/database/forms/${row.id}?${query.toString()}`, {
+                method: 'PATCH',
+                body: JSON.stringify({
+                    domain,
+                    patient_id: nextPatientId,
+                    patient_name: nextPatientId ? patientName : null,
+                }),
+            })
+            flashNotice(nextPatientId ? 'Form linked to patient.' : 'Form unlinked from patient.')
+            await Promise.all([refreshForms(), refreshUnlinkedForms()])
+        } catch (error) {
+            setRowError(error?.message || 'Failed to update form link')
+        } finally {
+            setBusyRowId(null)
+        }
+    }, [domain, flashNotice, patientName, refreshForms, refreshUnlinkedForms])
 
     const metrics = useMemo(() => {
         const rows = Array.isArray(forms) ? forms : []
@@ -145,6 +198,14 @@ export default function PatientFormsPanel({
                     </label>
                     <button
                         type="button"
+                        onClick={toggleLinkForm}
+                        className="inline-flex items-center gap-1.5 rounded-md border border-gray-300 bg-white px-3 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-50"
+                    >
+                        <Link2 className="h-3.5 w-3.5" aria-hidden="true" />
+                        {linkFormOpen ? 'Hide forms' : 'Link form'}
+                    </button>
+                    <button
+                        type="button"
                         onClick={refreshForms}
                         disabled={loading}
                         className="inline-flex items-center gap-1.5 rounded-md border border-gray-300 bg-white px-3 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-60"
@@ -170,6 +231,48 @@ export default function PatientFormsPanel({
 
             {rowError && (
                 <p className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{rowError}</p>
+            )}
+
+            {linkFormOpen && (
+                <div className="rounded-md border border-gray-200 bg-gray-50 p-3">
+                    <div className="flex items-center justify-between gap-2">
+                        <p className="text-sm font-medium text-gray-900">Link an existing submitted form</p>
+                        <button
+                            type="button"
+                            onClick={refreshUnlinkedForms}
+                            disabled={loadingUnlinked}
+                            className="text-xs font-medium text-gray-600 underline underline-offset-2 hover:text-gray-900"
+                        >
+                            {loadingUnlinked ? 'Refreshing...' : 'Refresh'}
+                        </button>
+                    </div>
+                    {!loadingUnlinked && unlinkedForms.length === 0 ? (
+                        <p className="mt-2 text-xs text-gray-500">
+                            No unlinked forms match this patient. Use the Forms page to search and link another submission.
+                        </p>
+                    ) : (
+                        <div className="mt-2 space-y-2">
+                            {unlinkedForms.map((row) => (
+                                <div key={row.id} className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-gray-200 bg-white px-3 py-2">
+                                    <div>
+                                        <p className="text-xs font-medium text-gray-900">{row.title || 'Untitled form'}</p>
+                                        <p className="text-xs text-gray-500">
+                                            {row.patient_name || 'Unknown patient'} · {formatFormDateTime(row.submitted_at) || 'Unknown date'}
+                                        </p>
+                                    </div>
+                                    <button
+                                        type="button"
+                                        onClick={() => updateFormLink(row, numericPatientId)}
+                                        disabled={busyRowId === row.id}
+                                        className="rounded-md border border-emerald-300 bg-emerald-50 px-3 py-1.5 text-xs font-medium text-emerald-700 hover:bg-emerald-100 disabled:opacity-60"
+                                    >
+                                        {busyRowId === row.id ? 'Linking...' : 'Link'}
+                                    </button>
+                                </div>
+                            ))}
+                        </div>
+                    )}
+                </div>
             )}
 
             {!loading && metrics.rows.length === 0 && (
@@ -211,6 +314,14 @@ export default function PatientFormsPanel({
                                         className="rounded-md border border-gray-300 bg-white px-3 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-50"
                                     >
                                         {isExpanded ? 'Hide answers' : 'View answers'}
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={() => updateFormLink(row, null)}
+                                        disabled={busyRowId === row.id}
+                                        className="rounded-md border border-gray-300 bg-white px-3 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-60"
+                                    >
+                                        {busyRowId === row.id ? 'Unlinking...' : 'Unlink'}
                                     </button>
                                     <button
                                         type="button"

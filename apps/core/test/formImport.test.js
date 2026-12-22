@@ -8,6 +8,7 @@ import {
     normalizeFormContent,
     normalizeFormRecord,
     parseFormCsv,
+    resolveFormUpdates,
 } from '../src/lib/forms.js'
 
 // A trimmed copy of the reference Splose form export: the same sections,
@@ -212,4 +213,18 @@ test('ignores the BOM and blank trailing rows', () => {
 
     assert.equal(parsed.rowCount, 1)
     assert.equal(parsed.records[0].raw.external_id, '1')
+})
+
+test('form updates accept and normalise patient links and explicit unlinking', () => {
+    assert.deepEqual(
+        resolveFormUpdates({ patient_id: '42', patient_name: '  Justin McAdam  ' }).updates,
+        [
+            { key: 'patient_id', value: 42 },
+            { key: 'patient_name', value: 'Justin McAdam' },
+        ]
+    )
+    assert.deepEqual(
+        resolveFormUpdates({ patient_id: null }).updates,
+        [{ key: 'patient_id', value: null }]
+    )
 })

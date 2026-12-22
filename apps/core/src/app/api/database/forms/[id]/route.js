@@ -5,6 +5,7 @@ import { resolveAdminDomainScope } from '@/lib/adminDomainScope'
 import { getDomainBoundConnection } from '@/lib/domainScopedConnection'
 import { activityActorFromAdminUser, recordActivity } from '@/lib/activities'
 import {
+    applyFormAnswersToPatientMetadata,
     buildFormSelect,
     normalizeFormRow,
     resolveFormUpdates,
@@ -99,6 +100,37 @@ export async function PATCH(request, { params }) {
             return NextResponse.json({ success: false, error: 'Form not found' }, { status: 404 })
         }
 
+        const patientIdUpdate = updates.find((update) => update.key === 'patient_id')
+        let linkedPatient = null
+        if (patientIdUpdate) {
+            if (patientIdUpdate.value) {
+                const patientResult = await connection.query(
+                    'SELECT id, patient_name, metadata FROM patients WHERE id = $1 AND domain = $2 LIMIT 1',
+                    [patientIdUpdate.value, domain]
+                )
+                linkedPatient = patientResult.rows?.[0] || null
+                if (!linkedPatient) {
+                    return NextResponse.json({ success: false, error: 'Patient not found' }, { status: 404 })
+                }
+                const patientNameUpdate = updates.find((update) => update.key === 'patient_name')
+                if (patientNameUpdate) {
+                    patientNameUpdate.value = String(linkedPatient.patient_name || '').trim() || null
+                } else {
+                    updates.push({
+                        key: 'patient_name',
+                        value: String(linkedPatient.patient_name || '').trim() || null,
+                    })
+                }
+            } else {
+                const patientNameUpdate = updates.find((update) => update.key === 'patient_name')
+                if (patientNameUpdate) {
+                    patientNameUpdate.value = null
+                } else {
+                    updates.push({ key: 'patient_name', value: null })
+                }
+            }
+        }
+
         const values = updates.map((update) => {
             if (update.key === 'submitted_at') return toDbTimestamp(update.value)
             if (update.key === 'metadata' || update.key === 'content'
@@ -116,6 +148,24 @@ export async function PATCH(request, { params }) {
         )
 
         const updated = await loadFormById(connection, id, domain)
+        if (linkedPatient && updated?.patient_id && updated?.archived !== true) {
+            const applied = applyFormAnswersToPatientMetadata(linkedPatient.metadata, {
+                answers: updated.answers,
+                labelledAnswers: updated.labelled_answers,
+                form: {
+                    externalId: updated.external_id,
+                    title: updated.title,
+                    submittedAt: updated.submitted_at,
+                },
+                source: updated.external_source,
+            })
+            if (applied.changed) {
+                await connection.query(
+                    'UPDATE patients SET metadata = $1::jsonb, updated_at = NOW() WHERE id = $2 AND domain = $3',
+                    [JSON.stringify(applied.metadata), linkedPatient.id, domain]
+                )
+            }
+        }
         await recordActivity({
             domain,
             action: 'update',
