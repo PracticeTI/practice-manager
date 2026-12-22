@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.4.0 (2026-12-22)
+
+### Features
+
+* cap the email-derived prefix length in generated admin handles 2cf1e81
+* implement desktop update functionality with auto-updater integration ed06666
+
+### Bug Fixes
+
+* package desktop releases on Windows 10896df
+
 ## 1.3.0 (2026-12-18)
 
 ### Features
