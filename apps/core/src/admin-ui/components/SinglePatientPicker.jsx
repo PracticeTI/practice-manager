@@ -1,7 +1,7 @@
 'use client'
 
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
-import { Loader2, Search, X } from 'lucide-react'
+import { Loader2, X } from 'lucide-react'
 import { getOrCreateAdminTokenForLocalhost } from '@/lib/clientAdminAuth'
 
 export default function SinglePatientPicker({
@@ -98,7 +98,6 @@ export default function SinglePatientPicker({
                 </div>
             ) : null}
             <div className="relative">
-                <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-gray-400" aria-hidden="true" />
                 <input
                     type="text"
                     role="combobox"
@@ -113,7 +112,7 @@ export default function SinglePatientPicker({
                     }}
                     onFocus={() => setOpen(true)}
                     placeholder={patientId ? 'Change patient' : 'Link patient'}
-                    className="w-full rounded-md border border-gray-300 py-1.5 pl-8 pr-8 text-xs"
+                    className="w-full rounded-md border border-gray-300 px-3 py-1.5 pr-9 text-xs"
                 />
                 {searching ? <Loader2 className="absolute right-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 animate-spin text-gray-400" aria-hidden="true" /> : null}
             </div>
