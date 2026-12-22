@@ -2,6 +2,8 @@
 import { useEffect, useRef, useState } from 'react'
 import Image from 'next/image'
 import Papa from 'papaparse'
+import ReactMarkdown from 'react-markdown'
+import remarkGfm from 'remark-gfm'
 import AssistantAvatar from '@/admin-ui/components/AssistantAvatar'
 import { classifyAttachmentTextSource } from '@/lib/fcaAttachments'
 import { getSupplierLogoUrl } from '@/lib/equipmentDirectory'
@@ -60,6 +62,61 @@ export function  TranscriptRowsDisplay({ transcript }) {
             })}
         </div>
     )
+}
+
+/* eslint-disable @next/next/no-img-element */
+function PatientMarkdownImage({ src, alt }) {
+    const target = String(src || '').trim()
+    const isEmbeddedImage = /^data:image\/(?:png|jpe?g|gif|webp|svg\+xml);base64,/i.test(target)
+    const isHttpImage = /^https?:\/\//i.test(target)
+
+    if (!isEmbeddedImage && !isHttpImage) {
+        return (
+            <span className="inline-flex items-center rounded border border-dashed border-gray-300 bg-gray-50 px-2 py-1 text-xs text-gray-500">
+                {alt || 'Image'}
+            </span>
+        )
+    }
+
+    return (
+        <img
+            src={target}
+            alt={alt || ''}
+            loading="lazy"
+            referrerPolicy="no-referrer"
+            className="my-3 max-h-[70vh] max-w-full rounded-md border border-gray-200 object-contain"
+        />
+    )
+}
+
+const PATIENT_MARKDOWN_COMPONENTS = {
+    h1: ({ children }) => <h1 className="mt-5 border-b border-gray-200 pb-2 text-2xl font-bold text-gray-900 first:mt-0">{children}</h1>,
+    h2: ({ children }) => <h2 className="mt-5 border-b border-gray-200 pb-1 text-xl font-bold text-gray-900 first:mt-0">{children}</h2>,
+    h3: ({ children }) => <h3 className="mt-4 text-lg font-semibold text-gray-900 first:mt-0">{children}</h3>,
+    h4: ({ children }) => <h4 className="mt-4 text-base font-semibold text-gray-900 first:mt-0">{children}</h4>,
+    p: ({ children }) => <p className="mt-2 text-sm leading-6 text-gray-800 first:mt-0">{children}</p>,
+    ul: ({ children }) => <ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-gray-800">{children}</ul>,
+    ol: ({ children }) => <ol className="mt-2 list-decimal space-y-1 pl-5 text-sm text-gray-800">{children}</ol>,
+    li: ({ children }) => <li className="leading-6">{children}</li>,
+    blockquote: ({ children }) => <blockquote className="mt-3 border-l-4 border-gray-300 pl-3 text-sm text-gray-700">{children}</blockquote>,
+    hr: () => <hr className="my-5 border-gray-200" />,
+    table: ({ children }) => (
+        <div className="my-3 overflow-x-auto rounded-md border border-gray-300">
+            <table className="w-full border-collapse text-sm text-gray-800">{children}</table>
+        </div>
+    ),
+    thead: ({ children }) => <thead className="bg-gray-100">{children}</thead>,
+    th: ({ children }) => <th className="border-b border-r border-gray-300 px-3 py-2 text-left font-semibold align-top last:border-r-0">{children}</th>,
+    td: ({ children }) => <td className="border-b border-r border-gray-200 px-3 py-2 align-top last:border-r-0">{children}</td>,
+    pre: ({ children }) => <pre className="my-3 overflow-x-auto rounded-md border border-gray-200 bg-gray-100 p-3 text-xs leading-5 text-gray-800">{children}</pre>,
+    code: ({ className, children }) => <code className={`${className || ''} rounded bg-gray-100 px-1 py-0.5 font-mono text-xs`}>{children}</code>,
+    img: ({ src, alt }) => <PatientMarkdownImage src={src} alt={alt} />,
+}
+
+function patientMarkdownUrlTransform(url) {
+    const target = String(url || '').trim()
+    if (/^https?:\/\//i.test(target) || /^data:image\/(?:png|jpe?g|gif|webp|svg\+xml);base64,/i.test(target)) return target
+    return ''
 }
 
 /**
@@ -247,7 +304,7 @@ export function  PatientUploadedFilesPanel({
             const blob = await onPreview(file)
             if (previewRequestRef.current !== requestId) return
 
-            if (kind === 'json' || kind === 'csv' || kind === 'text') {
+            if (kind === 'json' || kind === 'csv' || kind === 'text' || kind === 'markdown') {
                 const rawText = await blob.text()
                 if (previewRequestRef.current !== requestId) return
                 if (kind === 'json') {
@@ -273,6 +330,10 @@ export function  PatientUploadedFilesPanel({
                         url: '',
                         csvRows,
                     })
+                    return
+                }
+                if (kind === 'markdown') {
+                    setPreview({ file, kind, loading: false, error: '', text: rawText, url: '', csvRows: [] })
                     return
                 }
                 setPreview({ file, kind, loading: false, error: '', text: rawText, url: '', csvRows: [] })
@@ -479,6 +540,17 @@ export function  PatientUploadedFilesPanel({
                             )}
                             {!preview.loading && preview.kind === 'csv' && preview.csvRows?.length === 0 && (
                                 <pre className="min-h-48 whitespace-pre-wrap break-words rounded-md border border-gray-200 bg-white p-4 text-xs leading-5 text-gray-800">{preview.text}</pre>
+                            )}
+                            {!preview.loading && preview.kind === 'markdown' && (
+                                <article className="min-h-48 rounded-md border border-gray-200 bg-white px-5 py-4 text-gray-800">
+                                    <ReactMarkdown
+                                        remarkPlugins={[remarkGfm]}
+                                        components={PATIENT_MARKDOWN_COMPONENTS}
+                                        urlTransform={patientMarkdownUrlTransform}
+                                    >
+                                        {preview.text}
+                                    </ReactMarkdown>
+                                </article>
                             )}
                             {!preview.loading && (preview.kind === 'json' || preview.kind === 'text') && (
                                 <pre className="min-h-48 whitespace-pre-wrap break-words rounded-md border border-gray-200 bg-white p-4 text-xs leading-5 text-gray-800">{preview.text}</pre>

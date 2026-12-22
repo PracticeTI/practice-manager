@@ -167,9 +167,10 @@ export function  getPatientFilePreviewKind(file) {
     if (mimeType.startsWith('video/') || ['mp4', 'webm', 'mov', 'm4v', 'ogv'].includes(extension)) return 'video'
     if (mimeType === 'application/json' || extension === 'json') return 'json'
     if (mimeType === 'text/csv' || extension === 'csv') return 'csv'
+    if (mimeType === 'text/markdown' || ['md', 'markdown'].includes(extension)) return 'markdown'
     if (
         mimeType.startsWith('text/')
-        || ['txt', 'md', 'markdown', 'tsv', 'xml', 'log', 'yaml', 'yml'].includes(extension)
+        || ['txt', 'tsv', 'xml', 'log', 'yaml', 'yml'].includes(extension)
         || ['application/xml', 'application/yaml', 'application/x-yaml'].includes(mimeType)
     ) return 'text'
 

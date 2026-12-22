@@ -12,6 +12,13 @@ import {
     normalizeDomainFeatureFlags,
 } from '../src/lib/domainFeatureFlags.js'
 import { buildPatientFilesHref, describeFileOwner, formatFileSize } from '../src/lib/fileDisplay.js'
+import { getPatientFilePreviewKind } from '../src/app/admin/patients/patientMedia.js'
+
+test('patient Markdown files use the formatted preview kind', () => {
+    assert.equal(getPatientFilePreviewKind({ mime_type: 'text/markdown', file_name: 'OT report Emil.md' }), 'markdown')
+    assert.equal(getPatientFilePreviewKind({ mime_type: 'application/octet-stream', file_name: 'OT report Emil.markdown' }), 'markdown')
+    assert.equal(getPatientFilePreviewKind({ mime_type: 'text/plain', file_name: 'notes.txt' }), 'text')
+})
 
 test('the Files page is off for every domain by default', () => {
     assert.equal(FILES_PAGE_FEATURE_FLAG_KEY, 'filesEnabled')
