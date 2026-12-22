@@ -28,4 +28,14 @@ try {
 contextBridge.exposeInMainWorld('practiceManager', {
   info: () => ipcRenderer.invoke('pm:info'),
   updateAdminCredentials: (values) => ipcRenderer.invoke('pm:admin-credentials', values),
+  updateStatus: () => ipcRenderer.invoke('pm:update-status'),
+  checkForUpdate: () => ipcRenderer.invoke('pm:update-check'),
+  downloadUpdate: () => ipcRenderer.invoke('pm:update-download'),
+  installUpdate: () => ipcRenderer.invoke('pm:update-install'),
+  onUpdateStatus: (callback) => {
+    if (typeof callback !== 'function') return () => {}
+    const listener = (_event, status) => callback(status)
+    ipcRenderer.on('pm:update-status', listener)
+    return () => ipcRenderer.removeListener('pm:update-status', listener)
+  },
 })

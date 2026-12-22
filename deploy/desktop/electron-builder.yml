@@ -18,6 +18,11 @@ productName: Practice Manager
 copyright: Practice Manager contributors
 artifactName: Practice-Manager-${version}-${os}-${arch}.${ext}
 
+publish:
+  provider: generic
+  url: https://storage.googleapis.com/practice-manager-releases/latest
+  channel: latest
+
 directories:
   output: release
   buildResources: build
