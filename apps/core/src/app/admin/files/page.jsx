@@ -1,14 +1,21 @@
 'use client'
 
+/* eslint-disable @next/next/no-img-element */
+
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
-import { ChevronRight, Download, Files, FolderOpen, RefreshCw, Search, Trash2, Upload } from 'lucide-react'
+import { ChevronRight, Download, Files, FolderOpen, RefreshCw, Search, Upload } from 'lucide-react'
+import Papa from 'papaparse'
+import ReactMarkdown from 'react-markdown'
+import remarkGfm from 'remark-gfm'
 import AdminHeader from '@/admin-ui/components/AdminHeader'
+import PdfPreviewViewer from '@/admin-ui/components/PdfPreviewViewer'
 import { getCurrentUser, getOrCreateAdminTokenForLocalhost } from '@/lib/clientAdminAuth'
 import { DEFAULT_DOMAIN_MODE, getEffectiveDomainMode } from '@/lib/domainMode'
 import { isFilesPageFeatureEnabled } from '@/lib/domainFeatureFlags'
 import { buildPatientFilesHref, describeFileOwner, formatFileSize } from '@/lib/fileDisplay'
 import { readStoredDefaultDomain } from '@/lib/defaultDomainPreference'
+import { getPatientFilePreviewKind } from '@/app/admin/patients/patientMedia'
 
 const FILE_LIST_LIMIT = 200
 const PATIENT_OPTION_LIMIT = 500
@@ -90,11 +97,36 @@ export default function FilesAdminPage() {
     const [uploadPatientId, setUploadPatientId] = useState('')
     const [deletingId, setDeletingId] = useState(null)
     const [refreshTicker, setRefreshTicker] = useState(() => Date.now())
+    const [preview, setPreview] = useState(null)
+    const [openActionsFileId, setOpenActionsFileId] = useState(null)
+
+    useEffect(() => {
+        return () => {
+            if (preview?.url) URL.revokeObjectURL(preview.url)
+        }
+    }, [preview?.url])
 
     useEffect(() => {
         const intervalId = window.setInterval(() => setRefreshTicker(Date.now()), 60 * 1000)
         return () => window.clearInterval(intervalId)
     }, [])
+
+    useEffect(() => {
+        if (!openActionsFileId) return undefined
+
+        const closeActions = (event) => {
+            if (event.type === 'keydown' && event.key !== 'Escape') return
+            if (event.type === 'pointerdown' && event.target.closest('[data-file-actions]')) return
+            setOpenActionsFileId(null)
+        }
+
+        document.addEventListener('pointerdown', closeActions)
+        document.addEventListener('keydown', closeActions)
+        return () => {
+            document.removeEventListener('pointerdown', closeActions)
+            document.removeEventListener('keydown', closeActions)
+        }
+    }, [openActionsFileId])
 
     const loadFiles = useCallback(async (domainKey, nextScope, nextQuery) => {
         const result = await fetchFiles({ domainKey, scope: nextScope, query: nextQuery })
@@ -231,6 +263,77 @@ export default function FilesAdminPage() {
         } finally {
             setUploading(false)
         }
+    }
+
+    const closeFilePreview = () => {
+        setPreview((current) => {
+            if (current?.url) URL.revokeObjectURL(current.url)
+            return null
+        })
+    }
+
+    const handlePreviewFile = async (row) => {
+        const kind = getPatientFilePreviewKind(row)
+        if (!kind) return
+        setError('')
+        try {
+            const token = window.localStorage.getItem('adminToken')
+            const params = new URLSearchParams({ domain: activeDomain })
+            const response = await fetch(
+                `/api/database/patient-files/${encodeURIComponent(row.id)}?${params.toString()}`,
+                { headers: authHeader(token) }
+            )
+            if (!response.ok) {
+                const data = await response.json().catch(() => ({}))
+                throw new Error(data?.error || 'Failed to preview file')
+            }
+            const blob = await response.blob()
+            if (kind === 'text' || kind === 'markdown' || kind === 'json' || kind === 'csv') {
+                const rawText = await blob.text()
+                if (kind === 'csv') {
+                    const parsed = Papa.parse(rawText, { skipEmptyLines: 'greedy' })
+                    setPreview((current) => {
+                        if (current?.url) URL.revokeObjectURL(current.url)
+                        return { row, kind, text: rawText, csvRows: parsed.data, error: parsed.errors?.[0]?.message || '' }
+                    })
+                    return
+                }
+                let formattedText = rawText
+                if (kind === 'json') {
+                    try {
+                        formattedText = JSON.stringify(JSON.parse(rawText), null, 2)
+                    } catch {
+                        formattedText = rawText
+                    }
+                }
+                setPreview((current) => {
+                    if (current?.url) URL.revokeObjectURL(current.url)
+                    return { row, kind, text: formattedText, csvRows: [], error: '' }
+                })
+                return
+            }
+            const url = URL.createObjectURL(blob)
+            setPreview((current) => {
+                if (current?.url) URL.revokeObjectURL(current.url)
+                return { row, kind, text: '', csvRows: [], url, error: '' }
+            })
+        } catch (previewError) {
+            setError(previewError?.message || 'Failed to preview file')
+        }
+    }
+
+    const extractPdfText = async (row) => {
+        const token = window.localStorage.getItem('adminToken')
+        const params = new URLSearchParams({ domain: activeDomain })
+        const response = await fetch(
+            `/api/database/patient-files/${encodeURIComponent(row.id)}/text?${params.toString()}`,
+            { headers: authHeader(token) }
+        )
+        const data = await response.json().catch(() => ({}))
+        if (!response.ok || data?.success !== true) {
+            throw new Error(data?.error || 'Failed to extract text from PDF')
+        }
+        return data.data
     }
 
     const handleDownload = async (row) => {
@@ -491,11 +594,23 @@ export default function FilesAdminPage() {
                                     : ''
                                 const uploadedLabel = formatUploadedAt(row.created_at, refreshTicker)
                                 const isDeleting = deletingId === row.id
+                                const isPreviewable = Boolean(getPatientFilePreviewKind(row))
 
                                 return (
                                     <li key={row.id} className="flex flex-wrap items-center justify-between gap-3 px-5 py-3">
                                         <div className="min-w-0">
-                                            <p className="truncate text-sm font-medium text-gray-900">{row.file_name || 'Untitled file'}</p>
+                                            {isPreviewable ? (
+                                                <button
+                                                    type="button"
+                                                    onClick={() => handlePreviewFile(row)}
+                                                    title={`Preview ${row.file_name || 'file'}`}
+                                                    className="block max-w-full truncate text-left text-sm font-medium text-sky-700 underline decoration-sky-300 underline-offset-2 hover:text-sky-900"
+                                                >
+                                                    {row.file_name || 'Untitled file'}
+                                                </button>
+                                            ) : (
+                                                <p className="truncate text-sm font-medium text-gray-900">{row.file_name || 'Untitled file'}</p>
+                                            )}
                                             <p className="mt-0.5 flex flex-wrap items-center gap-x-1.5 text-xs text-gray-500">
                                                 {patientHref ? (
                                                     <a href={patientHref} className="inline-flex items-center gap-0.5 font-medium text-sky-700 hover:text-sky-800">
@@ -527,20 +642,45 @@ export default function FilesAdminPage() {
                                             <button
                                                 type="button"
                                                 onClick={() => handleDownload(row)}
-                                                className="inline-flex items-center gap-1 rounded-md border border-gray-300 bg-white px-2.5 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-50"
+                                                title={`Download ${row.file_name || 'file'}`}
+                                                aria-label={`Download ${row.file_name || 'file'}`}
+                                                className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-gray-300 bg-white text-gray-700 hover:bg-gray-50"
                                             >
                                                 <Download className="h-3 w-3" aria-hidden="true" />
-                                                Download
                                             </button>
-                                            <button
-                                                type="button"
-                                                onClick={() => handleDelete(row)}
-                                                disabled={isDeleting}
-                                                className="inline-flex items-center gap-1 rounded-md border border-red-200 bg-white px-2.5 py-1.5 text-xs font-medium text-red-600 hover:bg-red-50 disabled:opacity-50"
-                                            >
-                                                <Trash2 className="h-3 w-3" aria-hidden="true" />
-                                                {isDeleting ? 'Deleting...' : 'Delete'}
-                                            </button>
+                                            <div className="relative" data-file-actions>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setOpenActionsFileId((currentId) => currentId === row.id ? null : row.id)}
+                                                    aria-label={`Actions for ${row.file_name || 'file'}`}
+                                                    aria-haspopup="menu"
+                                                    aria-expanded={openActionsFileId === row.id}
+                                                    title="File actions"
+                                                    className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-gray-300 bg-white text-gray-600 hover:bg-gray-50"
+                                                >
+                                                    <svg viewBox="0 0 20 20" fill="currentColor" aria-hidden="true" className="h-4 w-4">
+                                                        <circle cx="10" cy="4" r="1.5" />
+                                                        <circle cx="10" cy="10" r="1.5" />
+                                                        <circle cx="10" cy="16" r="1.5" />
+                                                    </svg>
+                                                </button>
+                                                {openActionsFileId === row.id && (
+                                                    <div className="absolute right-0 top-9 z-20 w-32 rounded-md border border-gray-200 bg-white py-1 text-left shadow-lg" role="menu">
+                                                        <button
+                                                            type="button"
+                                                            role="menuitem"
+                                                            onClick={() => {
+                                                                setOpenActionsFileId(null)
+                                                                handleDelete(row)
+                                                            }}
+                                                            disabled={isDeleting}
+                                                            className="block w-full px-3 py-2 text-left text-xs font-medium text-red-700 hover:bg-red-50 disabled:opacity-50"
+                                                        >
+                                                            {isDeleting ? 'Deleting...' : 'Delete'}
+                                                        </button>
+                                                    </div>
+                                                )}
+                                            </div>
                                         </div>
                                     </li>
                                 )
@@ -549,6 +689,96 @@ export default function FilesAdminPage() {
                     </section>
                 )}
             </main>
+            {preview && (
+                <div
+                    className="fixed inset-0 z-[80] flex items-center justify-center bg-gray-900/60 p-3 md:p-6"
+                    role="dialog"
+                    aria-modal="true"
+                    aria-label={`Preview ${preview.row?.file_name || 'file'}`}
+                    onClick={closeFilePreview}
+                >
+                    <div
+                        className="flex max-h-[92vh] w-full max-w-5xl flex-col overflow-hidden rounded-lg bg-white shadow-2xl"
+                        onClick={(event) => event.stopPropagation()}
+                    >
+                        <div className="flex items-center justify-between gap-4 border-b border-gray-200 px-4 py-3">
+                            <h2 className="truncate text-sm font-semibold text-gray-900">{preview.row?.file_name}</h2>
+                            <button
+                                type="button"
+                                onClick={closeFilePreview}
+                                aria-label="Close file preview"
+                                title="Close"
+                                className="rounded-md border border-gray-300 p-1.5 text-gray-700 hover:bg-gray-50"
+                            >
+                                <span aria-hidden="true" className="block text-lg leading-4">&times;</span>
+                            </button>
+                        </div>
+                        <div className="min-h-0 flex-1 overflow-auto bg-gray-50 p-4">
+                            {preview.kind === 'pdf' && preview.url && (
+                                <PdfPreviewViewer
+                                    key={preview.row?.id}
+                                    file={preview.row}
+                                    originalUrl={preview.url}
+                                    onExtractText={extractPdfText}
+                                />
+                            )}
+                            {preview.kind === 'image' && preview.url && (
+                                <img src={preview.url} alt={preview.row?.file_name || 'Image preview'} className="mx-auto max-h-[75vh] max-w-full rounded-md object-contain" />
+                            )}
+                            {preview.kind === 'audio' && preview.url && (
+                                <audio src={preview.url} controls className="mx-auto my-12 w-full max-w-2xl" />
+                            )}
+                            {preview.kind === 'video' && preview.url && (
+                                <video src={preview.url} controls className="mx-auto max-h-[75vh] max-w-full rounded-md bg-black" />
+                            )}
+                            {preview.kind === 'csv' && preview.csvRows?.length > 0 && (
+                                <div className="overflow-auto rounded-md border border-gray-200 bg-white">
+                                    <table className="min-w-full border-separate border-spacing-0 text-left text-xs text-gray-800">
+                                        <thead className="sticky top-0 bg-gray-100">
+                                            <tr>
+                                                {preview.csvRows[0].map((heading, index) => (
+                                                    <th key={index} className="whitespace-nowrap border-b border-r border-gray-200 px-3 py-2 font-semibold">{heading || `Column ${index + 1}`}</th>
+                                                ))}
+                                            </tr>
+                                        </thead>
+                                        <tbody>
+                                            {preview.csvRows.slice(1, 201).map((row, rowIndex) => (
+                                                <tr key={rowIndex}>
+                                                    {preview.csvRows[0].map((_, columnIndex) => (
+                                                        <td key={columnIndex} className="border-b border-r border-gray-100 px-3 py-2 align-top">{row[columnIndex] || ''}</td>
+                                                    ))}
+                                                </tr>
+                                            ))}
+                                        </tbody>
+                                    </table>
+                                </div>
+                            )}
+                            {preview.kind === 'markdown' && (
+                                <article className="rounded-md border border-gray-200 bg-white px-5 py-4">
+                                    <ReactMarkdown
+                                        remarkPlugins={[remarkGfm]}
+                                        components={{
+                                            h1: ({ children }) => <h1 className="mb-3 mt-5 text-2xl font-bold first:mt-0">{children}</h1>,
+                                            h2: ({ children }) => <h2 className="mb-2 mt-5 text-xl font-bold first:mt-0">{children}</h2>,
+                                            h3: ({ children }) => <h3 className="mb-2 mt-4 text-lg font-semibold first:mt-0">{children}</h3>,
+                                            p: ({ children }) => <p className="mb-2 text-sm leading-6 last:mb-0">{children}</p>,
+                                            table: ({ children }) => <div className="my-3 overflow-x-auto"><table className="w-full border-collapse text-sm">{children}</table></div>,
+                                            th: ({ children }) => <th className="border border-gray-300 bg-gray-100 px-3 py-2 text-left">{children}</th>,
+                                            td: ({ children }) => <td className="border border-gray-300 px-3 py-2 align-top">{children}</td>,
+                                            img: ({ src, alt }) => <img src={src} alt={alt || ''} loading="lazy" className="my-3 max-w-full rounded-md border border-gray-200" />,
+                                        }}
+                                    >
+                                        {preview.text}
+                                    </ReactMarkdown>
+                                </article>
+                            )}
+                            {(preview.kind === 'text' || preview.kind === 'json') && (
+                                <pre className="min-h-48 whitespace-pre-wrap break-words rounded-md border border-gray-200 bg-white p-4 text-xs leading-5 text-gray-800">{preview.text}</pre>
+                            )}
+                        </div>
+                    </div>
+                </div>
+            )}
         </div>
     )
 }

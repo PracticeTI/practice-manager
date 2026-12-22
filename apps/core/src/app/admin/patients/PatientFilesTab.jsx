@@ -4,6 +4,7 @@ import { PatientUploadedFilesPanel } from './PatientPageParts'
 export default function PatientFilesTab({
     onDeletePatientFile,
     onDownloadPatientFile,
+    onExtractPatientFileText,
     onPreviewPatientFile,
     onUploadPatientFile,
     patientFileDeletingId,
@@ -21,6 +22,7 @@ export default function PatientFilesTab({
             error={patientFilesError}
             onUpload={onUploadPatientFile}
             onPreview={onPreviewPatientFile}
+            onExtractText={onExtractPatientFileText}
             onDownload={onDownloadPatientFile}
             onDelete={onDeletePatientFile}
         />

@@ -133,6 +133,7 @@ function PatientModal({
     patientFilesError,
     onUploadPatientFile,
     onPreviewPatientFile,
+    onExtractPatientFileText,
     onDownloadPatientFile,
     onDeletePatientFile,
     onLoadPatientFileObjectives,
@@ -2595,6 +2596,7 @@ function PatientModal({
                         <PatientFilesTab
                             onDeletePatientFile={onDeletePatientFile}
                             onDownloadPatientFile={onDownloadPatientFile}
+                            onExtractPatientFileText={onExtractPatientFileText}
                             onPreviewPatientFile={onPreviewPatientFile}
                             onUploadPatientFile={onUploadPatientFile}
                             patientFileDeletingId={patientFileDeletingId}
@@ -4247,6 +4249,21 @@ function PatientsPageContent() {
             throw new Error(data?.error || 'Failed to load file')
         }
         return response.blob()
+    }, [activeDomain, getAdminAuthHeaders])
+
+    const extractPatientFileText = useCallback(async (file) => {
+        const fileId = String(file?.id || '').trim()
+        if (!fileId) throw new Error('Missing file id')
+        const headers = await getAdminAuthHeaders()
+        const response = await fetchWithTimeout(
+            `/api/database/patient-files/${encodeURIComponent(fileId)}/text?domain=${encodeURIComponent(activeDomain)}`,
+            { headers }
+        )
+        const data = await response.json().catch(() => ({}))
+        if (!response.ok || data?.success !== true) {
+            throw new Error(data?.error || 'Failed to extract text from PDF')
+        }
+        return data.data
     }, [activeDomain, getAdminAuthHeaders])
 
     // Pull objectives out of a stored file for the Clinical Profile. The route de-identifies the
@@ -6356,6 +6373,7 @@ function PatientsPageContent() {
                 patientFilesError={patientFilesError}
                 onUploadPatientFile={uploadPatientFile}
                 onPreviewPatientFile={fetchPatientFileBlob}
+                onExtractPatientFileText={extractPatientFileText}
                 onDownloadPatientFile={downloadPatientFile}
                 onDeletePatientFile={deletePatientFile}
                 onLoadPatientFileObjectives={loadPatientFileObjectives}
