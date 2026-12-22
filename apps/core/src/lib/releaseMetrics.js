@@ -81,7 +81,16 @@ export async function getBigQueryAccessToken() {
         return serviceToken.token
     }
 
-    const response = await readMetadataToken()
+    if (!process.env.K_SERVICE && !process.env.GCE_METADATA_HOST) {
+        throw new Error('BigQuery credentials are not configured; set RELEASE_METRICS_SERVICE_ACCOUNT_JSON')
+    }
+
+    let response
+    try {
+        response = await readMetadataToken()
+    } catch (error) {
+        throw new Error(`Could not authorize BigQuery from Cloud Run (${error?.message || 'metadata fetch failed'})`)
+    }
     if (!response.ok) throw new Error(`Could not authorize BigQuery from Cloud Run (${response.status})`)
     const payload = await response.json()
     cachedToken = {

@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 
 import {
+    getBigQueryAccessToken,
     normalizeReleaseAsset,
     parseReleaseVersion,
     resolveMetricsConfig,
@@ -43,4 +44,26 @@ test('defaults to the configured metrics project and table', () => {
         projectId: 'practice-manager-files',
         table: 'release_metrics.release_downloads',
     })
+})
+
+test('reports missing BigQuery credentials outside Cloud Run', async () => {
+    const originalServiceAccount = process.env.RELEASE_METRICS_SERVICE_ACCOUNT_JSON
+    const originalKService = process.env.K_SERVICE
+    const originalMetadataHost = process.env.GCE_METADATA_HOST
+    delete process.env.RELEASE_METRICS_SERVICE_ACCOUNT_JSON
+    delete process.env.K_SERVICE
+    delete process.env.GCE_METADATA_HOST
+    try {
+        await assert.rejects(
+            getBigQueryAccessToken(),
+            /BigQuery credentials are not configured/
+        )
+    } finally {
+        if (originalServiceAccount === undefined) delete process.env.RELEASE_METRICS_SERVICE_ACCOUNT_JSON
+        else process.env.RELEASE_METRICS_SERVICE_ACCOUNT_JSON = originalServiceAccount
+        if (originalKService === undefined) delete process.env.K_SERVICE
+        else process.env.K_SERVICE = originalKService
+        if (originalMetadataHost === undefined) delete process.env.GCE_METADATA_HOST
+        else process.env.GCE_METADATA_HOST = originalMetadataHost
+    }
 })
