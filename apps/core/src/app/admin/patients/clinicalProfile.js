@@ -16,6 +16,11 @@ export function resolveFundingReferenceLabel(fundingSource) {
     return 'Reference number'
 }
 
+export function resolveObjectiveTypeLabel(fundingSource) {
+    const normalized = String(fundingSource || '').trim().toLowerCase()
+    return normalized === 'ndis' ? 'NDIS objective' : 'Goal'
+}
+
 export function normalizeClinicalProfile(entries) {
     if (!Array.isArray(entries)) return []
 

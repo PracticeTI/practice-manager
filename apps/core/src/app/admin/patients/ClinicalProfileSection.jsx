@@ -2,10 +2,10 @@
 
 import { useEffect, useState } from 'react'
 import { ChevronDown, FileText, FileUp, Loader2, Plus, Trash2 } from 'lucide-react'
+import { resolveObjectiveTypeLabel } from './clinicalProfile'
 
 const CLINICAL_PROFILE_TYPES = [
     'Diagnosis',
-    'NDIS objective',
     'Functional need',
     'Risk / safety',
     'Support',
@@ -35,12 +35,22 @@ function describeFile(file) {
 export default function ClinicalProfileSection({
     entries,
     onChange,
+    fundingSource,
     patientFiles,
     patientFilesLoading,
     onLoadPatientFileObjectives,
 }) {
     const profile = Array.isArray(entries) ? entries : []
     const files = Array.isArray(patientFiles) ? patientFiles : []
+    const objectiveTypeLabel = resolveObjectiveTypeLabel(fundingSource)
+    const isNdisObjective = objectiveTypeLabel === 'NDIS objective'
+    const goalTerm = isNdisObjective ? 'objective' : 'goal'
+    const goalTerms = isNdisObjective ? 'objectives' : 'goals'
+    const profileTypes = [
+        CLINICAL_PROFILE_TYPES[0],
+        objectiveTypeLabel,
+        ...CLINICAL_PROFILE_TYPES.slice(1),
+    ]
     const [menuOpen, setMenuOpen] = useState(false)
     const [adding, setAdding] = useState(false)
     const [pickerOpen, setPickerOpen] = useState(false)
@@ -49,6 +59,7 @@ export default function ClinicalProfileSection({
     const [importNotice, setImportNotice] = useState('')
     const [selectedType, setSelectedType] = useState(CLINICAL_PROFILE_TYPES[0])
     const [customType, setCustomType] = useState('')
+    const activeType = profileTypes.includes(selectedType) ? selectedType : profileTypes[0]
 
     useEffect(() => {
         if (!menuOpen) return undefined
@@ -74,7 +85,7 @@ export default function ClinicalProfileSection({
     }
 
     const addEntry = () => {
-        const label = selectedType === 'Other' ? customType.trim() : selectedType
+        const label = activeType === 'Other' ? customType.trim() : activeType
         if (!label) return
 
         onChange([...profile, createProfileEntry(label, profile.length)])
@@ -115,7 +126,7 @@ export default function ClinicalProfileSection({
             const result = await onLoadPatientFileObjectives(file.id)
             const objectives = Array.isArray(result?.objectives) ? result.objectives : []
             if (objectives.length === 0) {
-                setImportError(`No objectives were found in ${fileName}. Add them manually instead.`)
+                setImportError(`No ${goalTerms} were found in ${fileName}. Add them manually instead.`)
                 return
             }
 
@@ -131,14 +142,14 @@ export default function ClinicalProfileSection({
                 if (knownValues.has(key)) return
                 knownValues.add(key)
                 additions.push({
-                    ...createProfileEntry('NDIS objective', profile.length + additions.length),
+                    ...createProfileEntry(objectiveTypeLabel, profile.length + additions.length),
                     value: objective,
                     source,
                 })
             })
 
             if (additions.length === 0) {
-                setImportNotice(`Every objective in ${fileName} is already listed.`)
+                setImportNotice(`Every ${goalTerm} in ${fileName} is already listed.`)
                 return
             }
 
@@ -148,7 +159,7 @@ export default function ClinicalProfileSection({
                 ? ' AI was unavailable, so they were read from the document itself.'
                 : ''
             setImportNotice(
-                `Added ${additions.length} ${additions.length === 1 ? 'objective' : 'objectives'} from ${fileName}.${aiNote}`
+                `Added ${additions.length} ${additions.length === 1 ? goalTerm : goalTerms} from ${fileName}.${aiNote}`
             )
         } catch (error) {
             const message = error?.unsupported
@@ -178,7 +189,7 @@ export default function ClinicalProfileSection({
             <div className="mt-4">
                 <div className="flex flex-wrap items-start justify-between gap-3">
                     <p className="max-w-2xl text-xs text-gray-500">
-                        Add diagnoses, NDIS objectives, or other clinical information that applies to this patient.
+                        Add diagnoses, {isNdisObjective ? 'NDIS objectives' : 'goals'}, or other clinical information that applies to this patient.
                     </p>
                     <div className="relative" data-clinical-profile-menu="">
                         <button
@@ -207,7 +218,7 @@ export default function ClinicalProfileSection({
                                     <span>
                                         Add from file
                                         <span className="mt-0.5 block text-[10px] font-normal text-gray-500">
-                                            Pull objectives from a patient file
+                                            Pull {goalTerms} from a patient file
                                         </span>
                                     </span>
                                 </button>
@@ -247,7 +258,7 @@ export default function ClinicalProfileSection({
                             <div>
                                 <p className="text-xs font-medium text-gray-700">Add from a patient file</p>
                                 <p className="mt-0.5 text-[10px] text-gray-500">
-                                    Objectives are read from the file and added as editable entries.
+                                    {goalTerms.charAt(0).toUpperCase() + goalTerms.slice(1)} are read from the file and added as editable entries.
                                 </p>
                             </div>
                             <button
@@ -312,19 +323,19 @@ export default function ClinicalProfileSection({
                             <label className="block">
                                 <span className="text-xs font-medium text-gray-700">Information type</span>
                                 <select
-                                    value={selectedType}
+                                    value={activeType}
                                     onChange={(event) => setSelectedType(event.target.value)}
                                     className="mt-1 w-full rounded-md border border-gray-300 bg-white px-3 py-2 text-sm"
                                     autoFocus
                                 >
-                                    {CLINICAL_PROFILE_TYPES.map((type) => (
+                                    {profileTypes.map((type) => (
                                         <option key={type} value={type}>{type}</option>
                                     ))}
                                     <option value="Other">Other</option>
                                 </select>
                             </label>
 
-                            {selectedType === 'Other' ? (
+                            {activeType === 'Other' ? (
                                 <label className="block">
                                     <span className="text-xs font-medium text-gray-700">Custom information type</span>
                                     <input
@@ -343,7 +354,7 @@ export default function ClinicalProfileSection({
                             <button
                                 type="button"
                                 onClick={addEntry}
-                                disabled={selectedType === 'Other' && !customType.trim()}
+                                disabled={activeType === 'Other' && !customType.trim()}
                                 className="rounded-md bg-gray-900 px-3 py-2 text-xs font-medium text-white hover:bg-gray-700 disabled:cursor-not-allowed disabled:opacity-50"
                             >
                                 Add

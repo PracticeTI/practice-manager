@@ -323,7 +323,7 @@ export function buildParticipantSources(patient) {
 
         if (def.special === 'goals') {
             values = extractIntakeGoals(source)
-            if (clinicalProfileValues(metadata, ['NDIS objective', 'NDIS goal', 'NDIS goals']).length > 0) {
+            if (clinicalProfileValues(metadata, ['NDIS objective', 'NDIS goal', 'NDIS goals', 'Goal', 'Goals']).length > 0) {
                 provenance = PARTICIPANT_SOURCE_PROVENANCE.CLINICAL_PROFILE
             }
         } else if (def.id === 'diagnosis_note') {

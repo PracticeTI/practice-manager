@@ -5,6 +5,7 @@ import {
     buildInitialClinicalProfile,
     normalizeClinicalProfile,
     resolveFundingReferenceLabel,
+    resolveObjectiveTypeLabel,
 } from '../src/app/admin/patients/clinicalProfile.js'
 import {
     extractObjectivesFromText,
@@ -67,6 +68,17 @@ test('labels the funding reference according to the selected source', () => {
     assert.equal(resolveFundingReferenceLabel('WorkCover'), 'WorkCover reference number')
     assert.equal(resolveFundingReferenceLabel('HCP/ My Aged Care'), 'Care recipient number')
     assert.equal(resolveFundingReferenceLabel(''), 'Reference number')
+})
+
+test('only labels imported goals as NDIS objectives for NDIS-funded patients', () => {
+    assert.equal(resolveObjectiveTypeLabel('NDIS'), 'NDIS objective')
+    assert.equal(resolveObjectiveTypeLabel(' ndis '), 'NDIS objective')
+    assert.equal(resolveObjectiveTypeLabel('HCP/ My Aged Care'), 'Goal')
+    assert.equal(resolveObjectiveTypeLabel('TAC'), 'Goal')
+    assert.equal(resolveObjectiveTypeLabel('DVA'), 'Goal')
+    assert.equal(resolveObjectiveTypeLabel('WorkCover'), 'Goal')
+    assert.equal(resolveObjectiveTypeLabel('Other'), 'Goal')
+    assert.equal(resolveObjectiveTypeLabel(''), 'Goal')
 })
 
 
