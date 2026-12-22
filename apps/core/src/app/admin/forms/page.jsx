@@ -4,6 +4,7 @@ import { Fragment, Suspense, useCallback, useEffect, useMemo, useRef, useState }
 import { useRouter } from 'next/navigation'
 import { MoreVertical } from 'lucide-react'
 import AdminHeader from '@/admin-ui/components/AdminHeader'
+import SinglePatientPicker from '@/admin-ui/components/SinglePatientPicker'
 import { getCurrentUser, getOrCreateAdminTokenForLocalhost } from '@/lib/clientAdminAuth'
 import { DEFAULT_DOMAIN_MODE, getEffectiveDomainMode } from '@/lib/domainMode'
 import { isDocsBackedPageEnabled } from '@/lib/domainFeatureFlags'
@@ -325,6 +326,36 @@ function FormsPageContent() {
         }
     }, [activeDomain, getAdminAuthHeaders, refreshForms])
 
+    const [linkBusyFormId, setLinkBusyFormId] = useState(null)
+
+    const updateFormPatient = useCallback(async (row, patient) => {
+        setLinkBusyFormId(row.id)
+        setStatusMessage('')
+        try {
+            const headers = await getAdminAuthHeaders()
+            const query = new URLSearchParams({ domain: activeDomain })
+            const response = await fetchWithTimeout(`/api/database/forms/${row.id}?${query.toString()}`, {
+                method: 'PATCH',
+                headers: { ...headers, 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    domain: activeDomain,
+                    patient_id: patient?.id || null,
+                    patient_name: patient?.name || null,
+                }),
+            })
+            const data = await response.json().catch(() => ({}))
+            if (!response.ok) throw new Error(data?.error || 'Failed to update form link')
+            await refreshForms(activeDomain)
+            setStatusMessage(patient ? `Form linked to ${patient.name}.` : 'Form unlinked from patient.')
+            setStatusTone('success')
+        } catch (error) {
+            setStatusMessage(error?.message || 'Failed to update form link')
+            setStatusTone('error')
+        } finally {
+            setLinkBusyFormId(null)
+        }
+    }, [activeDomain, getAdminAuthHeaders, refreshForms])
+
     const openPatient = (row) => {
         const patientId = String(row?.patient_id || '').trim()
         if (!patientId) return
@@ -629,6 +660,15 @@ function FormsPageContent() {
                                                                 Open patient
                                                             </button>
                                                         ) : null}
+                                                        <SinglePatientPicker
+                                                            domain={activeDomain}
+                                                            value={row.patient_id ? {
+                                                                id: row.patient_id,
+                                                                name: row.linked_patient_name || row.patient_name || `Patient #${row.patient_id}`,
+                                                            } : null}
+                                                            onChange={(patient) => updateFormPatient(row, patient)}
+                                                            disabled={linkBusyFormId === row.id}
+                                                        />
                                                         <button
                                                             type="button"
                                                             onClick={() => deleteForm(row)}

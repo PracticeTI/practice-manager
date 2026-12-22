@@ -52,6 +52,7 @@ export async function GET(request) {
         const from = toIsoOrNull(searchParams.get('from'))
         const to = toIsoOrNull(searchParams.get('to'))
         const search = cleanString(searchParams.get('search')).toLowerCase()
+        const unlinked = ['1', 'true', 'yes'].includes(cleanString(searchParams.get('unlinked')).toLowerCase())
         const includeArchived = ['1', 'true', 'yes'].includes(cleanString(searchParams.get('includeArchived')).toLowerCase())
         const compact = ['1', 'true', 'yes'].includes(cleanString(searchParams.get('compact')).toLowerCase())
         const limit = parseLimit(searchParams.get('limit'))
@@ -76,6 +77,7 @@ export async function GET(request) {
         }
 
         if (patientId) addFilter((p) => `f.patient_id = ${p()}`, patientId)
+        if (unlinked) whereParts.push('f.patient_id IS NULL')
         if (externalId) addFilter((p) => `f.external_id = ${p()}`, externalId)
         if (source) addFilter((p) => `f.external_source = ${p()}`, source)
         if (from) addFilter((p) => `f.submitted_at >= ${p()}`, from)
