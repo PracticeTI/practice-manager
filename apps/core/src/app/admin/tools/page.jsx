@@ -55,6 +55,21 @@ export default function ToolsAdminPage() {
     const [setupOpen, setSetupOpen] = useState(false)
     const [databaseConfigured, setDatabaseConfigured] = useState(null)
     const [refreshTicker, setRefreshTicker] = useState(() => Date.now())
+    const [desktopInfo, setDesktopInfo] = useState(null)
+    const [updateStatus, setUpdateStatus] = useState({
+        state: 'idle',
+        currentVersion: '',
+        availableVersion: '',
+        message: '',
+        percent: 0,
+    })
+
+    useEffect(() => {
+        if (!window.practiceManager?.onUpdateStatus) return undefined
+        return window.practiceManager.onUpdateStatus((status) => {
+            if (status && typeof status === 'object') setUpdateStatus(status)
+        })
+    }, [])
 
     useEffect(() => {
         const intervalId = window.setInterval(() => setRefreshTicker(Date.now()), 60 * 1000)
@@ -130,6 +145,17 @@ export default function ToolsAdminPage() {
                     return
                 }
 
+                if (window.practiceManager?.info) {
+                    const info = await window.practiceManager.info()
+                    if (!cancelled) {
+                        setDesktopInfo(info)
+                        if (window.practiceManager.updateStatus) {
+                            const status = await window.practiceManager.updateStatus()
+                            if (!cancelled && status) setUpdateStatus(status)
+                        }
+                    }
+                }
+
                 const hostname = typeof window !== 'undefined' ? window.location.hostname : ''
                 const storedDomain = readStoredDefaultDomain()
                 const { mode } = getEffectiveDomainMode(hostname, storedDomain)
@@ -191,10 +217,37 @@ export default function ToolsAdminPage() {
         recentRecyclingItems,
         recentAuditActivities,
         recyclingEnabled,
+        desktopEnabled: Boolean(desktopInfo?.baseUrl),
+        desktopVersion: desktopInfo?.version || '',
+        updateActionLabel: updateStatus.state === 'available'
+            ? 'Download'
+            : updateStatus.state === 'downloaded'
+                ? 'Restart'
+                : updateStatus.state === 'checking' || updateStatus.state === 'downloading'
+                    ? 'Working'
+                    : 'Check',
+        updateDescription: updateStatus.message
+            || (updateStatus.availableVersion
+                ? `Version ${updateStatus.availableVersion} is available.`
+                : ''),
         formatRelativeTime: (isoString) => formatRelativeTime(isoString, refreshTicker),
-    }), [recentContentUpdates, recentRecyclingItems, recentAuditActivities, recyclingEnabled, refreshTicker])
+    }), [recentContentUpdates, recentRecyclingItems, recentAuditActivities, recyclingEnabled, refreshTicker, desktopInfo, updateStatus])
 
     const visibleCards = cards.filter((card) => card.enabled)
+
+    async function handleUpdateAction() {
+        if (!window.practiceManager) return
+
+        if (updateStatus.state === 'available') {
+            await window.practiceManager.downloadUpdate()
+        } else if (updateStatus.state === 'downloaded') {
+            await window.practiceManager.installUpdate()
+        } else if (updateStatus.state === 'checking' || updateStatus.state === 'downloading') {
+            return
+        } else {
+            await window.practiceManager.checkForUpdate()
+        }
+    }
 
     if (loading) {
         return (
@@ -249,6 +302,8 @@ export default function ToolsAdminPage() {
                                             onClick={() => {
                                                 if (card.action === 'openSetup') {
                                                     setSetupOpen(true)
+                                                } else if (card.action === 'openUpdate') {
+                                                    handleUpdateAction()
                                                 } else if (card.actionHref) {
                                                     router.push(card.actionHref)
                                                 }

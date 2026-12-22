@@ -97,6 +97,10 @@ export function buildAdminToolsCards({
     recentRecyclingItems = [],
     recentAuditActivities = [],
     recyclingEnabled = false,
+    desktopEnabled = false,
+    desktopVersion = '',
+    updateActionLabel = 'Check',
+    updateDescription = '',
     formatRelativeTime = () => 'Unknown time',
 } = {}) {
     const contentItems = Array.isArray(recentContentUpdates) ? recentContentUpdates : []
@@ -179,6 +183,21 @@ export function buildAdminToolsCards({
             actionLabel: 'Open',
             items: [],
         },
+        update: {
+            key: 'update',
+            enabled: desktopEnabled === true,
+            size: 'compact',
+            title: 'Update',
+            description: updateDescription || (desktopVersion
+                ? `Desktop version ${desktopVersion}. Check for app and database migrations.`
+                : 'Check for desktop app updates and database migrations.'),
+            recentLabel: '',
+            emptyLabel: '',
+            actionHref: null,
+            action: 'openUpdate',
+            actionLabel: updateActionLabel,
+            items: [],
+        },
     }
 
     const destinationCards = ['activities', 'content', 'funders', 'recycling']
@@ -187,5 +206,6 @@ export function buildAdminToolsCards({
         ...destinationCards,
         cardsByKey['import-export'],
         cardsByKey.setup,
+        cardsByKey.update,
     ]
 }

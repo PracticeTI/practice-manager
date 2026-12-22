@@ -267,14 +267,59 @@ jobs:
           set -e
           DMG="$(find apps/desktop/release -maxdepth 1 -type f -name "*-mac-${{ matrix.arch }}.dmg" | sort | head -n 1)"
           ZIP="$(find apps/desktop/release -maxdepth 1 -type f -name "*-mac-${{ matrix.arch }}.zip" | sort | head -n 1)"
+          MANIFEST="$(find apps/desktop/release -maxdepth 1 -type f -name 'latest-mac.yml' | sort | head -n 1)"
           test -n "$DMG"
           test -n "$ZIP"
+          test -n "$MANIFEST"
           for FILE in "$DMG" "$ZIP"; do
-            EXT="${FILE##*.}"
-            NAME="Practice-Manager-macOS-${{ matrix.arch }}.${EXT}"
+            NAME="$(basename "$FILE")"
             gcloud storage cp "$FILE" "gs://${GCS_BUCKET}/latest/${NAME}"
             gcloud storage cp "$FILE" "gs://${GCS_BUCKET}/releases/${RELEASE_VERSION}/${NAME}"
           done
+          gcloud storage cp "$MANIFEST" "gs://${GCS_BUCKET}/latest/latest-mac-${{ matrix.arch }}.yml"
+          gcloud storage cp "$MANIFEST" "gs://${GCS_BUCKET}/releases/${RELEASE_VERSION}/latest-mac-${{ matrix.arch }}.yml"
+
+  release-macos-manifest:
+    name: Publish combined macOS update manifest
+    needs: [publish, release-macos]
+    if: needs.publish.outputs.published == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      GCS_BUCKET: practice-manager-releases
+      RELEASE_VERSION: ${{ needs.publish.outputs.version }}
+    steps:
+      - name: Authenticate to Google Cloud
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.GCS_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCS_RELEASE_SERVICE_ACCOUNT }}
+
+      - name: Set up Google Cloud CLI
+        uses: google-github-actions/setup-gcloud@v2
+
+      - name: Download architecture manifests
+        run: |
+          mkdir -p /tmp/mac-manifests
+          gcloud storage cp "gs://${GCS_BUCKET}/latest/latest-mac-arm64.yml" /tmp/mac-manifests/arm64.yml
+          gcloud storage cp "gs://${GCS_BUCKET}/latest/latest-mac-x64.yml" /tmp/mac-manifests/x64.yml
+
+      - name: Combine and publish latest-mac.yml
+        run: |
+          ruby -ryaml -e '
+            arm64 = YAML.load_file(ARGV[0])
+            x64 = YAML.load_file(ARGV[1])
+            combined = arm64
+            combined["files"] = (arm64["files"] + x64["files"]).uniq { |file| file["url"] }
+            combined["path"] = (arm64["files"].find { |file| file["url"].end_with?(".zip") } || {})["url"] || arm64["path"]
+            combined["sha512"] = (arm64["files"].find { |file| file["url"].end_with?(".zip") } || {})["sha512"] || arm64["sha512"]
+            File.write("/tmp/mac-manifests/latest-mac.yml", YAML.dump(combined))
+          ' /tmp/mac-manifests/arm64.yml /tmp/mac-manifests/x64.yml
+          gcloud storage cp /tmp/mac-manifests/latest-mac.yml "gs://${GCS_BUCKET}/latest/latest-mac.yml"
+          gcloud storage cp /tmp/mac-manifests/latest-mac.yml "gs://${GCS_BUCKET}/releases/${RELEASE_VERSION}/latest-mac.yml"
 
   release-windows:
     name: Publish Windows installer
@@ -324,9 +369,14 @@ jobs:
         run: |
           set -e
           EXE="$(find apps/desktop/release -maxdepth 1 -type f -name '*.exe' | sort | head -n 1)"
+          MANIFEST="$(find apps/desktop/release -maxdepth 1 -type f -name 'latest.yml' | sort | head -n 1)"
           test -n "$EXE"
-          gcloud storage cp "$EXE" "gs://${GCS_BUCKET}/latest/Practice-Manager-Windows-x64.exe"
-          gcloud storage cp "$EXE" "gs://${GCS_BUCKET}/releases/${RELEASE_VERSION}/Practice-Manager-Windows-x64.exe"
+          test -n "$MANIFEST"
+          NAME="$(basename "$EXE")"
+          gcloud storage cp "$EXE" "gs://${GCS_BUCKET}/latest/${NAME}"
+          gcloud storage cp "$EXE" "gs://${GCS_BUCKET}/releases/${RELEASE_VERSION}/${NAME}"
+          gcloud storage cp "$MANIFEST" "gs://${GCS_BUCKET}/latest/latest.yml"
+          gcloud storage cp "$MANIFEST" "gs://${GCS_BUCKET}/releases/${RELEASE_VERSION}/latest.yml"
 
   # The release pull request merges into `main` only, so merging `main` back is what keeps `preview`
   # carrying the version and CHANGELOG it wrote — otherwise the next promotion conflicts on

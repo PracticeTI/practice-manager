@@ -10,14 +10,31 @@
  */
 
 const path = require('node:path')
+const fs = require('node:fs')
 
 const { app, BrowserWindow, dialog, ipcMain, shell } = require('electron')
+const { autoUpdater } = require('electron-updater')
 
 const launched = { child: null, baseUrl: null, localPostgres: null, adminToken: '', adminUsername: '' }
 let mainWindow = null
 let setupWindow = null
 let closingSetupForBoot = false
 let shuttingDown = false
+const updateState = {
+  state: 'idle',
+  currentVersion: app.getVersion(),
+  availableVersion: '',
+  message: '',
+  percent: 0,
+}
+
+autoUpdater.autoDownload = false
+autoUpdater.allowPrerelease = false
+autoUpdater.setFeedURL({
+  provider: 'generic',
+  url: 'https://storage.googleapis.com/practice-manager-releases/latest',
+  channel: 'latest',
+})
 
 const SUPPORTED_SETUP_PLATFORMS = new Set(['darwin', 'win32'])
 
@@ -77,6 +94,133 @@ function stopServer() {
       finish()
     }
   })
+}
+
+function publishUpdateStatus(patch) {
+  Object.assign(updateState, patch)
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('pm:update-status', { ...updateState })
+  }
+  return { ...updateState }
+}
+
+function isTrustedDesktopOrigin(event) {
+  if (!launched.baseUrl) return false
+  try {
+    const senderOrigin = new URL(event.senderFrame?.url || '').origin
+    return senderOrigin === new URL(launched.baseUrl).origin
+  } catch {
+    return false
+  }
+}
+
+function configureUpdater() {
+  autoUpdater.on('checking-for-update', () => {
+    publishUpdateStatus({ state: 'checking', message: 'Checking for updates…', percent: 0 })
+  })
+  autoUpdater.on('update-available', (updateInfo) => {
+    publishUpdateStatus({
+      state: 'available',
+      availableVersion: updateInfo?.version || '',
+      message: updateInfo?.version ? `Version ${updateInfo.version} is available.` : 'A new version is available.',
+      percent: 0,
+    })
+  })
+  autoUpdater.on('update-not-available', () => {
+    publishUpdateStatus({
+      state: 'up-to-date',
+      availableVersion: '',
+      message: 'Practice Manager is up to date.',
+      percent: 100,
+    })
+  })
+  autoUpdater.on('download-progress', (progress) => {
+    publishUpdateStatus({
+      state: 'downloading',
+      message: 'Downloading update…',
+      percent: Number.isFinite(progress?.percent) ? Math.round(progress.percent) : 0,
+    })
+  })
+  autoUpdater.on('update-downloaded', () => {
+    publishUpdateStatus({
+      state: 'downloaded',
+      message: 'Update ready. Restart Practice Manager to finish.',
+      percent: 100,
+    })
+  })
+  autoUpdater.on('error', (error) => {
+    publishUpdateStatus({
+      state: 'error',
+      message: error?.message ? `Update failed: ${error.message}` : 'Update failed.',
+      percent: 0,
+    })
+  })
+}
+
+async function restartDesktopAfterBackup(config) {
+  const { configToEnv } = await import('../src/config.js')
+  const { embeddedNodeEnv, resolveStandaloneDir, startCoreServer } = await import('./launchPlan.js')
+
+  const connectionString = await ensureLocalDatabase(config)
+  const envOverrides = configToEnv({ ...config, database: { ...config.database, connectionString } })
+  const standaloneDir = resolveStandaloneDir({
+    resourcesPath: app.isPackaged ? process.resourcesPath : undefined,
+  })
+  if (!standaloneDir) throw new Error('The desktop application build is missing.')
+
+  const started = await startCoreServer({
+    standaloneDir,
+    nodePath: process.execPath,
+    env: embeddedNodeEnv({ ...process.env, ...envOverrides }),
+    onOutput: (line) => console.log(`[core] ${line}`),
+  })
+  if (!started.ok) throw new Error(started.error || 'The local server did not restart.')
+
+  launched.child = started.child
+  launched.baseUrl = started.baseUrl
+  if (config.admin?.email && config.admin?.password) {
+    try {
+      const signedIn = await signInForDesktop(started.baseUrl, config.admin)
+      launched.adminToken = signedIn.token
+      launched.adminUsername = signedIn.username
+    } catch (error) {
+      console.error(`[shell] automatic sign-in failed: ${error?.message || error}`)
+    }
+  }
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    await mainWindow.loadURL(`${started.baseUrl}/admin/tools`)
+  }
+}
+
+async function backupManagedDatabase() {
+  const { readConfig } = await import('../src/config.js')
+  const { stopLocalPostgres } = await import('../src/localPostgres.js')
+  const config = await readConfig({ configDir: configDir() })
+  if (config?.database?.mode !== 'local') {
+    return { ok: true, skipped: true, message: 'External database backup is not managed by the desktop app.' }
+  }
+
+  const settings = config.database.local
+  if (!settings?.dataDir) throw new Error('Managed database settings are incomplete.')
+
+  await stopServer()
+  const postgres = launched.localPostgres
+  launched.localPostgres = null
+  if (postgres) await stopLocalPostgres(postgres)
+
+  const timestamp = new Date().toISOString().replace(/[:.]/g, '-')
+  const backupDir = path.join(configDir(), 'backups', `postgres-${timestamp}`)
+  let copyError = null
+  try {
+    fs.mkdirSync(path.dirname(backupDir), { recursive: true })
+    fs.cpSync(settings.dataDir, backupDir, { recursive: true, dereference: false })
+  } catch (error) {
+    copyError = error
+  }
+
+  await restartDesktopAfterBackup(config)
+  if (copyError) throw new Error(`Database backup failed: ${copyError.message || String(copyError)}`)
+  return { ok: true, skipped: false, path: backupDir }
 }
 
 async function createWindow(baseUrl) {
@@ -460,6 +604,57 @@ function registerSetupIpc() {
     }
   })
 
+  ipcMain.handle('pm:update-status', () => ({ ...updateState }))
+
+  ipcMain.handle('pm:update-check', async (event) => {
+    if (!isTrustedDesktopOrigin(event)) {
+      return { ok: false, ...publishUpdateStatus({ state: 'error', message: 'Blocked origin.' }) }
+    }
+    if (!app.isPackaged) {
+      return { ok: false, ...publishUpdateStatus({ state: 'error', message: 'Updates are unavailable in a development build.' }) }
+    }
+    try {
+      await autoUpdater.checkForUpdates()
+      return { ok: true, ...updateState }
+    } catch (error) {
+      return { ok: false, ...publishUpdateStatus({ state: 'error', message: error?.message || 'Update check failed.' }) }
+    }
+  })
+
+  ipcMain.handle('pm:update-download', async (event) => {
+    if (!isTrustedDesktopOrigin(event)) {
+      return { ok: false, error: 'Blocked origin' }
+    }
+    if (!app.isPackaged) {
+      return { ok: false, error: 'Updates are unavailable in a development build.' }
+    }
+
+    try {
+      publishUpdateStatus({ state: 'backing-up', message: 'Creating a database backup…', percent: 0 })
+      const backup = await backupManagedDatabase()
+      if (backup.skipped) {
+        publishUpdateStatus({ state: 'available', message: 'External database is not backed up by the app. Back it up separately.' })
+      } else {
+        publishUpdateStatus({ state: 'available', message: 'Database backup created. Downloading update…' })
+      }
+      await autoUpdater.downloadUpdate()
+      return { ok: true, ...updateState }
+    } catch (error) {
+      return { ok: false, ...publishUpdateStatus({ state: 'error', message: error?.message || 'Update download failed.' }) }
+    }
+  })
+
+  ipcMain.handle('pm:update-install', (event) => {
+    if (!isTrustedDesktopOrigin(event)) {
+      return { ok: false, error: 'Blocked origin' }
+    }
+    if (updateState.state !== 'downloaded') {
+      return { ok: false, error: 'No downloaded update is ready.' }
+    }
+    autoUpdater.quitAndInstall(false, true)
+    return { ok: true }
+  })
+
   ipcMain.handle('pm:admin-credentials', async (event, updates) => {
     const senderUrl = event.senderFrame?.url || ''
     if (!launched.baseUrl || !senderUrl.startsWith(launched.baseUrl)) {
@@ -538,6 +733,7 @@ if (!app.requestSingleInstanceLock()) {
   })
 
   app.whenReady().then(() => {
+    configureUpdater()
     registerSetupIpc()
     boot().catch((error) => {
       stopWithError('The app could not start', error?.message || String(error))
