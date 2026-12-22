@@ -5,6 +5,7 @@ import Papa from 'papaparse'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import AssistantAvatar from '@/admin-ui/components/AssistantAvatar'
+import PdfPreviewViewer from '@/admin-ui/components/PdfPreviewViewer'
 import { classifyAttachmentTextSource } from '@/lib/fcaAttachments'
 import { getSupplierLogoUrl } from '@/lib/equipmentDirectory'
 import { getPatientFilePreviewKind } from './patientMedia'
@@ -256,6 +257,7 @@ export function  PatientUploadedFilesPanel({
     error,
     onUpload,
     onPreview,
+    onExtractText,
     onDownload,
     onDelete,
 }) {
@@ -487,7 +489,12 @@ export function  PatientUploadedFilesPanel({
                                 <p className="mb-3 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">{preview.error}</p>
                             )}
                             {!preview.loading && preview.kind === 'pdf' && preview.url && (
-                                <iframe src={preview.url} title={preview.file?.file_name || 'PDF preview'} className="h-[75vh] w-full rounded-md border border-gray-200 bg-white" />
+                                <PdfPreviewViewer
+                                    key={preview.file?.id}
+                                    file={preview.file}
+                                    originalUrl={preview.url}
+                                    onExtractText={onExtractText}
+                                />
                             )}
                             {!preview.loading && preview.kind === 'image' && preview.url && (
                                 <div className="relative mx-auto h-[75vh] w-full">
