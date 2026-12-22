@@ -20,6 +20,9 @@ let mainWindow = null
 let setupWindow = null
 let closingSetupForBoot = false
 let shuttingDown = false
+let exportTimer = null
+let exportRunning = false
+let exportState = null
 const updateState = {
   state: 'idle',
   currentVersion: app.getVersion(),
@@ -102,6 +105,154 @@ function publishUpdateStatus(patch) {
     mainWindow.webContents.send('pm:update-status', { ...updateState })
   }
   return { ...updateState }
+}
+
+function normalizeExportSchedule(schedule = {}) {
+  return {
+    enabled: schedule.enabled === true,
+    frequency: schedule.frequency === 'weekly' ? 'weekly' : 'daily',
+    time: /^[0-2][0-9]:[0-5][0-9]$/.test(String(schedule.time || ''))
+      ? String(schedule.time)
+      : '02:00',
+    weeklyDay: Math.min(6, Math.max(0, Number.parseInt(String(schedule.weeklyDay ?? 1), 10) || 0)),
+    destination: String(schedule.destination || '').trim(),
+    retention: [7, 30, 90, 0].includes(Number(schedule.retention))
+      ? Number(schedule.retention)
+      : 30,
+    domain: String(schedule.domain || '').trim().toLowerCase(),
+    lastRunAt: String(schedule.lastRunAt || ''),
+    lastError: String(schedule.lastError || ''),
+  }
+}
+
+function nextExportRun(schedule, from = new Date()) {
+  if (!schedule.enabled) return null
+  const [hour, minute] = String(schedule.time).split(':').map((value) => Number.parseInt(value, 10))
+  const next = new Date(from)
+  next.setSeconds(0, 0)
+  next.setHours(hour, minute, 0, 0)
+
+  if (schedule.frequency === 'weekly') {
+    const difference = (schedule.weeklyDay - next.getDay() + 7) % 7
+    next.setDate(next.getDate() + (difference === 0 && next <= from ? 7 : difference))
+  } else if (next <= from) {
+    next.setDate(next.getDate() + 1)
+  }
+  return next
+}
+
+function isExportDue(schedule, now = new Date()) {
+  if (!schedule.enabled) return false
+  const [hour, minute] = String(schedule.time).split(':').map((value) => Number.parseInt(value, 10))
+  if (schedule.frequency === 'weekly' && now.getDay() !== schedule.weeklyDay) return false
+
+  const due = new Date(now)
+  due.setHours(hour, minute, 0, 0)
+  if (now < due) return false
+
+  const lastRun = schedule.lastRunAt ? new Date(schedule.lastRunAt) : null
+  if (lastRun && !Number.isNaN(lastRun.getTime()) && lastRun >= due) return false
+  return true
+}
+
+async function readExportSchedule() {
+  const { readConfig } = await import('../src/config.js')
+  const config = await readConfig({ configDir: configDir() })
+  return normalizeExportSchedule(config?.exportSchedule || {})
+}
+
+async function writeExportSchedule(schedule) {
+  const { readConfig, writeConfig } = await import('../src/config.js')
+  const config = await readConfig({ configDir: configDir() }) || {}
+  config.exportSchedule = normalizeExportSchedule(schedule)
+  await writeConfig({ configDir: configDir(), config })
+  exportState = config.exportSchedule
+  return config.exportSchedule
+}
+
+function exportFileName(date = new Date()) {
+  const pad = (value) => String(value).padStart(2, '0')
+  return `practice-export-${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}-${pad(date.getHours())}${pad(date.getMinutes())}${pad(date.getSeconds())}.zip`
+}
+
+async function pruneExportFiles(destination, retention) {
+  if (!retention || !destination) return
+  const entries = fs.readdirSync(destination, { withFileTypes: true })
+    .filter((entry) => entry.isFile() && /^practice-export-.*\.zip$/i.test(entry.name))
+    .map((entry) => ({
+      name: entry.name,
+      fullPath: path.join(destination, entry.name),
+      mtime: fs.statSync(path.join(destination, entry.name)).mtimeMs,
+    }))
+    .sort((a, b) => b.mtime - a.mtime)
+
+  for (const oldFile of entries.slice(retention)) {
+    fs.rmSync(oldFile.fullPath, { force: true })
+  }
+}
+
+async function runScheduledExport(options = {}) {
+  if (exportRunning) return { ok: false, error: 'An export is already running.' }
+  exportRunning = true
+  try {
+    const schedule = await readExportSchedule()
+    const destination = String(options.destination || schedule.destination || '').trim()
+    if (!destination) throw new Error('Choose an export destination first.')
+    if (!launched.baseUrl) throw new Error('Practice Manager is not running.')
+
+    const response = await fetch(`${launched.baseUrl}/api/database/export`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        ...(launched.adminToken ? { authorization: `Bearer ${launched.adminToken}` } : {}),
+      },
+      body: JSON.stringify({
+        domain: String(options.domain || schedule.domain || '').trim().toLowerCase(),
+        includeCases: true,
+        includeAppointments: true,
+        includeNotes: true,
+        includeFiles: true,
+        includeTranscripts: true,
+      }),
+    })
+    if (!response.ok) {
+      const body = await response.json().catch(() => ({}))
+      throw new Error(body.error || `Export failed (${response.status})`)
+    }
+
+    fs.mkdirSync(destination, { recursive: true })
+    const buffer = Buffer.from(await response.arrayBuffer())
+    const filePath = path.join(destination, exportFileName())
+    fs.writeFileSync(filePath, buffer, { mode: 0o600 })
+    await pruneExportFiles(destination, schedule.retention)
+
+    const updated = await writeExportSchedule({
+      ...schedule,
+      lastRunAt: new Date().toISOString(),
+      lastError: '',
+    })
+    return { ok: true, filePath, schedule: updated }
+  } catch (error) {
+    const schedule = await readExportSchedule().catch(() => null)
+    if (schedule) {
+      await writeExportSchedule({ ...schedule, lastError: error?.message || 'Export failed.' })
+    }
+    return { ok: false, error: error?.message || 'Export failed.' }
+  } finally {
+    exportRunning = false
+  }
+}
+
+async function configureExportScheduler() {
+  exportState = await readExportSchedule().catch(() => normalizeExportSchedule())
+  if (exportTimer) clearInterval(exportTimer)
+  exportTimer = setInterval(async () => {
+    const schedule = await readExportSchedule().catch(() => normalizeExportSchedule())
+    if (!schedule.enabled) return
+    if (isExportDue(schedule, new Date())) {
+      await runScheduledExport({ destination: schedule.destination, domain: schedule.domain })
+    }
+  }, 60 * 1000)
 }
 
 function isTrustedDesktopOrigin(event) {
@@ -595,6 +746,61 @@ async function handleAdvancedSetup(payload) {
 function registerSetupIpc() {
   ipcMain.handle('pm:info', () => ({ baseUrl: launched.baseUrl, version: app.getVersion() }))
 
+  ipcMain.handle('pm:export-choose-folder', async (event) => {
+    if (!isTrustedDesktopOrigin(event)) return { ok: false, error: 'Blocked origin' }
+    const result = await dialog.showOpenDialog(mainWindow, {
+      title: 'Choose Patient Export Folder',
+      properties: ['openDirectory', 'createDirectory'],
+    })
+    if (result.canceled || !result.filePaths?.[0]) return { ok: false, canceled: true }
+    return { ok: true, folder: result.filePaths[0] }
+  })
+
+  ipcMain.handle('pm:export-get-schedule', async (event) => {
+    if (!isTrustedDesktopOrigin(event)) return { ok: false, error: 'Blocked origin' }
+    const schedule = await readExportSchedule()
+    return { ok: true, schedule, nextRunAt: nextExportRun(schedule)?.toISOString() || null }
+  })
+
+  ipcMain.handle('pm:export-save-schedule', async (event, schedule) => {
+    if (!isTrustedDesktopOrigin(event)) return { ok: false, error: 'Blocked origin' }
+    const saved = await writeExportSchedule(schedule)
+    return { ok: true, schedule: saved, nextRunAt: nextExportRun(saved)?.toISOString() || null }
+  })
+
+  ipcMain.handle('pm:export-run-now', async (event, options) => {
+    if (!isTrustedDesktopOrigin(event)) return { ok: false, error: 'Blocked origin' }
+    return runScheduledExport(options)
+  })
+
+  ipcMain.handle('pm:export-save-file', async (event, options) => {
+    if (!isTrustedDesktopOrigin(event)) return { ok: false, error: 'Blocked origin' }
+    try {
+      let fileName = String(options?.fileName || exportFileName()).replace(/[^A-Za-z0-9._-]+/g, '-')
+      let destination = String(options?.destination || '').trim()
+      if (!destination) {
+        const schedule = await readExportSchedule()
+        destination = schedule.destination
+      }
+      if (!destination) {
+        const result = await dialog.showSaveDialog(mainWindow, {
+          title: 'Save Patient Export',
+          defaultPath: fileName,
+          filters: [{ name: 'ZIP Archive', extensions: ['zip'] }],
+        })
+        if (result.canceled || !result.filePath) return { ok: false, canceled: true }
+        destination = path.dirname(result.filePath)
+        fileName = path.basename(result.filePath)
+      }
+      fs.mkdirSync(destination, { recursive: true })
+      const filePath = path.join(destination, fileName)
+      fs.writeFileSync(filePath, Buffer.from(String(options?.base64 || ''), 'base64'), { mode: 0o600 })
+      return { ok: true, filePath }
+    } catch (error) {
+      return { ok: false, error: error?.message || 'Unable to save export.' }
+    }
+  })
+
   ipcMain.on('pm:info-sync', (event) => {
     event.returnValue = {
       baseUrl: launched.baseUrl || '',
@@ -735,6 +941,7 @@ if (!app.requestSingleInstanceLock()) {
   app.whenReady().then(() => {
     configureUpdater()
     registerSetupIpc()
+    configureExportScheduler()
     boot().catch((error) => {
       stopWithError('The app could not start', error?.message || String(error))
     })

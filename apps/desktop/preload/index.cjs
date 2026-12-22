@@ -32,6 +32,11 @@ contextBridge.exposeInMainWorld('practiceManager', {
   checkForUpdate: () => ipcRenderer.invoke('pm:update-check'),
   downloadUpdate: () => ipcRenderer.invoke('pm:update-download'),
   installUpdate: () => ipcRenderer.invoke('pm:update-install'),
+  exportChooseFolder: () => ipcRenderer.invoke('pm:export-choose-folder'),
+  exportGetSchedule: () => ipcRenderer.invoke('pm:export-get-schedule'),
+  exportSaveSchedule: (schedule) => ipcRenderer.invoke('pm:export-save-schedule', schedule),
+  exportRunNow: (options) => ipcRenderer.invoke('pm:export-run-now', options),
+  exportSaveFile: (options) => ipcRenderer.invoke('pm:export-save-file', options),
   onUpdateStatus: (callback) => {
     if (typeof callback !== 'function') return () => {}
     const listener = (_event, status) => callback(status)

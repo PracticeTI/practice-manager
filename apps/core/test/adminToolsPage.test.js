@@ -200,8 +200,8 @@ test('Setup and Import / Export are compact utility cards in the second row', ()
     assert.equal(setup.action, 'openSetup')
     assert.equal(setup.actionHref, null)
     assert.equal(importExport.size, 'compact')
-    assert.equal(importExport.actionHref, null)
-    assert.equal(importExport.actionDisabled, true)
+    assert.equal(importExport.actionHref, '/admin/tools/import-export')
+    assert.equal(importExport.actionDisabled, false)
 })
 
 test('the Update card is enabled only for the desktop shell', () => {
