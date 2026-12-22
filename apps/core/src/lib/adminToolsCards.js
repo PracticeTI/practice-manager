@@ -165,9 +165,9 @@ export function buildAdminToolsCards({
             description: 'Move practice data in and out of the system.',
             recentLabel: '',
             emptyLabel: '',
-            actionHref: null,
-            actionLabel: 'Coming soon',
-            actionDisabled: true,
+            actionHref: '/admin/tools/import-export',
+            actionLabel: 'Open',
+            actionDisabled: false,
             items: [],
         },
         setup: {
