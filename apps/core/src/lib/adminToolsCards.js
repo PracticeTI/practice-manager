@@ -98,6 +98,7 @@ export function buildAdminToolsCards({
     recentAuditActivities = [],
     recyclingEnabled = false,
     desktopEnabled = false,
+    currentVersion = '',
     desktopVersion = '',
     updateActionLabel = 'Check',
     updateDescription = '',
@@ -106,6 +107,15 @@ export function buildAdminToolsCards({
     const contentItems = Array.isArray(recentContentUpdates) ? recentContentUpdates : []
     const recyclingItems = Array.isArray(recentRecyclingItems) ? recentRecyclingItems : []
     const activityItems = Array.isArray(recentAuditActivities) ? recentAuditActivities : []
+    const resolvedCurrentVersion = String(currentVersion || desktopVersion || '').trim()
+    const resolvedUpdateDescription = String(updateDescription || '').trim()
+    const updateCardDescription = resolvedUpdateDescription
+        ? (resolvedCurrentVersion
+            ? `Current version ${resolvedCurrentVersion}. ${resolvedUpdateDescription}`
+            : resolvedUpdateDescription)
+        : (resolvedCurrentVersion
+            ? `Current version ${resolvedCurrentVersion}. Check for app and database migrations.`
+            : 'Check for desktop app updates and database migrations.')
 
     const cardsByKey = {
         content: {
@@ -188,9 +198,7 @@ export function buildAdminToolsCards({
             enabled: desktopEnabled === true,
             size: 'compact',
             title: 'Update',
-            description: updateDescription || (desktopVersion
-                ? `Desktop version ${desktopVersion}. Check for app and database migrations.`
-                : 'Check for desktop app updates and database migrations.'),
+            description: updateCardDescription,
             recentLabel: '',
             emptyLabel: '',
             actionHref: null,

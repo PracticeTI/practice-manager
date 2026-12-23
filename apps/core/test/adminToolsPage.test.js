@@ -218,6 +218,7 @@ test('the Update card is enabled only for the desktop shell', () => {
     assert.equal(desktop.size, 'compact')
     assert.equal(desktop.action, 'openUpdate')
     assert.equal(desktop.actionLabel, 'Download')
+    assert.match(desktop.description, /1\.3\.0/)
     assert.match(desktop.description, /1.4\.0/)
     assert.ok(TOOL_CARD_ICONS.update)
     assert.ok(TOOL_CARD_ACCENTS.update)
