@@ -17,6 +17,7 @@ import {
     buildPatientTaskGroups,
     buildPatientTaskHref,
     buildPracticeSetupGroup,
+    SOLO_BACKUP_SETUP_TASK_KEY,
     flattenPatientTaskItems,
     isContactEnquiryGroup,
     isPracticeSetupGroup,
@@ -286,6 +287,44 @@ test('first-run setup is represented as practice tasks instead of patient work',
     assert.equal(buildPracticeSetupGroup({
         databaseConfigured: true,
         aiProviderConfigured: true,
+    }), null)
+})
+
+test('Solo backup setup appears two days after install and changes weekly', () => {
+    const installedAt = '2026-11-01T00:00:00.000Z'
+    const before = buildPracticeSetupGroup({
+        soloBackupConfigured: false,
+        soloInstalledAt: installedAt,
+        now: new Date('2026-11-02T23:59:59.000Z'),
+    })
+    assert.equal(before, null)
+
+    const firstWeek = buildPracticeSetupGroup({
+        soloBackupConfigured: false,
+        soloInstalledAt: installedAt,
+        now: new Date('2026-11-03T12:00:00.000Z'),
+    })
+    const backupTask = firstWeek.items.find((item) => item.key === SOLO_BACKUP_SETUP_TASK_KEY)
+    assert.ok(backupTask)
+    assert.equal(backupTask.href, '/admin/tools/import-export')
+    assert.match(backupTask.detail, /Solo backups/)
+
+    const secondWeek = buildPracticeSetupGroup({
+        soloBackupConfigured: false,
+        soloInstalledAt: installedAt,
+        now: new Date('2026-11-10T12:00:00.000Z'),
+    })
+    const secondTask = secondWeek.items.find((item) => item.key === SOLO_BACKUP_SETUP_TASK_KEY)
+    assert.notEqual(
+        `${backupTask.recordIds.join(',')}|${backupTask.oldestCreatedAt}`,
+        `${secondTask.recordIds.join(',')}|${secondTask.oldestCreatedAt}`,
+        'a recurring weekly fingerprint re-opens the reminder after a dismissal',
+    )
+
+    assert.equal(buildPracticeSetupGroup({
+        soloBackupConfigured: true,
+        soloInstalledAt: installedAt,
+        now: new Date('2026-11-10T12:00:00.000Z'),
     }), null)
 })
 

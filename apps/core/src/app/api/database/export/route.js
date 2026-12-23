@@ -1,8 +1,9 @@
 import { NextResponse } from 'next/server'
 import { detectDatabaseType, getDatabaseConnection } from '@/lib/database'
 import { resolveAdminDomainScope } from '@/lib/adminDomainScope'
-import { buildPatientExportZip } from '@/lib/patientExport'
+import { buildPatientExportZip, getRecordModificationFingerprint } from '@/lib/patientExport'
 import { activityActorFromAdminUser, recordActivity } from '@/lib/activities'
+import { isSoloEdition } from '@/lib/edition'
 
 export const runtime = 'nodejs'
 
@@ -24,8 +25,24 @@ export async function POST(request) {
         }
 
         connection = await getDatabaseConnection()
+        if (payload?.backup === true && isSoloEdition()) {
+            const recordFingerprint = await getRecordModificationFingerprint(connection, context.domain)
+            if (payload?.previousBackupFingerprint &&
+                payload.previousBackupFingerprint === recordFingerprint) {
+                return NextResponse.json({
+                    success: true,
+                    skipped: true,
+                    reason: 'no-record-modifications',
+                    fingerprint: recordFingerprint,
+                })
+            }
+        }
         const { zipBuffer, manifest } = await buildPatientExportZip(connection, {
             domain: context.domain,
+            backup: payload?.backup === true,
+            recordFingerprint: payload?.backup === true
+                ? await getRecordModificationFingerprint(connection, context.domain)
+                : null,
             patientIds: payload?.patientIds,
             includeCases: payload?.includeCases,
             includeAppointments: payload?.includeAppointments,
@@ -55,6 +72,7 @@ export async function POST(request) {
                 'content-disposition': `attachment; filename="${fileName}"`,
                 'cache-control': 'no-store',
                 'content-length': String(zipBuffer.length),
+                ...(manifest.recordFingerprint ? { 'x-record-fingerprint': manifest.recordFingerprint } : {}),
             },
         })
     } catch (error) {

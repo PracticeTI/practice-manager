@@ -154,7 +154,9 @@ export default function ImportExportAdminPage() {
             domain: activeDomain,
         })
         setMessage(result?.ok
-            ? `Automatic export saved: ${result.filePath}`
+            ? result.skipped
+                ? 'No records have changed since the last backup; no new backup was created.'
+                : `Automatic export saved: ${result.filePath}`
             : result?.error || 'Export failed.')
     }
 
@@ -263,7 +265,7 @@ export default function ImportExportAdminPage() {
                             <div>
                                 <h2 className="text-lg font-semibold text-slate-900">Solo automatic export</h2>
                                 <p className="mt-1 text-sm text-slate-600">
-                                    Save patient-focused export packages to this Mac or PC automatically.
+                                    Save export packages to this computer automatically.
                                 </p>
                             </div>
                             <label className="flex items-center gap-2 text-sm font-medium text-slate-700">
@@ -344,6 +346,7 @@ export default function ImportExportAdminPage() {
                         <div className="mt-4 grid gap-2 text-xs text-slate-500 sm:grid-cols-3">
                             <span>Next: {nextRunAt ? new Date(nextRunAt).toLocaleString() : 'Not scheduled'}</span>
                             <span>Last run: {desktopSchedule.lastRunAt ? new Date(desktopSchedule.lastRunAt).toLocaleString() : 'Never'}</span>
+                            <span>Last backup: {desktopSchedule.lastBackupAt ? new Date(desktopSchedule.lastBackupAt).toLocaleString() : 'Never'}</span>
                             <span>Last error: {desktopSchedule.lastError || 'None'}</span>
                         </div>
                     </section>
