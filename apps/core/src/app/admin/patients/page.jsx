@@ -2430,6 +2430,7 @@ function PatientModal({
                             <ClinicalProfileSection
                                 entries={draft.clinicalProfile}
                                 onChange={onChangeClinicalProfile}
+                                fundingSource={reportingFunder}
                                 patientFiles={patientFiles}
                                 patientFilesLoading={patientFilesLoading}
                                 onLoadPatientFileObjectives={onLoadPatientFileObjectives}

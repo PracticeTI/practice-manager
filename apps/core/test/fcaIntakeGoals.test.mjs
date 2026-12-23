@@ -81,6 +81,23 @@ test('prefers reviewed NDIS objectives from the clinical profile', () => {
     ])
 })
 
+test('includes generic goals stored in the clinical profile', () => {
+    const patient = {
+        metadata: {
+            clinicalProfile: [
+                { label: 'Goal', value: 'A reviewed goal' },
+                { label: 'Goal', value: 'Another reviewed goal' },
+            ],
+            sploseAnswers: { ndis_goals: 'An older intake goal' },
+        },
+    }
+
+    assert.deepEqual(extractIntakeGoals(patient), [
+        'A reviewed goal',
+        'Another reviewed goal',
+    ])
+})
+
 test('maps clinical profile diagnoses and objectives to FCA source fields', () => {
     const rows = buildParticipantSources({
         metadata: {

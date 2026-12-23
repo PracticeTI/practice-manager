@@ -6,7 +6,7 @@
 # installed, so a scheduler container stays small and every `npm run jobs:once` exits as
 # soon as the queues are drained.
 
-FROM node:24-alpine
+FROM node:26-alpine
 WORKDIR /app
 
 # The workspace root owns the lockfile. Selecting the jobs workspace keeps the image to
