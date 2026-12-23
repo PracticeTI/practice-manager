@@ -6,7 +6,7 @@
   "license": "AGPL-3.0-only",
   "description": "Worker, queue and health service for deployments that run the core app without inline workers.",
   "engines": {
-    "node": ">=22.13.0 <23 || >=24"
+    "node": ">=26"
   },
   "scripts": {
     "dev": "next dev -p 3003",

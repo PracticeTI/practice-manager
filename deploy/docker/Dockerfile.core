@@ -5,7 +5,7 @@
 # workspace. Worker cycles ship inside this image because a single-install deployment runs
 # them in-process (INLINE_WORKERS=true) instead of deploying apps/runtime.
 
-FROM node:24-alpine AS deps
+FROM node:26-alpine AS deps
 WORKDIR /app
 
 # Only the manifests are needed to resolve the workspace tree.
@@ -14,7 +14,7 @@ COPY apps/core/package.json apps/core/package.json
 COPY packages/jobs/package.json packages/jobs/package.json
 RUN npm ci
 
-FROM node:24-alpine AS build
+FROM node:26-alpine AS build
 WORKDIR /app
 
 COPY --from=deps /app/node_modules ./node_modules
@@ -33,7 +33,7 @@ RUN cp -r apps/core/.next/static apps/core/.next/standalone/apps/core/.next/stat
  && cp -r apps/core/public apps/core/.next/standalone/apps/core/public \
  && cp -r apps/core/content apps/core/.next/standalone/apps/core/content
 
-FROM node:24-alpine AS runtime
+FROM node:26-alpine AS runtime
 WORKDIR /app
 
 ENV NODE_ENV=production \

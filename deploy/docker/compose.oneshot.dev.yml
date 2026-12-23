@@ -1,6 +1,6 @@
 # One-shot worker stack for development. Standalone: never combine it with compose.yml.
 #
-# A cycle runs in node:24-alpine against the dev server and PostgreSQL on this machine,
+# A cycle runs in node:26-alpine against the dev server and PostgreSQL on this machine,
 # with the repository bind-mounted at /workspace. `scheduler` repeats the same cycle in a
 # loop, so the command, environment and mounts below stay the only definition of a cycle.
 #
@@ -30,7 +30,7 @@ x-worker-env: &worker-env
   PM_ONESHOT_INSTALL: "1"
 
 x-worker: &worker
-  image: node:24-alpine
+  image: node:26-alpine
   working_dir: /workspace
   env_file:
     # Optional: supplies the AI keys and secrets a cycle may need.
