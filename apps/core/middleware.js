@@ -16,6 +16,7 @@ import {
 } from './src/lib/adminDomainOverride.js'
 import { PUBLIC_SURFACE_PATHNAME_HEADER } from './src/lib/publicSurface.js'
 import {
+  getPrivateHostRouteAliases,
   getPrivateRootRedirectDomains,
   getPrivateSharedRootDomains,
 } from './src/lib/domainExtension.js'
@@ -33,6 +34,22 @@ const EXACT_ROUTE_PASSTHROUGH_DOMAINS = new Set(
 )
 const EXCLUDED_PATH_PREFIXES = ['/api', '/_next']
 const HOST_PREFIX_REWRITE_EXCLUDED_PATH_PREFIXES = ['/admin', '/login']
+const HOST_ROUTE_ALIASES = getPrivateHostRouteAliases()
+
+function resolveHostRouteAlias(hostMode, pathname) {
+  if (!hostMode) return null
+  return HOST_ROUTE_ALIASES[hostMode]?.[pathname] || null
+}
+
+function rewriteHostVisiblePath(request, hostMode, pathname) {
+  const alias = resolveHostRouteAlias(hostMode, pathname)
+  if (!alias) return null
+  const rewrittenUrl = request.nextUrl.clone()
+  rewrittenUrl.pathname = alias
+  const requestHeaders = buildSurfaceHeaders(request, pathname)
+  requestHeaders.set(DOMAIN_MODE_OVERRIDE_HEADER, hostMode)
+  return NextResponse.rewrite(rewrittenUrl, { request: { headers: requestHeaders } })
+}
 
 function shouldBypassPath(pathname) {
   if (!pathname) return false
@@ -168,6 +185,18 @@ export async function middleware(request) {
     }
 
     const hostMode = detectDomainFromHostname(hostname)
+    if (hostMode === 'practice-manager' && pathname === '/product') {
+      const redirectUrl = request.nextUrl.clone()
+      redirectUrl.pathname = '/getting-started'
+      return NextResponse.redirect(redirectUrl)
+    }
+    if (hostMode === 'practice-manager' && pathname.startsWith('/product/')) {
+      const redirectUrl = request.nextUrl.clone()
+      redirectUrl.pathname = pathname.slice('/product'.length)
+      return NextResponse.redirect(redirectUrl)
+    }
+    const hostRouteResponse = rewriteHostVisiblePath(request, hostMode, pathname)
+    if (hostRouteResponse) return hostRouteResponse
     if (!hostMode || !EXACT_ROUTE_PASSTHROUGH_DOMAINS.has(hostMode) || shouldBypassHostPrefixRewrite(pathname)) {
       return NextResponse.next({ request: { headers: buildSurfaceHeaders(request, pathname) } })
     }
@@ -203,7 +232,9 @@ export async function middleware(request) {
     return NextResponse.next({ request: { headers: buildSurfaceHeaders(request, pathname) } })
   }
 
-  const rewrittenPathname = isRootModePath ? '/' : `/${restSegments.join('/')}`
+  const publicRestPathname = restSegments.length ? `/${restSegments.join('/')}` : '/'
+  const aliasedRestPathname = resolveHostRouteAlias(pathMode, publicRestPathname)
+  const rewrittenPathname = isRootModePath ? '/' : (aliasedRestPathname || publicRestPathname)
   const rewrittenUrl = request.nextUrl.clone()
   rewrittenUrl.pathname = rewrittenPathname
 
