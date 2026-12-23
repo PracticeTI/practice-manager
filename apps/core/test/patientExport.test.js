@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import JSZip from 'jszip'
-import { buildPatientExportZip, rowsToCsv } from '../src/lib/patientExport.js'
+import { buildPatientExportZip, getRecordModificationFingerprint, rowsToCsv } from '../src/lib/patientExport.js'
 
 test('rowsToCsv escapes values and spreadsheet formulas', () => {
     const csv = rowsToCsv([
@@ -54,4 +54,31 @@ test('buildPatientExportZip creates the manifest and patient CSV', async () => {
     assert.ok(await zip.file('patients.csv').async('string'))
     const manifest = JSON.parse(await zip.file('manifest.json').async('string'))
     assert.equal(manifest.domain, 'southeastot')
+})
+
+test('getRecordModificationFingerprint changes when record counts or timestamps change', async () => {
+    let count = 1
+    let updatedAt = '2026-12-23T00:00:00.000Z'
+    const mockConnection = {
+        async query(sql) {
+            if (sql.includes('to_regclass')) {
+                return { rows: [{ table_name: 'table' }] }
+            }
+            if (sql.includes('information_schema.columns')) {
+                return { rows: [{ column_name: 'domain' }, { column_name: 'updated_at' }] }
+            }
+            if (sql.includes('COUNT(*)')) {
+                return { rows: [{ count, updated_at: updatedAt }] }
+            }
+            return { rows: [] }
+        },
+    }
+
+    const first = await getRecordModificationFingerprint(mockConnection, 'southeastot')
+    count = 2
+    updatedAt = '2026-12-24T00:00:00.000Z'
+    const second = await getRecordModificationFingerprint(mockConnection, 'southeastot')
+
+    assert.notEqual(first, second)
+    assert.match(first, /^[a-f0-9]{64}$/)
 })

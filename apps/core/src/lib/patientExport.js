@@ -1,6 +1,62 @@
 import JSZip from 'jszip'
+import crypto from 'node:crypto'
 
 export const PATIENT_EXPORT_FORMAT_VERSION = 1
+
+const PATIENT_RECORD_TABLES = [
+    'patients',
+    'patient_cases',
+    'appointments',
+    'notes',
+    'patient_files',
+    'patient_transcriptions',
+    'patient_recordings',
+]
+
+export async function getRecordModificationFingerprint(connection, domain) {
+    const normalizedDomain = String(domain || '').trim().toLowerCase()
+    if (!normalizedDomain) throw new Error('domain is required')
+
+    const state = []
+    for (const tableName of PATIENT_RECORD_TABLES) {
+        if (!await tableExists(connection, tableName)) continue
+
+        const columns = await connection.query(
+            `SELECT column_name FROM information_schema.columns
+             WHERE table_schema = 'public' AND table_name = $1`,
+            [tableName]
+        )
+        const names = new Set((columns?.rows || []).map((row) => String(row.column_name)))
+        if (!names.has('domain')) continue
+
+        const timestampColumns = ['updated_at', 'created_at']
+            .filter((column) => names.has(column))
+        const selectColumns = ['COUNT(*)::int AS count']
+        for (const column of timestampColumns) {
+            selectColumns.push(`MAX(${column}) AS ${column}`)
+        }
+        const countResult = await connection.query(
+            `SELECT ${selectColumns.join(', ')} FROM ${tableName} WHERE domain = $1`,
+            [normalizedDomain]
+        )
+        const row = countResult?.rows?.[0] || {}
+        const timestampValues = timestampColumns
+            .map((column) => row[column])
+            .filter(Boolean)
+            .map((value) => new Date(value))
+            .filter((value) => !Number.isNaN(value.getTime()))
+        const latestTimestamp = timestampValues.length > 0
+            ? new Date(Math.max(...timestampValues.map((value) => value.getTime())))
+            : null
+        state.push({
+            table: tableName,
+            count: Number(row.count) || 0,
+            modifiedAt: latestTimestamp ? latestTimestamp.toISOString() : null,
+        })
+    }
+
+    return crypto.createHash('sha256').update(JSON.stringify(state)).digest('hex')
+}
 
 export function escapeCsvFormula(value) {
     if (typeof value === 'string') {
@@ -182,6 +238,8 @@ export async function buildPatientExportZip(connection, rawOptions = {}) {
         domain,
         options,
         counts,
+        backup: rawOptions.backup === true,
+        recordFingerprint: rawOptions.recordFingerprint || null,
     }
     zip.file('manifest.json', `${JSON.stringify(manifest, null, 2)}\n`)
 

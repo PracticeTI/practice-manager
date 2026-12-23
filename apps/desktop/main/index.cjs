@@ -121,6 +121,9 @@ function normalizeExportSchedule(schedule = {}) {
       : 30,
     domain: String(schedule.domain || '').trim().toLowerCase(),
     lastRunAt: String(schedule.lastRunAt || ''),
+    lastCheckedAt: String(schedule.lastCheckedAt || ''),
+    lastBackupAt: String(schedule.lastBackupAt || ''),
+    lastBackupFingerprint: String(schedule.lastBackupFingerprint || ''),
     lastError: String(schedule.lastError || ''),
   }
 }
@@ -150,7 +153,8 @@ function isExportDue(schedule, now = new Date()) {
   due.setHours(hour, minute, 0, 0)
   if (now < due) return false
 
-  const lastRun = schedule.lastRunAt ? new Date(schedule.lastRunAt) : null
+  const lastCheck = schedule.lastCheckedAt || schedule.lastRunAt
+  const lastRun = lastCheck ? new Date(lastCheck) : null
   if (lastRun && !Number.isNaN(lastRun.getTime()) && lastRun >= due) return false
   return true
 }
@@ -208,6 +212,8 @@ async function runScheduledExport(options = {}) {
       },
       body: JSON.stringify({
         domain: String(options.domain || schedule.domain || '').trim().toLowerCase(),
+        backup: true,
+        previousBackupFingerprint: schedule.lastBackupFingerprint || null,
         includeCases: true,
         includeAppointments: true,
         includeNotes: true,
@@ -219,6 +225,18 @@ async function runScheduledExport(options = {}) {
       const body = await response.json().catch(() => ({}))
       throw new Error(body.error || `Export failed (${response.status})`)
     }
+    if ((response.headers.get('content-type') || '').includes('application/json')) {
+      const body = await response.json()
+      if (body.skipped) {
+        const updated = await writeExportSchedule({
+          ...schedule,
+          lastCheckedAt: new Date().toISOString(),
+          lastBackupFingerprint: body.fingerprint || schedule.lastBackupFingerprint,
+          lastError: '',
+        })
+        return { ok: true, skipped: true, schedule: updated }
+      }
+    }
 
     fs.mkdirSync(destination, { recursive: true })
     const buffer = Buffer.from(await response.arrayBuffer())
@@ -226,9 +244,13 @@ async function runScheduledExport(options = {}) {
     fs.writeFileSync(filePath, buffer, { mode: 0o600 })
     await pruneExportFiles(destination, schedule.retention)
 
+    const backupFingerprint = response.headers.get('x-record-fingerprint') || ''
     const updated = await writeExportSchedule({
       ...schedule,
       lastRunAt: new Date().toISOString(),
+      lastCheckedAt: new Date().toISOString(),
+      lastBackupAt: new Date().toISOString(),
+      lastBackupFingerprint: backupFingerprint || schedule.lastBackupFingerprint,
       lastError: '',
     })
     return { ok: true, filePath, schedule: updated }
