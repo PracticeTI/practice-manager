@@ -76,9 +76,15 @@ function authHeader(token) {
  * Read the practice-wide queue. Returns the parsed payload, or an error message —
  * `enabled: false` is a valid answer (the domain has Tasks off), not a failure.
  */
-async function fetchTasks(domainKey) {
+async function fetchTasks(domainKey, soloBackup = {}) {
     const token = window.localStorage.getItem('adminToken')
     const query = new URLSearchParams({ domain: domainKey })
+    if (soloBackup?.enabled !== undefined) {
+        query.set('soloBackupEnabled', soloBackup.enabled ? 'true' : 'false')
+    }
+    if (soloBackup?.installedAt) {
+        query.set('soloInstalledAt', soloBackup.installedAt)
+    }
 
     try {
         const response = await fetch(`/api/admin/tasks?${query.toString()}`, {
@@ -121,6 +127,7 @@ export default function TasksAdminPage() {
     const [error, setError] = useState('')
     const [reloading, setReloading] = useState(false)
     const [refreshTicker, setRefreshTicker] = useState(() => Date.now())
+    const [soloBackupState, setSoloBackupState] = useState({})
 
     useEffect(() => {
         const intervalId = window.setInterval(() => setRefreshTicker(Date.now()), 60 * 1000)
@@ -130,8 +137,8 @@ export default function TasksAdminPage() {
     useEffect(() => {
         let cancelled = false
 
-        async function loadTasks(domainKey) {
-            const result = await fetchTasks(domainKey)
+        async function loadTasks(domainKey, soloBackup) {
+            const result = await fetchTasks(domainKey, soloBackup)
             if (cancelled) return
 
             if (result.error) {
@@ -175,6 +182,17 @@ export default function TasksAdminPage() {
                 const domainKey = String(user?.domain || '').trim().toLowerCase() || mode
 
                 setActiveDomain(domainKey)
+                let soloBackup = {}
+                if (window.practiceManager?.exportGetSchedule) {
+                    const scheduleResult = await window.practiceManager.exportGetSchedule()
+                    if (scheduleResult?.ok) {
+                        soloBackup = {
+                            enabled: scheduleResult.schedule?.enabled === true,
+                            installedAt: scheduleResult.schedule?.installedAt || '',
+                        }
+                        setSoloBackupState(soloBackup)
+                    }
+                }
 
                 const settingsResponse = await fetch('/api/settings/domains', {
                     headers: authHeader(token),
@@ -193,7 +211,7 @@ export default function TasksAdminPage() {
                 }
 
                 setIsAuthenticated(true)
-                await loadTasks(domainKey)
+                await loadTasks(domainKey, soloBackup)
             } catch {
                 if (!cancelled) router.replace('/admin')
             } finally {
@@ -213,7 +231,7 @@ export default function TasksAdminPage() {
      * back from one request rather than being patched here and drifting.
      */
     const reloadTasks = async () => {
-        const result = await fetchTasks(activeDomain)
+        const result = await fetchTasks(activeDomain, soloBackupState)
 
         if (result.error) {
             setError(result.error)
@@ -251,7 +269,12 @@ export default function TasksAdminPage() {
             const response = await fetch(`/api/admin/tasks?${query.toString()}`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json', ...(authHeader(token) || {}) },
-                body: JSON.stringify({ action, itemKey }),
+                body: JSON.stringify({
+                    action,
+                    itemKey,
+                    soloBackupEnabled: soloBackupState.enabled,
+                    soloInstalledAt: soloBackupState.installedAt,
+                }),
             })
             const data = await response.json().catch(() => ({}))
 

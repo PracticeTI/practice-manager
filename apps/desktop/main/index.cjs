@@ -121,6 +121,7 @@ function normalizeExportSchedule(schedule = {}) {
       : 30,
     domain: String(schedule.domain || '').trim().toLowerCase(),
     lastRunAt: String(schedule.lastRunAt || ''),
+    installedAt: String(schedule.installedAt || ''),
     lastCheckedAt: String(schedule.lastCheckedAt || ''),
     lastBackupAt: String(schedule.lastBackupAt || ''),
     lastBackupFingerprint: String(schedule.lastBackupFingerprint || ''),
@@ -162,13 +163,19 @@ function isExportDue(schedule, now = new Date()) {
 async function readExportSchedule() {
   const { readConfig } = await import('../src/config.js')
   const config = await readConfig({ configDir: configDir() })
-  return normalizeExportSchedule(config?.exportSchedule || {})
+  return normalizeExportSchedule({
+    ...(config?.exportSchedule || {}),
+    installedAt: String(config?.createdAt || config?.exportSchedule?.installedAt || ''),
+  })
 }
 
 async function writeExportSchedule(schedule) {
   const { readConfig, writeConfig } = await import('../src/config.js')
   const config = await readConfig({ configDir: configDir() }) || {}
-  config.exportSchedule = normalizeExportSchedule(schedule)
+  config.exportSchedule = normalizeExportSchedule({
+    ...schedule,
+    installedAt: String(schedule.installedAt || config.createdAt || ''),
+  })
   await writeConfig({ configDir: configDir(), config })
   exportState = config.exportSchedule
   return config.exportSchedule
