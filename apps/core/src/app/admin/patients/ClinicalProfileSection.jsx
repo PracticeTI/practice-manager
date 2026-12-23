@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react'
 import { ChevronDown, FileText, FileUp, Loader2, Plus, Trash2 } from 'lucide-react'
+import AssistantAvatar from '@/admin-ui/components/AssistantAvatar'
 import { resolveObjectiveTypeLabel } from './clinicalProfile'
 
 const CLINICAL_PROFILE_TYPES = [
@@ -33,6 +34,7 @@ function describeFile(file) {
 }
 
 export default function ClinicalProfileSection({
+    domainKey,
     entries,
     onChange,
     fundingSource,
@@ -216,7 +218,14 @@ export default function ClinicalProfileSection({
                                 >
                                     <FileUp className="mt-0.5 h-3.5 w-3.5 shrink-0 text-gray-400" aria-hidden="true" />
                                     <span>
-                                        Add from file
+                                        <span className="inline-flex items-center gap-1">
+                                            <AssistantAvatar
+                                                domainKey={domainKey}
+                                                iconClassName="h-3.5 w-3.5"
+                                                imageClassName="h-3.5 w-3.5"
+                                            />
+                                            <span>Add from file</span>
+                                        </span>
                                         <span className="mt-0.5 block text-[10px] font-normal text-gray-500">
                                             Pull {goalTerms} from a patient file
                                         </span>
