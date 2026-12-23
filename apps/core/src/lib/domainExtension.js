@@ -27,6 +27,7 @@
  * @property {boolean} [thumbnailBackedOg] - Use the thumbnail-backed OG renderer.
  * @property {boolean} [exactRoute] - Host requests rewrite to `/<key>` instead of keeping the path.
  * @property {boolean} [sharedRoot] - Host is a shared root domain, so paths are never prefixed.
+ * @property {Record<string, string>} [hostRouteAliases] - Host-visible routes mapped to internal app routes.
  * @property {boolean} [devOrigin] - Include in `allowedDevOrigins`.
  * @property {object} [brandingIcons] - Brand icon set (see lib/brandingIcons.js).
  * @property {object} [seoPreset] - Domain SEO defaults (see lib/domainSettings.js).
@@ -102,6 +103,28 @@ export function getPrivateHostLabelHints() {
     }
   }
   return hints
+}
+
+/** Host-visible route aliases for a private domain, keyed by domain mode. */
+export function getPrivateHostRouteAliases() {
+  const aliases = {}
+  for (const domain of DOMAINS) {
+    const mode = normalize(domain.key)
+    if (!mode || !domain.hostRouteAliases) continue
+    aliases[mode] = {}
+    for (const [publicPath, internalPath] of Object.entries(domain.hostRouteAliases)) {
+      const publicRoute = normalizeRoutePath(publicPath)
+      const internalRoute = normalizeRoutePath(internalPath)
+      if (publicRoute && internalRoute) aliases[mode][publicRoute] = internalRoute
+    }
+  }
+  return aliases
+}
+
+function normalizeRoutePath(value) {
+  const route = String(value || '').trim()
+  if (!route.startsWith('/') || route.startsWith('//')) return ''
+  return route.length > 1 ? route.replace(/\/+$/, '') : '/'
 }
 
 /** Display labels for private domain modes. */
