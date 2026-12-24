@@ -1,5 +1,28 @@
 # Changelog
 
+## 1.5.0 (2026-12-24)
+
+### Features
+
+* add host route alias functionality for private domains 559de8d
+* add patient data import 3675111
+* add support for Markdown file previews and enhance file type detection 60f31f0
+* add walkthrough for creating patient records and uploading files a7f1724
+* enhance form actions with patient linking functionality ef1ca2f
+* enhance goal handling in clinical profile and intake goals extraction 8c1e349
+* enhance patient import functionality with new indexing and appointment restoration tests 44213d9
+* enhance solo backup functionality with new authentication and federated auth documentation 6526241
+* implement PDF preview functionality and enhance file preview capabilities 2ea1151
+* implement solo automatic backup functionality with record modification tracking 360d11c
+
+### Bug Fixes
+
+* explain missing release metrics credentials 8db9cfb
+* preserve csv patient attachments ae7f058
+* replace useState with useCallback in admin dashboard 804db5f
+* serve release metrics API from public core d5d41ec
+* use Google JWT bearer grant type 12dab49
+
 ## 1.4.0 (2026-12-22)
 
 ### Features
