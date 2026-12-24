@@ -591,11 +591,11 @@ export default function AdminDashboard() {
 
   // Domain whose settings apply to this dashboard: a domain-scoped admin is
   // pinned to their own domain, a superadmin follows the hostname.
-  const getDashboardDomainKey = () => {
+  const getDashboardDomainKey = useCallback(() => {
     const currentUser = getCurrentUser()
     const scopedDomainKey = String(currentUser?.domain || '').trim().toLowerCase()
     return scopedDomainKey || activeDomainMode
-  }
+  }, [activeDomainMode])
 
   const applyDashboardPayload = (payload = {}) => {
     setBackendOnline(typeof payload.backendOnline === 'boolean' ? payload.backendOnline : null)
@@ -1960,7 +1960,6 @@ export default function AdminDashboard() {
 
     const [backendStatusResult, openAiStatusResult, displayPolicyResult, quickActionsResult, domainSettingsResult] = await Promise.all([
       checkBackendStatus(),
-      // eslint-disable-next-line react-hooks/immutability -- hoisted function declaration
       checkOpenAiStatus(),
       loadDisplayPolicy(),
       loadQuickActionsConfig(),
@@ -2153,13 +2152,6 @@ export default function AdminDashboard() {
     }
   }, [backendOnline])
 
-  // Check AI provider key health once when backend becomes online (no interval)
-  useEffect(() => {
-    if (backendOnline) {
-      checkOpenAiStatus()
-    }
-  }, [backendOnline])
-
   const checkBackendStatus = async () => {
     try {
       const controller = new AbortController()
@@ -2191,7 +2183,7 @@ export default function AdminDashboard() {
     }
   }
 
-  async function checkOpenAiStatus() {
+  const checkOpenAiStatus = useCallback(async () => {
     try {
       const controller = new AbortController()
       const timeoutId = setTimeout(() => controller.abort(), 5000)
@@ -2220,7 +2212,14 @@ export default function AdminDashboard() {
       setOpenAiStatus(null)
       return null
     }
-  }
+  }, [getDashboardDomainKey])
+
+  // Check AI provider key health once when backend becomes online (no interval)
+  useEffect(() => {
+    if (backendOnline) {
+      checkOpenAiStatus()
+    }
+  }, [backendOnline, checkOpenAiStatus])
 
   const handleRefreshAll = async () => {
     setRefreshingAll(true)
