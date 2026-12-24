@@ -2,7 +2,6 @@ import { NextResponse } from 'next/server'
 import { detectDatabaseType } from '@/lib/database'
 import { verifyAdminToken } from '@/lib/auth'
 import { getDomainBoundConnection } from '@/lib/domainScopedConnection'
-import { ensurePatientRecordingsTable } from '@/lib/patientRecordingsTable'
 
 export const runtime = 'nodejs'
 
@@ -200,7 +199,6 @@ export async function POST(request) {
 
     let connection = null
     try {
-        await ensurePatientRecordingsTable()
         connection = await getDomainBoundConnection(context.domain)
 
         if (!(await patientExists(connection, patientId, context.domain))) {

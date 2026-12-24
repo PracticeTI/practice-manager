@@ -1,6 +1,5 @@
 import { NextResponse } from 'next/server'
 import { detectDatabaseType } from '@/lib/database'
-import { ensurePatientCasesTables } from '@/lib/patientCasesTable'
 import { resolveAdminDomainScope } from '@/lib/adminDomainScope'
 import { getDomainBoundConnection } from '@/lib/domainScopedConnection'
 import { activityActorFromAdminUser, loadActivityPatientName, recordActivity } from '@/lib/activities'
@@ -62,7 +61,6 @@ export async function GET(request, { params }) {
 
     let connection = null
     try {
-        await ensurePatientCasesTables()
         connection = await getDomainBoundConnection(domain)
 
         const result = await connection.query(
@@ -122,7 +120,6 @@ export async function POST(request, { params }) {
             return NextResponse.json({ success: false, error: 'metadata must be an object or null' }, { status: 400 })
         }
 
-        await ensurePatientCasesTables()
         connection = await getDomainBoundConnection(domain)
 
         const record = await loadCaseWithTotals(connection, dbType, caseId, domain)

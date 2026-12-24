@@ -2,7 +2,6 @@ import { NextResponse } from 'next/server'
 import { detectDatabaseType } from '@/lib/database'
 import { getDomainBoundConnection } from '@/lib/domainScopedConnection'
 import { verifyAdminToken } from '@/lib/auth'
-import { ensurePatientTranscriptionsTable } from '@/lib/patientTranscriptionsTable'
 import { enqueuePatientScribeJob, isScribeAgentEnabled } from '@/lib/patientScribeQueue'
 import { enqueueAssessmentSummaryJobs } from '@/lib/patientTranscriptSummaries'
 import { transcribeAudio } from '@/lib/ai/transcribe'
@@ -224,7 +223,6 @@ export async function POST(request) {
 
         const audioMimeType = String(chunk.type || 'audio/webm').trim() || 'audio/webm'
 
-        await ensurePatientTranscriptionsTable()
         connection = await getDomainBoundConnection(context.domain)
 
         let transcriptionId = providedTranscriptionId

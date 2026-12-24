@@ -1,7 +1,6 @@
 import { NextResponse } from 'next/server'
 import { getDatabaseConnection } from '@/lib/database'
 import { isSuperAdmin, verifyAdminToken } from '@/lib/auth'
-import { ensurePatientFilesTable } from '@/lib/patientFilesTable'
 import { FileStorageError, readStoredFile } from '@/lib/fileStore'
 import { withPostgresRlsContext } from '@/lib/postgresRlsContext'
 import {
@@ -105,7 +104,6 @@ export async function POST(request, { params }) {
 
     let connection = null
     try {
-        await ensurePatientFilesTable()
         connection = await getDatabaseConnection()
 
         if (!context.domain) {

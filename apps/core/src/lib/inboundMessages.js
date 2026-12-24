@@ -1,5 +1,4 @@
 import { DEFAULT_CONTENT_DOMAIN, VALID_DOMAIN_MODES } from './domainMode.js'
-import { runOptionalDdl, whenTablesMissing } from './pgOptionalDdl.js'
 
 const byDomainMode = VALID_DOMAIN_MODES
 
@@ -131,89 +130,7 @@ export function parseResendInboundPayload(body) {
     }
 }
 
-export async function ensureInboundMessagesTable(connection, dbType, table = DEFAULT_INBOUND_TABLE) {
-    if (dbType === 'postgresql') {
-        await whenTablesMissing(connection, [table], async () => {
-            await connection.query(`
-          CREATE TABLE IF NOT EXISTS ${table} (
-            id BIGSERIAL PRIMARY KEY,
-            status VARCHAR(32) NOT NULL DEFAULT 'received',
-            from_email VARCHAR(320) NOT NULL,
-            to_email VARCHAR(320) NOT NULL,
-            domain VARCHAR(100),
-            subject TEXT,
-            text_body TEXT,
-            html_body TEXT,
-            payload_json JSONB DEFAULT '{}'::jsonb,
-            category VARCHAR(80) NOT NULL DEFAULT 'generic',
-            attempts INTEGER NOT NULL DEFAULT 0,
-            max_attempts INTEGER DEFAULT 5,
-            next_attempt_at TIMESTAMPTZ NULL,
-            claimed_at TIMESTAMPTZ NULL,
-            claimed_by VARCHAR(128) NULL,
-            processed_at TIMESTAMPTZ NULL,
-            provider VARCHAR(32) NOT NULL DEFAULT 'resend',
-            provider_message_id TEXT,
-            error_message TEXT,
-            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-            updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-          )
-        `)
-
-            await connection.query(`CREATE INDEX IF NOT EXISTS ${table}_status_next_attempt_idx ON ${table} (status, next_attempt_at)`)
-            await connection.query(`CREATE INDEX IF NOT EXISTS ${table}_domain_created_idx ON ${table} (domain, created_at)`)
-            await connection.query(`CREATE INDEX IF NOT EXISTS ${table}_claimed_at_idx ON ${table} (claimed_at)`)
-        })
-        // Optional upgrade: an existing table is not the runtime's to index, and
-        // `CREATE INDEX` needs ownership even when the index is already there.
-        await runOptionalDdl(connection, `CREATE UNIQUE INDEX IF NOT EXISTS ${table}_provider_msg_id_uidx ON ${table} (provider, provider_message_id) WHERE provider_message_id IS NOT NULL`)
-
-        try {
-            // Install the tenant domain policy rather than a permissive one. A
-            // `USING (true)` policy here silently overrode the domain policy on
-            // every boot, because RLS ORs the policies that apply to a row.
-            const { tenantPolicyStatements } = await import('./rlsPolicies.js')
-            const policyRole = String(process.env.POSTGRES_RLS_RUNTIME_ROLE || '').trim() || 'practice_manager_app'
-            for (const statement of tenantPolicyStatements(table, { role: policyRole })) {
-                await connection.query(statement)
-            }
-        } catch {
-            // Ignore policy setup if user lacks superuser or already applied
-        }
-    } else if (dbType === 'mysql') {
-        await connection.execute(`
-      CREATE TABLE IF NOT EXISTS ${table} (
-        id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
-        status VARCHAR(32) NOT NULL DEFAULT 'received',
-        from_email VARCHAR(320) NOT NULL,
-        to_email VARCHAR(320) NOT NULL,
-        domain VARCHAR(100) NULL,
-        subject TEXT,
-        text_body LONGTEXT,
-        html_body LONGTEXT,
-        payload_json JSON NOT NULL,
-        category VARCHAR(80) NOT NULL DEFAULT 'generic',
-        attempts INT NOT NULL DEFAULT 0,
-        max_attempts INT DEFAULT 5,
-        next_attempt_at DATETIME NULL,
-        claimed_at DATETIME NULL,
-        claimed_by VARCHAR(128) NULL,
-        processed_at DATETIME NULL,
-        provider VARCHAR(32) NOT NULL DEFAULT 'resend',
-        provider_message_id TEXT,
-        error_message TEXT,
-        created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-        updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-        INDEX ${table}_status_next_attempt_idx (status, next_attempt_at),
-        INDEX ${table}_domain_created_idx (domain, created_at),
-        INDEX ${table}_claimed_at_idx (claimed_at)
-      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
-    `)
-    }
-}
-
 export async function insertInboundMessage(connection, dbType, message, table = DEFAULT_INBOUND_TABLE) {
-    await ensureInboundMessagesTable(connection, dbType, table)
 
     const payloadString = typeof message.rawPayload === 'string'
         ? message.rawPayload

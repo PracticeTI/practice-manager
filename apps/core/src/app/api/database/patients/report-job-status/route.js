@@ -3,7 +3,6 @@ import { verifyAdminAuth } from '@/lib/auth'
 import { getPatientReportTaskStatus } from '@/lib/serviceClient'
 import { detectDatabaseType, getDatabaseConnection } from '@/lib/database'
 import {
-    ensureReportReviewColumns,
     loadLatestReportJob,
     markReportJobReviewed,
 } from '@/lib/patientReportReview'
@@ -246,7 +245,6 @@ async function readUnreviewedReportJob(domain, patientId) {
 
         // A queue table created before the review columns existed still answers the
         // read: the absent column reads as "nobody has opened this report yet".
-        await ensureReportReviewColumns(connection, table).catch(() => { })
 
         const latest = await loadLatestReportJob(connection, { domain, patientId, table })
         return isUnreviewedReportJob(latest) ? latest : null
@@ -345,7 +343,6 @@ export async function POST(request) {
 
             // The marker only exists once this has run, so a review written before
             // any read has to create it first.
-            await ensureReportReviewColumns(connection, table)
 
             const reviewed = await markReportJobReviewed(connection, {
                 domain,

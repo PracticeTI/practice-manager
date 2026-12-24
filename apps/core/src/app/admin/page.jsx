@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useMemo, useState, useRef } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import Image from 'next/image'
 import { Accessibility, BarChart3, BookOpen, Brain, Briefcase, CalendarClock, Check, ChevronLeft, ChevronRight, ClipboardList, Contact, CreditCard, Files, FileText, GripVertical, ListTodo, Mail, MessageSquare, MessageSquarePlus, NotebookPen, PackageSearch, Pencil, RotateCcw, Stethoscope, UsersRound, Wrench, X } from 'lucide-react'

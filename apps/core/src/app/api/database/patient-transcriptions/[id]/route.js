@@ -2,7 +2,6 @@ import { NextResponse } from 'next/server'
 import { detectDatabaseType } from '@/lib/database'
 import { getDomainBoundConnection } from '@/lib/domainScopedConnection'
 import { verifyAdminToken } from '@/lib/auth'
-import { ensurePatientTranscriptionsTable } from '@/lib/patientTranscriptionsTable'
 import { enqueuePatientScribeJob, isScribeAgentEnabled } from '@/lib/patientScribeQueue'
 import { enqueueAssessmentSummaryJobs } from '@/lib/patientTranscriptSummaries'
 import { activityActorFromAdminUser, loadActivityPatientName, recordActivity } from '@/lib/activities'
@@ -124,7 +123,6 @@ export async function GET(request, { params }) {
             return NextResponse.json({ success: false, error: context.error }, { status: context.status || 401 })
         }
 
-        await ensurePatientTranscriptionsTable()
         connection = await getDomainBoundConnection(context.domain)
 
         const result = await connection.query(
@@ -243,7 +241,6 @@ export async function PATCH(request, { params }) {
             return NextResponse.json({ success: false, error: 'No fields provided for update' }, { status: 400 })
         }
 
-        await ensurePatientTranscriptionsTable()
         connection = await getDomainBoundConnection(context.domain)
 
         const sqlSets = setClauses.map((name, index) => {
@@ -308,7 +305,6 @@ export async function DELETE(request, { params }) {
             return NextResponse.json({ success: false, error: context.error }, { status: context.status || 401 })
         }
 
-        await ensurePatientTranscriptionsTable()
         connection = await getDomainBoundConnection(context.domain)
 
         const existingResult = await connection.query(

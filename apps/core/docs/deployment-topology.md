@@ -64,12 +64,10 @@ drop-in replacement for the Preview environment:
   `?domain=` override is admin-only — `getDomainModeOverrideFromSearch()` returns `null` for any
   other path — so domain-scoped public surfaces, including `/intake`, cannot be validated on a
   per-PR URL. Those changes are signed off on the Preview environment.
-- **A shared schema.** Tables are partly self-creating (`ensureTables()` in
-  [`providersStore.js`](../src/lib/providersStore.js) and
-  [`equipmentStore.js`](../src/lib/equipmentStore.js)) and migrations are scripts run by hand
-  (`npm run migrate:*`, `npm run rls:*`). Two branches sharing one preview database repair each
-  other's schema silently and hide the breakage, so any branch that changes a table shape needs
-  its own database branch.
+- **A shared schema.** Tables are provisioned exclusively by the versioned migrations in
+  `packages/db/supabase/migrations`; runtime code does not repair schema on first use. Two
+  branches sharing one preview database still apply their own incompatible migration history to
+  the same catalog, so any branch that changes a table shape needs its own database branch.
 - **Public, patient-facing routes.** `/intake` accepts health information, so preview
   deployments must have Vercel Deployment Protection enabled — a preview URL is reachable by
   anyone it is shared with.
@@ -214,8 +212,9 @@ it. Two things must be true before it is switched off for an environment:
 ### Preventing preview from reaching production data
 
 Vercel scopes environment variables per environment, but a variable set to **All Environments**
-silently hands preview the production database: preview then runs table initialisers and
-migrations against production, and nothing fails. That silence is the problem.
+silently hands preview the production database. Runtime traffic is data-only, but an operator
+could still run migrations or admin maintenance against the wrong database, and nothing would
+warn at the connection boundary without this declaration. That silence is the problem.
 
 Every deployment declares which database it expects:
 

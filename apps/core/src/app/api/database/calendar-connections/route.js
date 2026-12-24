@@ -1,6 +1,5 @@
 import { NextResponse } from 'next/server'
 import { detectDatabaseType } from '@/lib/database'
-import { ensureSchedulingTables } from '@/lib/schedulingTables'
 import { resolveAdminDomainScope } from '@/lib/adminDomainScope'
 import { getDomainBoundConnection } from '@/lib/domainScopedConnection'
 import {
@@ -44,7 +43,6 @@ export async function GET(request) {
 
     let connection = null
     try {
-        await ensureSchedulingTables()
         connection = await getDomainBoundConnection(domain)
 
         const params = [domain]

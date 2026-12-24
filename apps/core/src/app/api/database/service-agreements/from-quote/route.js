@@ -1,6 +1,5 @@
 import { NextResponse } from 'next/server'
 import { detectDatabaseType } from '@/lib/database'
-import { ensurePatientServiceAgreementsTables } from '@/lib/patientServiceAgreementsTable'
 import { resolveAdminDomainScope } from '@/lib/adminDomainScope'
 import { getDomainBoundConnection } from '@/lib/domainScopedConnection'
 import { activityActorFromAdminUser, recordActivity } from '@/lib/activities'
@@ -75,7 +74,6 @@ export async function POST(request) {
             return NextResponse.json({ success: false, error: 'quote_id is required' }, { status: 400 })
         }
 
-        await ensurePatientServiceAgreementsTables()
         connection = await getDomainBoundConnection(domain)
 
         const quoteResult = await connection.query(

@@ -1,7 +1,6 @@
 /**
  * Database configuration utilities
  */
-import { wrapPgClientWithAutoRls } from '@/lib/supabaseRls'
 import { assertDatabaseEnvironment } from '@/lib/databaseEnvironmentGuard'
 import { buildPgClientConfig } from '@/lib/pgClientConfig'
 
@@ -109,7 +108,7 @@ export async function getDatabaseConnection() {
       // libpq-style "prefer" mode.
       const client = new Client(buildPgClientConfig(connectionString))
       await client.connect()
-      return wrapPgClientWithAutoRls(client, connectionString)
+      return client
     }
     case 'mongodb': {
       const { MongoClient } = await import('mongodb')

@@ -24,9 +24,9 @@ function isSafeSqlIdentifier(value) {
 }
 
 function resolveOutboundTableName() {
-  const table = String(process.env.EMAIL_QUEUE_TABLE || DEFAULT_OUTBOUND_TABLE).trim()
+  const table = DEFAULT_OUTBOUND_TABLE
   if (!isSafeSqlIdentifier(table)) {
-    throw new Error('EMAIL_QUEUE_TABLE must be a safe SQL identifier (letters, numbers, underscore)')
+    throw new Error('Outbound message queue table must be a safe SQL identifier')
   }
   return table
 }

@@ -1,6 +1,5 @@
 import { NextResponse } from 'next/server'
 import { detectDatabaseType, getDatabaseConnection } from '@/lib/database'
-import { ensureSchedulingTables } from '@/lib/schedulingTables'
 import { addDaysToDateString, formatDateInTimeZone } from '@/lib/practitionerAvailability'
 import { loadAvailabilitySlots } from '@/lib/schedulingAvailability'
 import {
@@ -42,7 +41,6 @@ export async function GET(request) {
         const practitionerId = parsePositiveInt(searchParams.get('practitioner_id'))
         if (!serviceId) return jsonError('service_id is required')
 
-        await ensureSchedulingTables()
         connection = await getDatabaseConnection()
 
         const limited = await consumeRateLimit(connection, {

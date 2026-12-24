@@ -1,8 +1,7 @@
 import { NextResponse } from 'next/server'
 import { isSuperAdmin, verifyAdminToken } from '@/lib/auth'
-import { detectDatabaseType, getDatabaseConnection } from '@/lib/database'
-import { ensureBillingTable } from '@/lib/billingTable'
-import { ensureChatsTable, normalizeChatRolesForSettings } from '@/lib/chats'
+import { detectDatabaseType } from '@/lib/database'
+import { normalizeChatRolesForSettings } from '@/lib/chats'
 import { normalizeCustomerCohortKey } from '@/lib/customerCohorts'
 import { normalizeDomainSeoSettings } from '@/lib/domainSettings'
 import { maskApiKey, normalizeAiBaseUrl, normalizeAiModel, normalizeAiVendor } from '@/lib/domainAiConfig'
@@ -52,43 +51,6 @@ function sanitizeDomainsMapForResponse(domains) {
         acc[domainKey] = sanitizeDomainForResponse(settings)
         return acc
     }, {})
-}
-
-async function ensurePatientsTable() {
-    const dbType = detectDatabaseType()
-    if (dbType !== 'postgresql') {
-        throw new Error('Patients support requires a configured PostgreSQL database')
-    }
-
-    let connection = null
-    try {
-        connection = await getDatabaseConnection()
-
-        const existsResult = await connection.query(
-            `SELECT 1
-             FROM information_schema.tables
-             WHERE table_schema = 'public' AND table_name = $1
-             LIMIT 1`,
-            ['patients']
-        )
-
-        if ((existsResult?.rowCount || 0) === 0) {
-            await connection.query(`
-                CREATE TABLE patients (
-                    id SERIAL PRIMARY KEY,
-                    patient_name VARCHAR(255) NOT NULL,
-                    domain VARCHAR(100) NOT NULL,
-                    metadata JSONB,
-                    created_at TIMESTAMPTZ DEFAULT NOW(),
-                    updated_at TIMESTAMPTZ DEFAULT NOW()
-                )
-            `)
-        }
-    } finally {
-        if (connection?.end) {
-            await connection.end().catch(() => { })
-        }
-    }
 }
 
 function getAdminTokenFromRequest(request, payload = null) {
@@ -244,33 +206,6 @@ export async function PATCH(request) {
             sourcingBccReplyToDefault: settings.sourcingBccReplyToDefault === true,
             sourcingEmailSignature: String(settings.sourcingEmailSignature || '').trim(),
         }, settings, existingDomainSettings)
-
-        if (normalizedSettings.patientsEnabled === true) {
-            await ensurePatientsTable()
-        }
-
-        if (normalizedSettings.patientBillingEnabled === true) {
-            await ensureBillingTable()
-        }
-
-        if (normalizedSettings.chatEnabled === true) {
-            const dbType = detectDatabaseType()
-            if (dbType !== 'postgresql') {
-                throw new Error('Chat support requires a configured PostgreSQL database')
-            }
-
-            let connection = null
-            try {
-                connection = await getDatabaseConnection()
-                await ensureChatsTable(connection, dbType)
-            } finally {
-                if (connection?.end) {
-                    await connection.end().catch(() => { })
-                } else if (connection?.close) {
-                    await connection.close().catch(() => { })
-                }
-            }
-        }
 
         // Merge and save
         const mergedEntry = {

@@ -104,7 +104,7 @@ async function withSuperAdminConnection(operation, inherited = null) {
  * than throwing. Warming the probe costs one connection per process; afterwards
  * this is a no-op.
  */
-export async function ensureSettingsTables(connection = null) {
+async function settingsTablesAvailable(connection = null) {
     if (settingsTablesProbe.isPresent()) return true
 
     if (connection) return settingsTablesProbe.ensure(connection)
@@ -185,7 +185,7 @@ export async function getDomainSetting(domain, key, options = {}) {
     const normalizedDomain = requireDomain(domain)
     const normalizedKey = requireKey(key)
 
-    if (!(await ensureSettingsTables())) return null
+    if (!(await settingsTablesAvailable())) return null
 
     return withBoundConnection(normalizedDomain, async (connection) => {
         const result = await connection.query(
@@ -202,7 +202,7 @@ export async function getDomainSettings(domain, keys) {
     const requested = [...new Set((Array.isArray(keys) ? keys : []).map((key) => requireKey(key)))]
     if (requested.length === 0) return {}
 
-    if (!(await ensureSettingsTables())) {
+    if (!(await settingsTablesAvailable())) {
         return Object.fromEntries(requested.map((key) => [key, null]))
     }
 
@@ -231,7 +231,7 @@ export async function getDomainSettings(domain, keys) {
 export async function getAllDomainSettings(key = null, options = {}) {
     const normalizedKey = key ? requireKey(key) : null
 
-    if (!(await ensureSettingsTables())) return {}
+    if (!(await settingsTablesAvailable())) return {}
 
     const rows = await withSuperAdminConnection(async (connection) => {
         const result = normalizedKey
@@ -260,7 +260,7 @@ export async function setDomainSetting(domain, key, value) {
     const normalizedKey = requireKey(key)
     const serialized = serializeValue(value)
 
-    if (!(await ensureSettingsTables())) return false
+    if (!(await settingsTablesAvailable())) return false
 
     return withBoundConnection(normalizedDomain, async (connection) => {
         await connection.query(
@@ -277,7 +277,7 @@ export async function deleteDomainSetting(domain, key) {
     const normalizedDomain = requireDomain(domain)
     const normalizedKey = requireKey(key)
 
-    if (!(await ensureSettingsTables())) return false
+    if (!(await settingsTablesAvailable())) return false
 
     return withBoundConnection(normalizedDomain, async (connection) => {
         const result = await connection.query(
@@ -291,7 +291,7 @@ export async function deleteDomainSetting(domain, key) {
 export async function listDomainSettings(domain) {
     const normalizedDomain = requireDomain(domain)
 
-    if (!(await ensureSettingsTables())) return []
+    if (!(await settingsTablesAvailable())) return []
 
     return withBoundConnection(normalizedDomain, async (connection) => {
         const result = await connection.query(
@@ -390,7 +390,7 @@ export async function getUserSetting(domain, user, key) {
     const normalizedKey = requireKey(key)
     const identity = await resolveUserSettingIdentity(user)
 
-    if (!(await ensureSettingsTables())) return null
+    if (!(await settingsTablesAvailable())) return null
 
     return withUserBoundConnection(normalizedDomain, identity, async (connection) => {
         const result = identity.userId
@@ -413,7 +413,7 @@ export async function getUserSettings(domain, user, keys) {
     const requested = [...new Set((Array.isArray(keys) ? keys : []).map((key) => requireKey(key)))]
     if (requested.length === 0) return {}
 
-    if (!(await ensureSettingsTables())) {
+    if (!(await settingsTablesAvailable())) {
         return Object.fromEntries(requested.map((key) => [key, null]))
     }
 
@@ -445,7 +445,7 @@ export async function setUserSetting(domain, user, key, value) {
     const serialized = serializeValue(value)
     const identity = await resolveUserSettingIdentity(user, { create: true })
 
-    if (!(await ensureSettingsTables())) return false
+    if (!(await settingsTablesAvailable())) return false
 
     return withUserBoundConnection(normalizedDomain, identity, async (connection) => {
         if (identity.userId) {
@@ -474,7 +474,7 @@ export async function deleteUserSetting(domain, user, key) {
     const normalizedKey = requireKey(key)
     const identity = await resolveUserSettingIdentity(user)
 
-    if (!(await ensureSettingsTables())) return false
+    if (!(await settingsTablesAvailable())) return false
 
     return withUserBoundConnection(normalizedDomain, identity, async (connection) => {
         const result = identity.userId
@@ -494,7 +494,7 @@ export async function listUserSettings(domain, user) {
     const normalizedDomain = requireDomain(domain)
     const identity = await resolveUserSettingIdentity(user)
 
-    if (!(await ensureSettingsTables())) return []
+    if (!(await settingsTablesAvailable())) return []
 
     return withUserBoundConnection(normalizedDomain, identity, async (connection) => {
         const result = identity.userId

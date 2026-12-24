@@ -1,6 +1,5 @@
 import { detectDatabaseType } from '@/lib/database'
 import { getDomainBoundConnection } from '@/lib/domainScopedConnection'
-import { runOptionalDdl, whenTablesMissing } from './pgOptionalDdl.js'
 import { isTemplateLibraryTemplate } from '@/lib/templateLibrary'
 import { mergeLibraryTemplates } from '@/lib/templateLibraryServer'
 import { normalizeAssessmentTemplates } from '@/lib/assessmentTemplates'
@@ -37,44 +36,6 @@ function requireRelationalDbType() {
         throw new Error('Report settings require a configured PostgreSQL database')
     }
     return dbType
-}
-
-export async function ensureReportSettingsTables(connection, dbType) {
-    await whenTablesMissing(connection, ['report_domain_settings'], async () => {
-        await connection.query(`
-            CREATE TABLE IF NOT EXISTS report_domain_settings (
-                id BIGSERIAL PRIMARY KEY,
-                domain VARCHAR(100) NOT NULL,
-                settings_json TEXT NOT NULL DEFAULT '{}',
-                created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                CONSTRAINT report_domain_settings_domain_unique UNIQUE (domain)
-            )
-        `)
-        await connection.query('CREATE INDEX IF NOT EXISTS report_domain_settings_updated_idx ON report_domain_settings (updated_at)')
-
-        await connection.query(`
-            CREATE TABLE IF NOT EXISTS report_templates (
-                id BIGSERIAL PRIMARY KEY,
-                domain VARCHAR(100) NOT NULL,
-                template_id VARCHAR(191) NOT NULL,
-                name VARCHAR(255) NOT NULL,
-                file_name VARCHAR(255) NOT NULL,
-                mime_type VARCHAR(150) NOT NULL,
-                size_bytes BIGINT NOT NULL DEFAULT 0,
-                content_base64 TEXT NOT NULL,
-                uploaded_at TIMESTAMP NULL,
-                metadata_json TEXT NOT NULL DEFAULT '{}',
-                created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                CONSTRAINT report_templates_domain_template_unique UNIQUE (domain, template_id)
-            )
-        `)
-    })
-    // Index creation is an owner-only upgrade: a bound request skips it instead of
-    // failing, and `npm run db:prepare` is where it actually runs.
-    await runOptionalDdl(connection, 'CREATE INDEX IF NOT EXISTS report_templates_domain_updated_idx ON report_templates (domain, updated_at)')
-    await runOptionalDdl(connection, 'CREATE INDEX IF NOT EXISTS report_templates_domain_name_idx ON report_templates (domain, name)')
 }
 
 async function readDomainSettings(connection, dbType, domain) {
@@ -202,7 +163,6 @@ export async function readReportSettingsForDomain(rawDomain, options = {}) {
     let connection = null
     try {
         connection = inherited || await getDomainBoundConnection(domain)
-        await ensureReportSettingsTables(connection, dbType)
 
         const settings = await readDomainSettings(connection, dbType, domain)
         const storedTemplates = await listTemplates(connection, dbType, domain)
@@ -231,7 +191,6 @@ export async function writeReportSettingsForDomain(rawDomain, nextSettings) {
     let connection = null
     try {
         connection = await getDomainBoundConnection(domain)
-        await ensureReportSettingsTables(connection, dbType)
 
         const settingsToPersist = {
             reportTypes: Array.isArray(nextSettings?.reportTypes) ? nextSettings.reportTypes : [],
@@ -293,7 +252,6 @@ export async function readReportConfigForDomain(rawDomain) {
     let connection = null
     try {
         connection = await getDomainBoundConnection(domain)
-        await ensureReportSettingsTables(connection, dbType)
         const settings = await readDomainSettings(connection, dbType, domain)
         return settings?.config && typeof settings.config === 'object' ? settings.config : {}
     } finally {

@@ -1,6 +1,5 @@
 import { NextResponse } from 'next/server'
 import { detectDatabaseType } from '@/lib/database'
-import { ensureSchedulingTables } from '@/lib/schedulingTables'
 import { resolveAdminDomainScope } from '@/lib/adminDomainScope'
 import { getDomainBoundConnection } from '@/lib/domainScopedConnection'
 import { resolveRouteParams, validateId } from '@/lib/appointments'
@@ -23,7 +22,6 @@ export async function GET(request, { params }) {
 
     let connection = null
     try {
-        await ensureSchedulingTables()
         connection = await getDomainBoundConnection(context.domain)
         const result = await connection.query(
             `SELECT id, domain, practitioner_id, provider, external_account_email,
@@ -65,7 +63,6 @@ export async function DELETE(request, { params }) {
 
     let connection = null
     try {
-        await ensureSchedulingTables()
         connection = await getDomainBoundConnection(context.domain)
 
         const existing = await connection.query(

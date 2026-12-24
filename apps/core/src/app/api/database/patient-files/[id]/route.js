@@ -1,7 +1,6 @@
 import { NextResponse } from 'next/server'
 import { getDatabaseConnection } from '@/lib/database'
 import { isSuperAdmin, verifyAdminToken } from '@/lib/auth'
-import { ensurePatientFilesTable } from '@/lib/patientFilesTable'
 import { withPostgresRlsContext } from '@/lib/postgresRlsContext'
 import { loadActivityPatientName, recordActivity, resolveActivityActor } from '@/lib/activities'
 import { enqueuePatientAnalysisJob, isAnalystAgentEnabled } from '@/lib/patientAnalysisJobs'
@@ -54,7 +53,6 @@ export async function GET(request, { params }) {
 
     let connection = null
     try {
-        await ensurePatientFilesTable()
         connection = await getDatabaseConnection()
         const stored = await readStoredFile({ connection, context, fileId: id })
         if (!stored) return NextResponse.json({ success: false, error: 'File not found' }, { status: 404 })
@@ -97,7 +95,6 @@ export async function PATCH(request, { params }) {
 
     let connection = null
     try {
-        await ensurePatientFilesTable()
         connection = await getDatabaseConnection()
         const updated = await withPostgresRlsContext(connection, context, async (scopedConnection) => {
             const result = await scopedConnection.query(
@@ -178,7 +175,6 @@ export async function DELETE(request, { params }) {
 
     let connection = null
     try {
-        await ensurePatientFilesTable()
         connection = await getDatabaseConnection()
         const deletedFile = await removeStoredFile({ connection, context, fileId: id })
         if (!deletedFile) return NextResponse.json({ success: false, error: 'File not found' }, { status: 404 })

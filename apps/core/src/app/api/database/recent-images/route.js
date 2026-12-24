@@ -3,29 +3,6 @@ import { detectDatabaseType } from '@/lib/database'
 import { getDomainBoundConnection } from '@/lib/domainScopedConnection'
 import { getScopedImageStateKey, normalizeImageDomain } from '@/lib/imageDomains'
 
-/**
- * Ensure the settings table exists
- */
-async function ensureTableExists(connection, dbType) {
-  const normalizedDbType = dbType?.toLowerCase()
-
-  try {
-    if (normalizedDbType === 'postgresql') {
-      await connection.query(`
-        CREATE TABLE IF NOT EXISTS system_settings (
-          id SERIAL PRIMARY KEY,
-          key VARCHAR(255) NOT NULL UNIQUE,
-          value TEXT NOT NULL,
-          updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-          created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-        )
-      `)
-    }
-  } catch (error) {
-    console.error('Error creating system_settings table:', error)
-  }
-}
-
 export async function GET(request) {
   let connection = null
   try {
@@ -41,9 +18,6 @@ export async function GET(request) {
     if (!connection) {
       return Response.json({ images: [], searchPhrase: '', provider: 'google' })
     }
-
-    // Ensure table exists
-    await ensureTableExists(connection, dbType)
 
     let stateRow = null
     if (normalizedDbType === 'postgresql') {
@@ -104,9 +78,6 @@ export async function POST(request) {
     if (!connection) {
       return Response.json({ success: true })
     }
-
-    // Ensure table exists
-    await ensureTableExists(connection, dbType)
 
     // Prepare the value object
     const valueObject = {

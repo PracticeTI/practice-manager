@@ -1,6 +1,5 @@
 import { NextResponse } from 'next/server'
 import { detectDatabaseType } from '@/lib/database'
-import { ensurePatientServiceAgreementsTables } from '@/lib/patientServiceAgreementsTable'
 import { resolveAdminDomainScope } from '@/lib/adminDomainScope'
 import { getDomainBoundConnection } from '@/lib/domainScopedConnection'
 import {
@@ -43,7 +42,6 @@ export async function PATCH(request, { params }) {
         }
         const domain = context.domain
 
-        await ensurePatientServiceAgreementsTables()
         connection = await getDomainBoundConnection(domain)
 
         const existing = await loadItem(connection, itemId, agreementId, domain)
@@ -105,7 +103,6 @@ export async function DELETE(request, { params }) {
 
     let connection = null
     try {
-        await ensurePatientServiceAgreementsTables()
         connection = await getDomainBoundConnection(domain)
 
         const existing = await loadItem(connection, itemId, agreementId, domain)

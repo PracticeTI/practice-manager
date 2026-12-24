@@ -2,7 +2,6 @@ import { NextResponse } from 'next/server'
 import { detectDatabaseType } from '@/lib/database'
 import { isSuperAdmin, verifyAdminToken } from '@/lib/auth'
 import { getSuperAdminConnection } from '@/lib/domainScopedConnection'
-import { ensureActivitiesTable } from '@/lib/activitiesTable'
 import { normalizeActivityRow } from '@/lib/activityDisplay'
 import { ACTIVITY_COLUMNS, buildActivityWhere, normalizeActivityDomain, parseActivityFilters } from '@/lib/activitiesQuery'
 
@@ -35,7 +34,6 @@ export async function GET(request) {
         const filters = parseActivityFilters(searchParams)
         const { clause, params } = buildActivityWhere(filters, { domain: domain || null })
 
-        await ensureActivitiesTable()
         // Superadmin-only view: the `domains` facet spans every tenant, so the
         // session is bound as superadmin rather than to one domain.
         connection = await getSuperAdminConnection()

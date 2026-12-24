@@ -1,6 +1,5 @@
 import { NextResponse } from 'next/server'
 import { detectDatabaseType } from '@/lib/database'
-import { ensureSchedulingTables } from '@/lib/schedulingTables'
 import { resolveAdminDomainScope } from '@/lib/adminDomainScope'
 import { getDomainBoundConnection } from '@/lib/domainScopedConnection'
 import {
@@ -40,7 +39,6 @@ export async function GET(request, { params }) {
 
     let connection = null
     try {
-        await ensureSchedulingTables()
         connection = await getDomainBoundConnection(domain)
         const practitioner = await connection.query(
             'SELECT id FROM practitioners WHERE id = $1 AND domain = $2 LIMIT 1',

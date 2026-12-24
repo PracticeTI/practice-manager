@@ -96,17 +96,9 @@ every policy. Three shapes are worth checking before the switch:
   unfavouritable everywhere: the runtime session has no bound domain, the parent carries one, and the
   insert failed with `new row violates row-level security policy`. They belong to the directory child
   model above, where `admin_key` owns the row and the parent's domain is irrelevant.
-- **Tables the app created for itself.** Lazy `CREATE TABLE IF NOT EXISTS` needs `CREATE` on the
-  schema even when the table is already there, so those routes 500 rather than self-provision. They
-  must probe first (see `missingTables` in `lib/pgOptionalDdl.js`) and the schema must come from an
-  owner pass.
-- **Queue tables the workers ensured.** Every `ensure*QueueTable` in `packages/jobs` used to issue
-  its `CREATE TABLE` and `ALTER TABLE … ADD COLUMN` on each cycle, so a worker logging in as the
-  constrained role failed with `permission denied for schema public` before claiming a job. They now
-  go through `ensureTableSchema` in `packages/jobs/src/pgOptionalDdl.js`, which probes first and
-  tolerates an owner-only refusal on the additive upgrades. A worker therefore needs no schema
-  rights at all against a database `db:init` has already shaped, and a genuinely missing table still
-  fails loudly.
+- **Missing tables now fail closed.** Normal core and worker paths do not create or alter schema.
+  Run `db:init` as the owner before starting a runtime that uses the constrained role; a missing
+  queue or settings table is an operator provisioning error, not a runtime fallback.
 
 
 RLS is enabled but **not forced** on these tables. Forcing it would immediately lock out the owner
@@ -132,9 +124,9 @@ keyed by domain (`domain_management_settings_v1`, …) or with the domain baked 
 `system_state` has been dropped: its rows were migrated into the two tables and every call site,
 including the raw-SQL caches in `api/database/*`, now reads the new tables.
 
-`npm run db:prepare` creates whichever of the two tables is missing and then installs the policy set,
-so one command provisions a database. The runtime also creates them when they are missing — see
-[Migrating a deployment](#migrating-a-deployment).
+Run `npm run db:init` to provision these tables through migrations, then `npm run db:prepare` to
+reconcile explicit RLS policies and grants. The runtime only checks availability and never creates
+the settings tables.
 
 ## Checking the deployed connection role
 
@@ -160,10 +152,10 @@ Run it against preview and production and compare. The endpoint is superadmin-on
 answer reveals whether tenant isolation is enforced by the database or only by route authorization;
 it reads `pg_roles`/`pg_class`/`pg_policies` and no tenant data.
 
-`patient_files` is included even though it is absent from `RLS_POLICY_TABLES`: its policy is created
-inline by `ensurePatientFilesTable()` and it is the only table declared `FORCE ROW LEVEL SECURITY`.
-Its grants are likewise outside `buildGrantStatements()`, so a role constrained by that script alone
-may have no privileges on it.
+`patient_files` is included even though its policy is installed through the dedicated migration
+and policy-maintenance path rather than the general tenant policy registry. It is the only table
+declared `FORCE ROW LEVEL SECURITY`. Its grants are likewise outside `buildGrantStatements()`, so a
+role constrained by that script alone may have no privileges on it.
 
 ### Role posture in the admin panel
 
@@ -225,12 +217,10 @@ queues and the `patient_*` families. Those seventeen were previously absent, so 
 script never touched them — locally each one kept a permissive `dev_allow_all_*`
 policy, and the hosted database had none at all.
 
-Tables created lazily at runtime (report settings, admin users, system state and
-the content table) are part of the registry too. `lib/supabaseRls.js` enables RLS
-on every `CREATE TABLE` it sees but installs no policy, so a hosted database built
-by the application can end up with RLS enabled and no policy at all. Re-running
-`npm run rls:policies` after the schema is created closes that gap; the RLS Check
-panel reports any table left open.
+Report settings, admin users, system state and content are all provisioned by migrations and remain
+part of this registry. The database connection wrapper no longer enables RLS as a side effect.
+Migrations or the explicit `npm run rls:policies` operator pass own that work; the RLS Check panel
+reports any table left open.
 
 Two tables stay out on purpose:
 
@@ -350,9 +340,9 @@ POSTGRES_URL="$PREVIEW_OWNER_URL" npm run db:prepare
 POSTGRES_URL="$PRODUCTION_OWNER_URL" npm run db:prepare
 ```
 
-`db:prepare` is `rls:policies`: it creates `system_settings` and `domain_settings` if missing, then
-installs every policy and grant the runtime role needs. It is re-runnable. Do not run two at once
-against the same database — it takes no lock and issues DDL.
+`db:prepare` is `rls:policies`: it first applies migrations, then installs every explicit policy and
+grant the runtime role needs. It is re-runnable. Do not run two at once against the same database —
+it takes no lock and issues operator DDL.
 
 ### There is one database
 
@@ -391,9 +381,9 @@ connection — `npm run rls:coverage` lists them. The order matters:
 3. Point `DATABASE_URL` at `practice_manager_app.<project-ref>.<pooler-host>:6543`.
 4. Redeploy. Vercel applies environment changes to new deployments only.
 
-Do not skip step 1. The constrained login has no `CREATE` on `schema public`, so a table the app
-would have created lazily cannot be created at all, and `db:prepare` cannot be run through that
-credential — keep the owner URL for it.
+Do not skip step 1. The constrained login has no `CREATE` on `schema public`, and normal runtime
+paths never create a missing table. `db:prepare` cannot be run through that credential — keep the
+owner URL for it.
 
 A new route that opens a plain connection and touches a registry table loses its rows the moment the
 login changes: no `app.current_domain`, and the policies fail closed rather than open.
@@ -405,33 +395,14 @@ overlay sync, so their wiring has to happen in that repository.
 
 | Symptom | Cause | Fix |
 |---|---|---|
-| Settings read as empty/null, no error | Tables missing and the connection cannot create them | Run `db:prepare` for that environment |
+| Settings read as empty/null, no error | Settings tables are missing | Run `db:init` and then `db:prepare` |
 | `500` from a settings route | Same, on a path that does not guard the read | Same |
-| RLS Check: "N tables have no policies" | A table was created by the app; `lib/supabaseRls.js` enables RLS but installs no policy (only the Tasks ledger installs its own as it creates the table) | `npm run db:prepare` |
-| `must be owner of table <queue table>` on a job request | Lazy DDL on a queue table owned by the worker, run through a constrained role | Was a bug; the upgrade is now skipped. Run `db:prepare` to apply the schema |
-| `must be owner of table service_agreement_items`, `case_usage`, `quote_items`, `patients`, `patient_files`, `activities` or a `patient_*_jobs` queue | `CREATE INDEX` / `ALTER TABLE` issued unconditionally by a table initialiser, run as the runtime role | Was a bug; those initialisers now probe the table and treat the index DDL as optional. Run `db:prepare` so the indexes exist |
-| `permission denied for schema public` from an email change or other rate-limited route | `ensureRateLimitTable` issued `CREATE TABLE IF NOT EXISTS api_rate_limits` unconditionally, run as the runtime role | Was a bug; it now probes first and only creates a missing table |
+| RLS Check: "N tables have no policies" | Migrations/policy pass did not cover a table | Run `db:prepare`; add a migration if the gap is structural |
+| `relation ... does not exist` from a queue or data route | The database was not migrated, or a configured table name has not been provisioned | Apply migrations and provision the configured queue table |
+| `must be owner of table` from normal application traffic | Runtime DDL has regressed | Reject the change; normal core paths must be data-only |
 
-The runtime still creates the settings tables when they are missing, so a freshly provisioned
-database degrades to defaults instead of throwing. That is a fallback, not the migration path: it
-costs one probe per process (cached once the tables exist), and it cannot install policies. Adding a
-CI migration job would remove the manual step; it was deliberately left out for now.
-
-Lazy schema upgrades the runtime issues on its queue tables — `ADD COLUMN`, `CREATE INDEX`,
-`ALTER COLUMN … DROP NOT NULL`, and the `ENABLE ROW LEVEL SECURITY` that
-[lib/supabaseRls.js](../src/lib/supabaseRls.js) runs after every `CREATE TABLE` — are best-effort.
-A role that does not own the table is refused with SQLSTATE 42501 (`must be owner of table …`)
-even when the change is already in effect, so
-[lib/pgOptionalDdl.js](../src/lib/pgOptionalDdl.js) skips the upgrade and warns once instead of
-failing the request. The write that follows surfaces a missing column on its own.
-
-The patient initialisers (`patientCasesTable`, `patientServiceAgreementsTable`,
-`patientQuotesTable`, `patientsTable`, `patientFilesTable`, `patientTranscriptionsTable`,
-`activitiesTable` and the queue helpers) follow the same rule: the `CREATE TABLE` runs only when
-`whenTablesMissing()` reports the table absent — `CREATE TABLE IF NOT EXISTS` still asks for CREATE
-on the schema — and every `CREATE INDEX`, `ALTER TABLE`, `ENABLE/FORCE ROW LEVEL SECURITY` and
-inline policy goes through `runOptionalDdl()`. On a provisioned database all of them are no-ops, so
-a constrained runtime role issues no DDL at all.
+Normal application and worker traffic does not issue `CREATE`, `ALTER`, index creation or automatic
+`ENABLE ROW LEVEL SECURITY`. CI runs `db:check-drift` to enforce that boundary.
 
 ## Hosted PostgreSQL
 
@@ -441,10 +412,9 @@ a constrained runtime role issues no DDL at all.
 4. Leave `POSTGRES_RLS_RUNTIME_ROLE` unset when `DATABASE_URL` already connects as the constrained role.
 5. Run the integration test against a non-production database before enabling traffic.
 
-The runtime table initializer still requires owner-level DDL access. See
-[Migrating a deployment](#migrating-a-deployment): schema and policies are applied by an operator
-with the owner credential, and a constrained `DATABASE_URL` must only be set once `db:prepare` has
-run against that database.
+The runtime never performs table initialization. See [Migrating a deployment](#migrating-a-deployment):
+schema and policies are applied by an operator with the owner credential, and a constrained
+`DATABASE_URL` must only be set once migrations and `db:prepare` have run.
 
 ### Before switching the runtime role
 
@@ -460,9 +430,8 @@ adopt it before the role change, or its queries will return empty results.
   (`getDomainBoundConnection(domain, { username, userId })`), and the appSettings user helpers do exactly
   that. Notification delivery needs to read other admins' rows, which the per-user policy forbids for a
   browser session, so that one path runs as an operator (`getSuperAdminConnection`).
-- Tables created lazily at runtime are RLS-enabled by `src/lib/supabaseRls.js`. `task_entries` installs
-  its domain policy as it creates the table ([lib/taskEntries.js](../src/lib/taskEntries.js)); any other
-  table an initialiser adds still needs `npm run rls:policies` after the application has created its schema.
+- Tables receive RLS and policies through migrations and the explicit operator policy pass. Normal
+  database connections return an unwrapped client and never enable RLS as a side effect.
 
 ## Request context
 

@@ -1,6 +1,5 @@
 import { NextResponse } from 'next/server'
 import { detectDatabaseType } from '@/lib/database'
-import { ensurePatientCasesTables } from '@/lib/patientCasesTable'
 import { resolveAdminDomainScope } from '@/lib/adminDomainScope'
 import { getDomainBoundConnection } from '@/lib/domainScopedConnection'
 import { activityActorFromAdminUser, recordImportActivity } from '@/lib/activities'
@@ -54,7 +53,6 @@ export async function POST(request) {
             return NextResponse.json({ success: false, error: 'No CSV content was provided' }, { status: 400 })
         }
 
-        await ensurePatientCasesTables()
         connection = await getDomainBoundConnection(domain)
 
         const summary = await importCasesFromCsv(connection, {

@@ -1,7 +1,6 @@
 import { NextResponse } from 'next/server'
 import { detectDatabaseType } from '@/lib/database'
 import { getDomainBoundConnection } from '@/lib/domainScopedConnection'
-import { ensureSchedulingTables } from '@/lib/schedulingTables'
 import { readDomainPracticeName } from '@/lib/domainPracticeName'
 import { verifyWaitlistActionToken } from '@/lib/appointmentMessaging'
 import { resolveSchedulingSecret } from '@/lib/appointmentReminders'
@@ -177,7 +176,6 @@ async function handle(request) {
 
     let connection = null
     try {
-        await ensureSchedulingTables()
         connection = await getDomainBoundConnection(domain)
         const offer = await loadOffer(connection, domain, offerId)
         if (!offer) {

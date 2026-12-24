@@ -1,6 +1,5 @@
 import { NextResponse } from 'next/server'
 import { detectDatabaseType } from '@/lib/database'
-import { ensureSchedulingTables } from '@/lib/schedulingTables'
 import { resolveAdminDomainScope } from '@/lib/adminDomainScope'
 import { getDomainBoundConnection } from '@/lib/domainScopedConnection'
 import { DEFAULT_TIMEZONE } from '@/lib/scheduling'
@@ -54,7 +53,6 @@ export async function GET(request) {
         if (!practitionerId) return jsonError('practitioner_id is required')
         if (!serviceId) return jsonError('service_id is required')
 
-        await ensureSchedulingTables()
         connection = await getDomainBoundConnection(domain)
 
         const practitionerResult = await connection.query(

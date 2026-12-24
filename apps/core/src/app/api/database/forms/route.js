@@ -1,6 +1,5 @@
 import { NextResponse } from 'next/server'
 import { detectDatabaseType } from '@/lib/database'
-import { ensureFormsTable } from '@/lib/formsTable'
 import { resolveAdminDomainScope } from '@/lib/adminDomainScope'
 import { getDomainBoundConnection } from '@/lib/domainScopedConnection'
 import { activityActorFromAdminUser, recordActivity } from '@/lib/activities'
@@ -57,7 +56,6 @@ export async function GET(request) {
         const compact = ['1', 'true', 'yes'].includes(cleanString(searchParams.get('compact')).toLowerCase())
         const limit = parseLimit(searchParams.get('limit'))
 
-        await ensureFormsTable()
         connection = await getDomainBoundConnection(domain)
 
         const select = buildFormSelect({ compact })
@@ -137,7 +135,6 @@ export async function POST(request) {
             return NextResponse.json({ success: false, error: 'A form needs a title or content' }, { status: 400 })
         }
 
-        await ensureFormsTable()
         connection = await getDomainBoundConnection(domain)
 
         if (fields.external_id) {

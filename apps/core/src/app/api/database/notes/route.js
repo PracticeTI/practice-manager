@@ -1,6 +1,5 @@
 import { NextResponse } from 'next/server'
 import { detectDatabaseType } from '@/lib/database'
-import { ensureNotesTable } from '@/lib/notesTable'
 import { resolveAdminDomainScope } from '@/lib/adminDomainScope'
 import { getDomainBoundConnection } from '@/lib/domainScopedConnection'
 import { activityActorFromAdminUser, recordActivity } from '@/lib/activities'
@@ -63,7 +62,6 @@ export async function GET(request) {
         const compact = compactParam === 'text' ? 'text' : ['1', 'true', 'yes'].includes(compactParam)
         const limit = parseLimit(searchParams.get('limit'))
 
-        await ensureNotesTable()
         connection = await getDomainBoundConnection(domain)
 
         const select = buildNoteSelect({ compact })
@@ -142,7 +140,6 @@ export async function POST(request) {
             return NextResponse.json({ success: false, error: 'A note needs a title or content' }, { status: 400 })
         }
 
-        await ensureNotesTable()
         connection = await getDomainBoundConnection(domain)
 
         if (fields.external_id) {

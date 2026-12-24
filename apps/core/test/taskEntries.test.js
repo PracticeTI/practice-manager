@@ -13,7 +13,6 @@ import assert from 'node:assert/strict'
 import {
     TASK_ENTRY_WINDOW_DAYS,
     buildTaskBoard,
-    ensureTaskEntriesTable,
     normalizeTaskEntry,
     taskItemFingerprint,
 } from '../src/lib/taskEntries.js'
@@ -263,64 +262,4 @@ test('a stored entry normalizes back into the shape the board reads', () => {
     assert.equal(row.firstSeenAt, '2026-11-11T04:40:00.000Z')
     assert.equal(row.dismissedAt, '2026-11-11T05:00:00.000Z')
     assert.equal(normalizeTaskEntry({ domain: 'no key' }), null)
-})
-
-// The ledger is created on first use, and `lib/supabaseRls.js` turns RLS on for
-// every table it sees created. A ledger born without a policy is therefore an
-// RLS-enabled table nobody but its owner can read, which the database RLS check
-// reports as "N tables have no policies".
-const fakeConnection = ({ missing = true, policies = true } = {}) => {
-    const statements = []
-    return {
-        statements,
-        async query(sql, params) {
-            statements.push(sql)
-            if (/to_regclass/.test(sql)) {
-                return { rows: missing ? [{ name: 'task_entries' }] : [] }
-            }
-            if (/FROM pg_roles/.test(sql)) {
-                return { rows: policies ? [{ '?column?': 1 }] : [] }
-            }
-            return { rows: [] }
-        },
-    }
-}
-
-test('creating the ledger installs its domain policy with it', async () => {
-    const connection = fakeConnection()
-
-    await ensureTaskEntriesTable(connection)
-
-    assert.ok(
-        connection.statements.some((sql) => /CREATE TABLE IF NOT EXISTS task_entries/.test(sql)),
-        'the ledger is created',
-    )
-    assert.ok(
-        connection.statements.some((sql) => /ENABLE ROW LEVEL SECURITY/.test(sql)),
-        'row-level security is enabled on it',
-    )
-    assert.ok(
-        connection.statements.some((sql) => /CREATE POLICY "task_entries_domain_policy"/.test(sql)),
-        'a policy grants the runtime role access to it',
-    )
-})
-
-test('a database that already has the ledger issues no schema DDL', async () => {
-    const connection = fakeConnection({ missing: false })
-
-    await ensureTaskEntriesTable(connection)
-
-    assert.equal(connection.statements.length, 1, 'only the existence probe runs')
-})
-
-test('a database with no runtime role is left without a policy rather than failing', async () => {
-    const connection = fakeConnection({ policies: false })
-
-    await ensureTaskEntriesTable(connection)
-
-    assert.ok(connection.statements.some((sql) => /CREATE TABLE IF NOT EXISTS task_entries/.test(sql)))
-    assert.ok(
-        !connection.statements.some((sql) => /CREATE POLICY/.test(sql)),
-        'a policy naming a missing role would be an error',
-    )
 })

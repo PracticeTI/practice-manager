@@ -20,15 +20,7 @@
  * unreviewed?" stays in `workerProvenance.js` so the rule has one definition.
  */
 
-import { runOptionalDdl } from './pgOptionalDdl.js'
-
 export const DEFAULT_REPORT_QUEUE_TABLE = 'patient_report_jobs'
-
-/** The review marker's own columns, added to a queue table that predates them. */
-const REVIEW_COLUMN_STATEMENTS = [
-    'ADD COLUMN IF NOT EXISTS reviewed_at TIMESTAMP NULL',
-    'ADD COLUMN IF NOT EXISTS reviewed_by VARCHAR(128)',
-]
 
 function isSafeSqlIdentifier(value) {
     return /^[A-Za-z_][A-Za-z0-9_]*$/.test(String(value || ''))
@@ -84,21 +76,6 @@ export function normalizeReportJobRow(row) {
         completedAt: row.completed_at || row.completedAt || null,
         createdAt: row.created_at || row.createdAt || null,
         updatedAt: row.updated_at || row.updatedAt || null,
-    }
-}
-
-/**
- * Add the review columns to a queue table created before they existed.
- *
- * The table belongs to the worker service, which creates it without them, so this
- * is an upgrade of an existing table rather than part of its definition. A caller
- * that cannot add them may still read — an unpresent column reads as unreviewed —
- * and a runtime role that does not own the table simply skips the upgrade
- * (see `lib/pgOptionalDdl.js`).
- */
-export async function ensureReportReviewColumns(connection, table = resolveReportQueueTableName()) {
-    for (const clause of REVIEW_COLUMN_STATEMENTS) {
-        await runOptionalDdl(connection, `ALTER TABLE ${table} ${clause}`)
     }
 }
 

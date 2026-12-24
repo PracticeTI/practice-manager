@@ -7,8 +7,6 @@
 
 import { deleteDomainSetting, getDomainSetting, setDomainSetting } from '@/lib/appSettings'
 import { readDomainPracticeName } from '@/lib/domainPracticeName'
-import { ensureFormsTable } from '@/lib/formsTable'
-import { ensurePatientsImportSchema } from '@/lib/patientsTable'
 import { recordActivity } from '@/lib/activities'
 import { queueEmail } from '@/lib/emailQueueClient'
 import { phoneMatchKey } from '@/lib/appointmentMessaging'
@@ -163,8 +161,6 @@ export async function saveNativeIntakeSubmission(connection, {
     meta = {},
     actor = null,
 }) {
-    await ensureFormsTable()
-    await ensurePatientsImportSchema()
 
     const content = buildNativeIntakeContent(definition, answers)
     const projection = buildFormIntakeAnswers(content, { title: definition?.title || '' })

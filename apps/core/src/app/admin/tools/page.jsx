@@ -219,6 +219,7 @@ export default function ToolsAdminPage() {
         recyclingEnabled,
         desktopEnabled: Boolean(desktopInfo?.baseUrl),
         desktopVersion: desktopInfo?.version || '',
+        currentVersion: updateStatus.currentVersion || desktopInfo?.version || '',
         updateActionLabel: updateStatus.state === 'available'
             ? 'Download'
             : updateStatus.state === 'downloaded'

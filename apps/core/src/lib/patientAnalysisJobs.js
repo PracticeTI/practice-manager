@@ -17,7 +17,6 @@ import { enqueueAnalysisTask } from '@/lib/serviceClient'
 import { buildReportAiUsagePayload } from '@/lib/reportAiUsagePayload'
 import { DOMAIN_AI_FEATURE_ANALYSIS } from '@/lib/domainAiFeatures'
 import { loadAnalysisEvidenceDocuments } from '@/lib/analysisEvidenceDocuments'
-import { missingTables, runOptionalDdl } from './pgOptionalDdl.js'
 
 const DEFAULT_ANALYSIS_QUEUE_TABLE = 'patient_analysis_jobs'
 const DEFAULT_PATIENT_ANALYSIS_TABLE = 'patient_analysis'
@@ -58,53 +57,8 @@ export function isAnalystAgentEnabled(metadata) {
     return false
 }
 
-export function getAnalysisQueueSchemaStatements(table) {
-    return {
-        create: `
-  CREATE TABLE IF NOT EXISTS ${table} (
-    id BIGSERIAL PRIMARY KEY,
-    status VARCHAR(32) NOT NULL DEFAULT 'queued',
-    domain VARCHAR(100) NOT NULL,
-    patient_id BIGINT NOT NULL,
-    patient_name TEXT,
-    event_type VARCHAR(80) NOT NULL DEFAULT 'analyst_enabled',
-    requested_action VARCHAR(80) NOT NULL DEFAULT 'prepare_fca_suggestions',
-    payload_json TEXT NOT NULL DEFAULT '{}',
-    attempts INTEGER NOT NULL DEFAULT 0,
-    max_attempts INTEGER,
-    next_attempt_at TIMESTAMP NULL,
-    claimed_at TIMESTAMP NULL,
-    claimed_by VARCHAR(128),
-    completed_at TIMESTAMP NULL,
-    error_message TEXT,
-    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
-  )
-`,
-        indexes: [
-            `CREATE INDEX IF NOT EXISTS ${table}_status_next_attempt_idx ON ${table} (status, next_attempt_at)`,
-            `CREATE INDEX IF NOT EXISTS ${table}_domain_created_idx ON ${table} (domain, created_at)`
-        ]
-    }
-}
-
-export async function ensureLocalAnalysisQueueTable(connection, table) {
-    const schema = getAnalysisQueueSchemaStatements(table)
-    // `CREATE TABLE IF NOT EXISTS` still asks for CREATE on the schema, so a
-    // constrained runtime role is refused even when the queue table is already there.
-    if ((await missingTables(connection, [table])).length > 0) {
-        await connection.query(schema.create)
-    }
-
-    // A non-owner role cannot create the indexes; the queue still works without them.
-    for (const indexStatement of schema.indexes) {
-        await runOptionalDdl(connection, indexStatement)
-    }
-}
-
 async function enqueuePatientAnalysisJobLocalFallback({ connection, patientId, patientName, domain, metadata, documents, eventType, source, aiUsage }) {
     const table = resolveAnalysisQueueTableName()
-    await ensureLocalAnalysisQueueTable(connection, table)
 
     const payload = {
         domain,
@@ -241,7 +195,6 @@ export async function enqueueMissingAnalysisJobs({ connection, limit } = {}) {
         ? Math.min(parsedLimit, MAX_BACKFILL_LIMIT)
         : DEFAULT_BACKFILL_LIMIT
 
-    await ensureLocalAnalysisQueueTable(connection, queueTable)
 
     const candidates = (await connection.query(
         `

@@ -2,7 +2,6 @@ import { NextResponse } from 'next/server'
 import { getPatientFormalReport, savePatientFormalReport } from '@/lib/serviceClient'
 import { detectDatabaseType, getDatabaseConnection } from '@/lib/database'
 import { resolveAdminDomainScope } from '@/lib/adminDomainScope'
-import { ensureFormalReportsTable, ensureReportDraftsTable } from '@/lib/patientReportsTable'
 
 const DEFAULT_FORMAL_REPORTS_TABLE = 'patient_reports'
 const DEFAULT_REPORT_DRAFTS_TABLE = 'patient_report_drafts'
@@ -359,7 +358,6 @@ export async function PATCH(request) {
         try {
             const table = resolveFormalReportsTable()
             connection = await getDatabaseConnection()
-            await ensureFormalReportsTable(connection, dbType, table)
 
             // Saving the current report only writes patient_reports. It must not spawn a draft:
             // the patient's single working draft belongs to the builder, not the report editor.
@@ -428,8 +426,6 @@ export async function POST(request) {
             const table = resolveFormalReportsTable()
             const draftsTable = resolveReportDraftsTable()
             connection = await getDatabaseConnection()
-            await ensureFormalReportsTable(connection, dbType, table)
-            await ensureReportDraftsTable(connection, dbType, draftsTable)
 
             const draftPayload = {
                 domain,

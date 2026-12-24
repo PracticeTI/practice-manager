@@ -21,12 +21,11 @@
 import { detectDatabaseType, getDatabaseConnection } from './database.js'
 import { QueueError } from './errors.js'
 import { nudgeWorker } from './driver.js'
-import { resolveReportQueueTableName, ensureReportQueueTable } from './jobs/reportQueue.js'
-import { resolveAnalysisQueueTableName, ensureAnalysisQueueTable } from './jobs/analysisQueue.js'
-import { resolveScribeQueueTableName, ensureScribeQueueTable } from './jobs/scribeQueue.js'
-import { resolveBillingQueueTableName, ensureBillingQueueTable } from './jobs/billingQueue.js'
-import { ensureEmailQueueTable } from './jobs/emailQueue.js'
-import { ensureInboundEmailTable, resolveInboundEmailTableName } from './jobs/inboundEmailWorker.js'
+import { resolveReportQueueTableName } from './jobs/reportQueue.js'
+import { resolveAnalysisQueueTableName } from './jobs/analysisQueue.js'
+import { resolveScribeQueueTableName } from './jobs/scribeQueue.js'
+import { resolveBillingQueueTableName } from './jobs/billingQueue.js'
+import { resolveInboundEmailTableName } from './jobs/inboundEmailWorker.js'
 
 const DEFAULT_EMAIL_TABLE = 'outbound_messages'
 
@@ -152,7 +151,6 @@ export async function enqueueReportJob(input = {}) {
   requirePostgres()
   const table = resolveReportQueueTableName()
   const id = await withConnection(async (connection) => {
-    await ensureReportQueueTable(connection, 'postgresql', table)
     return insertQueuedRow(connection, table, patientJobRow({ domain, patientId, patientName, eventType, requestedAction, payload, maxAttempts }))
   })
 
@@ -173,7 +171,6 @@ export async function enqueueAnalysisJob(input = {}) {
   requirePostgres()
   const table = resolveAnalysisQueueTableName()
   const id = await withConnection(async (connection) => {
-    await ensureAnalysisQueueTable(connection, 'postgresql', table)
     return insertQueuedRow(connection, table, patientJobRow({ domain, patientId, patientName, eventType, requestedAction, payload, maxAttempts }))
   })
 
@@ -196,7 +193,6 @@ export async function enqueueScribeJob(input = {}) {
   requirePostgres()
   const table = resolveScribeQueueTableName()
   const id = await withConnection(async (connection) => {
-    await ensureScribeQueueTable(connection, 'postgresql', table)
     return insertQueuedRow(connection, table, {
       ...patientJobRow({ domain, patientId, patientName, eventType, requestedAction, payload, maxAttempts }),
       transcription_id: transcriptionId,
@@ -221,7 +217,6 @@ export async function enqueueBillingJob(input = {}) {
   requirePostgres()
   const table = resolveBillingQueueTableName()
   const id = await withConnection(async (connection) => {
-    await ensureBillingQueueTable(connection, 'postgresql', table)
     return insertQueuedRow(connection, table, patientJobRow({ domain, patientId, patientName, eventType, requestedAction, payload, maxAttempts }))
   })
 
@@ -229,12 +224,8 @@ export async function enqueueBillingJob(input = {}) {
   return { success: true, queued: true, id, domain, patientId, requestedAction }
 }
 
-function resolveEmailTableName(env = process.env) {
-  const table = env.EMAIL_QUEUE_TABLE || DEFAULT_EMAIL_TABLE
-  if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(String(table))) {
-    throw new QueueError('EMAIL_QUEUE_TABLE must be a safe SQL identifier (letters, numbers, underscore)', 500, 'invalid_table')
-  }
-  return table
+function resolveEmailTableName() {
+  return DEFAULT_EMAIL_TABLE
 }
 
 /** Queue an outbound email. Mirrors `/api/email/queue`. */
@@ -260,7 +251,6 @@ export async function enqueueEmailMessage(input = {}) {
   }
 
   const id = await withConnection(async (connection) => {
-    await ensureEmailQueueTable(connection, 'postgresql', table)
     return insertQueuedRow(connection, table, {
       status: 'queued',
       to_email: toEmail,
@@ -322,7 +312,6 @@ export async function recordInboundEmail(body = {}) {
   const table = resolveInboundEmailTableName()
 
   const id = await withConnection(async (connection) => {
-    await ensureInboundEmailTable(connection, 'postgresql', table)
     const result = await connection.query(
       `INSERT INTO ${table} (
         status, from_email, to_email, domain, subject, text_body, html_body, payload_json,
