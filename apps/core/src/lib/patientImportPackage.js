@@ -552,18 +552,48 @@ function buildIndexes(rows, idKey, sourceNamespace) {
 
 function buildPatientTargetIndexes(rows, sourceNamespace) {
     const indexes = buildIndexes(rows, 'patientId', sourceNamespace)
-    const names = new Map()
+    indexes.byNameCandidates = new Map()
+    indexes.byExternalIdCandidates = new Map()
+    indexes.byName = new Map()
+    indexes.byExternalId = new Map()
     for (const row of rows || []) {
-        const key = String(row?.patient_name || '').trim().toLowerCase().replace(/\s+/g, ' ')
-        if (!key) continue
-        const bucket = names.get(key) || new Set()
-        bucket.add(parseOptionalInteger(row?.id))
-        names.set(key, bucket)
+        const id = parseOptionalInteger(row?.id)
+        if (id) {
+            registerTargetPatient(indexes, row, id)
+        }
     }
-    indexes.byName = new Map(
-        [...names].filter(([, ids]) => ids.size === 1).map(([name, ids]) => [name, [...ids][0]])
-    )
     return indexes
+}
+
+function patientNameKeys(value) {
+    const full = String(value || '').trim().toLowerCase().replace(/\s+/g, ' ')
+    if (!full) return []
+    const base = full.split(' - ')[0].trim()
+    return base && base !== full ? [full, base] : [full]
+}
+
+function registerTargetPatient(patientIndexes, row, id) {
+    const targetId = parseOptionalInteger(id)
+    if (!targetId) return
+
+    for (const name of patientNameKeys(row?.patient_name)) {
+        const bucket = patientIndexes.byNameCandidates.get(name) || new Set()
+        bucket.add(targetId)
+        patientIndexes.byNameCandidates.set(name, bucket)
+    }
+    const externalId = String(row?.external_id || '').trim()
+    if (externalId) {
+        const bucket = patientIndexes.byExternalIdCandidates.get(externalId) || new Set()
+        bucket.add(targetId)
+        patientIndexes.byExternalIdCandidates.set(externalId, bucket)
+    }
+
+    patientIndexes.byName = new Map(
+        [...patientIndexes.byNameCandidates].filter(([, ids]) => ids.size === 1).map(([name, ids]) => [name, [...ids][0]])
+    )
+    patientIndexes.byExternalId = new Map(
+        [...patientIndexes.byExternalIdCandidates].filter(([, ids]) => ids.size === 1).map(([externalId, ids]) => [externalId, [...ids][0]])
+    )
 }
 
 function resolveImportedPatientId(row, patientIndexes, sourcePatientId) {
@@ -579,8 +609,16 @@ function resolveImportedPatientId(row, patientIndexes, sourcePatientId) {
         const byExternal = patientIndexes.byExternal.get(key)
         if (byExternal?.id) return Number(byExternal.id)
     }
-    const name = String(row?.patient_name || '').trim().toLowerCase().replace(/\s+/g, ' ')
-    return patientIndexes.byName.get(name) || null
+    const externalId = String(row?.external_patient_id || '').trim()
+    if (externalId) {
+        const byExternalId = patientIndexes.byExternalId.get(externalId)
+        if (byExternalId) return Number(byExternalId)
+    }
+    for (const name of patientNameKeys(row?.patient_name)) {
+        const byName = patientIndexes.byName.get(name)
+        if (byName) return Number(byName)
+    }
+    return null
 }
 
 function summaryForTable() {
@@ -676,13 +714,15 @@ async function upsertDatasetRows(connection, {
                     sourcePatientId
                 )
             if (!targetPatientId && hasPatientReference) {
-                errors.push({
-                    file: definition.fileName,
-                    row: row.rowNumber,
-                    message: `Patient ${sourcePatientId || 'unknown'} is not present in this import or the target practice`,
-                })
-                summary.skipped += 1
-                continue
+                if (!['appointments', 'notes'].includes(definition.table)) {
+                    errors.push({
+                        file: definition.fileName,
+                        row: row.rowNumber,
+                        message: `Patient ${sourcePatientId || 'unknown'} is not present in this import or the target practice`,
+                    })
+                    summary.skipped += 1
+                    continue
+                }
             }
             incoming.patient_id = targetPatientId || null
         }
@@ -718,8 +758,14 @@ async function upsertDatasetRows(connection, {
         if (existing && definition.table !== 'patients' && !hasPatientReference) {
             incoming.patient_id = existing.patient_id || null
         }
+        if (existing && ['appointments', 'notes'].includes(definition.table) && !incoming.patient_id) {
+            incoming.patient_id = existing.patient_id || null
+        }
         if (existing && definition.table === 'appointments' && !sourceCaseId) {
             incoming.case_id = existing.case_id || null
+        }
+        if (existing && definition.table === 'patients') {
+            registerTargetPatient(patientIndexes, incoming, existing.id)
         }
 
         if (!existing) {
@@ -736,6 +782,7 @@ async function upsertDatasetRows(connection, {
                 if (targetId) {
                     sourceToTarget.set(sourceId, targetId)
                     if (definition.table === 'patients') {
+                        registerTargetPatient(patientIndexes, incoming, targetId)
                         patientIndexes.bySourceId.set(
                             String(sourceId),
                             { ...incoming, id: targetId, domain }
@@ -744,7 +791,11 @@ async function upsertDatasetRows(connection, {
                     }
                 }
             } else {
-                sourceToTarget.set(sourceId, sourceToTarget.size + 1)
+                const targetId = sourceToTarget.size + 1
+                sourceToTarget.set(sourceId, targetId)
+                if (definition.table === 'patients') {
+                    registerTargetPatient(patientIndexes, incoming, targetId)
+                }
             }
             summary.inserted += 1
             continue

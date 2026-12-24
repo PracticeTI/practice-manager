@@ -97,6 +97,75 @@ test('accepts individual export CSVs selected together', async () => {
     assert.equal(parsed.sourceNamespace, 'domain:source')
 })
 
+test('restores an appointment by the base patient name when the export decorates it', async () => {
+    const packageData = await parsePatientImportUpload([
+        upload('patients.csv', [
+            'id,patient_name,domain,external_id,external_source',
+            '61,Ada Lovelace,source,,,',
+        ].join('\n')),
+        upload('appointments.csv', [
+            'id,patient_id,patient_name,external_patient_id,starts_at,external_id,external_source',
+            '71,61,Ada Lovelace - 431580664,431580664,2026-12-24T09:00:00.000Z,appointment-71,splose',
+        ].join('\n')),
+    ])
+    let appointmentInsert
+    const connection = {
+        async query(sql, params) {
+            if (sql.startsWith('SELECT id, patient_name, metadata')) {
+                return { rows: [] }
+            }
+            if (sql.startsWith('INSERT INTO patients')) {
+                return { rows: [{ id: 900 }] }
+            }
+            if (sql.startsWith('INSERT INTO appointments')) {
+                appointmentInsert = { sql, params }
+                return { rows: [{ id: 701 }] }
+            }
+            return { rows: [] }
+        },
+    }
+
+    const summary = await importPatientExportPackage(connection, packageData, {
+        domain: 'target',
+    })
+
+    assert.equal(summary.tables.appointments.inserted, 1)
+    assert.equal(summary.tables.appointments.skipped, 0)
+    const columns = appointmentInsert.sql.match(/INSERT INTO appointments \(([^)]+)\)/)[1]
+        .split(',').map((column) => column.trim())
+    assert.equal(appointmentInsert.params[columns.indexOf('patient_id')], 900)
+})
+
+test('restores an appointment without a patient when the patient is outside the export', async () => {
+    const packageData = await parsePatientImportUpload([
+        upload('appointments.csv', [
+            'id,patient_id,patient_name,external_patient_id,starts_at,external_id,external_source',
+            '71,,Patient Outside Export,999999,2026-12-24T09:00:00.000Z,appointment-71,splose',
+        ].join('\n')),
+    ])
+    let appointmentInsert
+    const connection = {
+        async query(sql, params) {
+            if (sql.startsWith('INSERT INTO appointments')) {
+                appointmentInsert = { sql, params }
+                return { rows: [{ id: 701 }] }
+            }
+            return { rows: [] }
+        },
+    }
+
+    const summary = await importPatientExportPackage(connection, packageData, {
+        domain: 'target',
+    })
+
+    assert.equal(summary.tables.appointments.inserted, 1)
+    assert.equal(summary.tables.appointments.skipped, 0)
+    assert.deepEqual(summary.errors, [])
+    const columns = appointmentInsert.sql.match(/INSERT INTO appointments \(([^)]+)\)/)[1]
+        .split(',').map((column) => column.trim())
+    assert.equal(appointmentInsert.params[columns.indexOf('patient_id')], null)
+})
+
 test('accepts zero-byte optional CSVs declared empty by an export manifest', async () => {
     const zip = new JSZip()
     zip.file('manifest.json', JSON.stringify({
