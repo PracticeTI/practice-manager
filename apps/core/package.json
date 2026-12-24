@@ -15,7 +15,7 @@
     "build": "next build --webpack",
     "postbuild": "node -e \"const fs=require('fs');fs.mkdirSync('.next',{recursive:true});fs.closeSync(fs.openSync('.next/lock','a'));\"",
     "start": "next start",
-    "lint": "eslint .",
+    "lint": "eslint . --max-warnings=0",
     "code:snapshot": "node scripts/generate-code-snapshot.mjs",
     "private:sync": "node --env-file-if-exists=.env.local scripts/sync-private-overlay.mjs",
     "private:clean": "node --env-file-if-exists=.env.local scripts/sync-private-overlay.mjs --clean",

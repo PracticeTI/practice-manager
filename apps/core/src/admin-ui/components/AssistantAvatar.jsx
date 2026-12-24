@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect, useState } from 'react'
+import Image from 'next/image'
 import { Sparkles } from 'lucide-react'
 import {
     getCachedAssistantIconUrl,
@@ -55,7 +56,16 @@ export default function AssistantAvatar({
         return sparkleFallback ? <Sparkles className={iconClassName} aria-hidden="true" /> : null
     }
 
-    // Plain <img>: a small local PNG that has to fit whatever box the caller
-    // hands it (`next/image` warns when a class resizes a sized image).
-    return <img src={iconUrl} alt="" aria-hidden="true" className={`${imageClassName} object-contain`} />
+    return (
+        <Image
+            src={iconUrl}
+            alt=""
+            aria-hidden="true"
+            width={32}
+            height={32}
+            unoptimized
+            className={`${imageClassName} object-contain`}
+            onError={() => setIconUrl('')}
+        />
+    )
 }

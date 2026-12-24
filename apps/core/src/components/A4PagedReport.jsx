@@ -255,6 +255,8 @@ function ReportPageHeader({ branding, margin }) {
             }}
         >
             {showLogo ? (
+                // Plain <img> preserves data/blob/private logo URLs and exact DOM export measurements.
+                // eslint-disable-next-line @next/next/no-img-element
                 <img
                     src={branding.logoUrl}
                     alt={branding.logoAlt || 'Practice logo'}

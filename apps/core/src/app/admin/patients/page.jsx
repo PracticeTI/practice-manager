@@ -1,6 +1,7 @@
 'use client'
 
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import Image from 'next/image'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { ChevronDown, ChevronLeft, ChevronRight, MoreVertical, Plus } from 'lucide-react'
 import AdminHeader from '@/admin-ui/components/AdminHeader'
@@ -1844,11 +1845,13 @@ function PatientModal({
     // only HSR Writer card shown now that the duplicate grid card has been deprecated.
     const hsrWriterHeroCard = (
         <div className="relative flex aspect-[3/2] flex-col justify-between overflow-hidden rounded-lg border border-gray-200 bg-gray-100 drop-shadow-[0_8px_10px_rgba(15,23,42,0.14)]">
-            <img
+            <Image
                 src="/allied-health/OT/OTF10-Preview.png"
                 alt=""
                 aria-hidden="true"
-                className="absolute inset-0 h-full w-full object-cover object-top"
+                fill
+                sizes="(min-width: 768px) 50vw, 100vw"
+                className="object-cover object-top"
             />
             <div className="absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-gray-900/70 to-transparent" />
 
@@ -1936,11 +1939,14 @@ function PatientModal({
     const fcaBuilderCanOpenReport = !reportJobLoading && hasFormalReport && fcaBuilderStatusLabel === 'Ready'
     const fcaBuilderHeroCard = (
         <div className="relative flex aspect-[3/2] flex-col justify-between overflow-hidden rounded-lg border border-gray-200 bg-gray-100 drop-shadow-[0_8px_10px_rgba(15,23,42,0.14)]">
-            <img
+            <Image
                 src={fcaBuilderArtwork}
                 alt=""
                 aria-hidden="true"
-                className="absolute inset-0 h-full w-full object-cover object-top"
+                fill
+                unoptimized
+                sizes="(min-width: 768px) 50vw, 100vw"
+                className="object-cover object-top"
             />
             <div className="absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-gray-900/70 to-transparent" />
 
