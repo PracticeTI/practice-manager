@@ -22,8 +22,6 @@ import { mergeReportRows } from '@/lib/reportListUtils'
 import { isOtf10ReportType, isNdisFcaReportType, selectHsrReportType } from '@/lib/reportTypeSelection'
 import { loadAnalysisEvidenceDocumentIds } from '@/lib/analysisEvidenceDocuments'
 import { readDomainPracticeName } from '@/lib/domainPracticeName'
-import { runOptionalDdl } from '@/lib/pgOptionalDdl'
-import { ensureLocalReportQueueTable } from '@/lib/patientQueueFallbacks'
 
 const DEFAULT_REPORTS_TABLE = 'patient_reports'
 const DEFAULT_REPORT_DRAFTS_TABLE = 'patient_report_drafts'
@@ -217,20 +215,6 @@ function buildRecyclingMetadata(sourceMetadata, existingStatus) {
 
 async function enqueueReportJobLocalFallback({ connection, domain, patientId, patientName, payload, eventType = 'reporting_enabled', requestedAction = 'create_or_edit' }) {
     const table = resolveReportQueueTableName()
-    await ensureLocalReportQueueTable(connection, table)
-
-    // The worker's schema declares patient_id NOT NULL, but this route can queue a
-    // report for a patient that has no record yet. Only the table owner can relax
-    // that, so this lands on local databases and is skipped for a constrained
-    // runtime role (see lib/pgOptionalDdl.js).
-    try {
-        await runOptionalDdl(connection, `ALTER TABLE ${table} ALTER COLUMN patient_id DROP NOT NULL`)
-    } catch (error) {
-        const message = String(error?.message || '')
-        if (!message.includes('does not exist') && !message.includes('does not have') && !message.includes('already')) {
-            throw error
-        }
-    }
 
     const result = await connection.query(
         `

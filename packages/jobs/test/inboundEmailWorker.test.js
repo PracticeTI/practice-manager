@@ -13,7 +13,6 @@ test('resolveInboundEmailTableName returns default when env unset', () => {
     delete process.env.INBOUND_MESSAGES_TABLE
     assert.equal(resolveInboundEmailTableName(), 'inbound_messages')
 })
-
 test('getConfig returns valid defaults and honors environment overrides', () => {
     process.env.EMAIL_WORKER_ENABLED = 'true'
     process.env.INBOUND_EMAIL_WORKER_ENABLED = 'true'
@@ -25,26 +24,17 @@ test('getConfig returns valid defaults and honors environment overrides', () => 
     assert.equal(config.maxAttempts, 5)
 })
 
-test('ensureInboundEmailTable executes expected postgres DDL on a database without the table', async () => {
+test('ensureInboundEmailTable never issues schema DDL', async () => {
     const executedQueries = []
     const mockConnection = {
         query: async (sql) => {
             executedQueries.push(sql)
-            // The existence probe decides whether any DDL runs at all; a provisioned
-            // database issues none. See src/pgOptionalDdl.js.
-            if (String(sql).includes('to_regclass')) return { rows: [{ name: 'inbound_messages' }] }
             return { rows: [] }
         }
     }
 
     await ensureInboundEmailTable(mockConnection, 'postgresql', 'inbound_messages')
-    const combinedSql = executedQueries.join('\n')
-    assert.ok(combinedSql.includes('CREATE TABLE IF NOT EXISTS inbound_messages'))
-    assert.ok(combinedSql.includes('status VARCHAR(32)'))
-    assert.ok(combinedSql.includes('from_email VARCHAR(320)'))
-    assert.ok(combinedSql.includes('to_email VARCHAR(320)'))
-    assert.ok(combinedSql.includes('payload_json JSONB'))
-    assert.ok(combinedSql.includes('ENABLE ROW LEVEL SECURITY'))
+    assert.deepEqual(executedQueries, [])
 })
 
 test('inferInboundDomain files a dotted recipient under its practice prefix', () => {
@@ -136,22 +126,4 @@ test('syncResendInbox never reads the sent-mail endpoint', async () => {
         globalThis.fetch = originalFetch
         delete process.env.EMAIL_RESEND_API_KEY
     }
-})
-
-test('ensureInboundEmailTable issues no schema DDL when the table already exists', async () => {
-    const executedQueries = []
-    const mockConnection = {
-        query: async (sql) => {
-            executedQueries.push(sql)
-            if (String(sql).includes('to_regclass')) return { rows: [] }
-            const error = new Error('permission denied for schema public')
-            error.code = '42501'
-            throw error
-        }
-    }
-
-    await ensureInboundEmailTable(mockConnection, 'postgresql', 'inbound_messages')
-
-    const ddl = executedQueries.filter((sql) => !String(sql).includes('to_regclass'))
-    assert.deepEqual(ddl.filter((sql) => /CREATE\s+TABLE/i.test(sql)), [])
 })

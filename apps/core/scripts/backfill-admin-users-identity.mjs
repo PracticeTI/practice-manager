@@ -25,12 +25,6 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { Client as PgClient } from 'pg'
 import { analyzeAdminBackfill, buildBackfillReport } from '../src/lib/adminIdentityBackfill.js'
-import {
-    IDENTITY_COLUMN_STATEMENTS,
-    IDENTITY_INDEX_STATEMENTS,
-    IDENTITY_RLS_STATEMENTS,
-    IDENTITY_TABLE_STATEMENTS,
-} from '../src/lib/identitySchema.js'
 import { buildPgClientConfig } from '../src/lib/pgClientConfig.js'
 
 const __filename = fileURLToPath(import.meta.url)
@@ -250,15 +244,6 @@ async function main() {
 
         await client.query('BEGIN')
         try {
-            for (const statement of [
-                ...IDENTITY_TABLE_STATEMENTS,
-                ...IDENTITY_COLUMN_STATEMENTS,
-                ...IDENTITY_INDEX_STATEMENTS,
-                ...IDENTITY_RLS_STATEMENTS,
-            ]) {
-                await client.query(statement)
-            }
-
             for (const entry of analysis.entries) {
                 await backfillEntry(client, entry, counts)
             }

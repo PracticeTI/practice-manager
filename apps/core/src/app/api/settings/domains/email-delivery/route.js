@@ -5,7 +5,6 @@ import { resolveFormAlertReplyTo, resolveFormAlertSender } from '@/lib/formAlert
 import { getDomainDisplayLabel } from '@/lib/assistantConfig'
 import { enqueueOutboundEmail } from '@/lib/serviceClient'
 import { detectDatabaseType, getDatabaseConnection } from '@/lib/database'
-import { ensureOutboundMessageQueueTable } from '@/lib/outboundMessageQueue'
 import { normalizeRecentEmailRows } from '@/lib/recentEmailRows'
 
 const DEFAULT_EMAIL_QUEUE_TABLE = 'outbound_messages'
@@ -61,9 +60,9 @@ function isSafeSqlIdentifier(value) {
 }
 
 function resolveQueueTableName() {
-    const table = String(process.env.EMAIL_QUEUE_TABLE || DEFAULT_EMAIL_QUEUE_TABLE).trim()
+    const table = DEFAULT_EMAIL_QUEUE_TABLE
     if (!isSafeSqlIdentifier(table)) {
-        throw new Error('EMAIL_QUEUE_TABLE must be a safe SQL identifier (letters, numbers, underscore)')
+        throw new Error('Outbound message queue table must be a safe SQL identifier')
     }
     return table
 }
@@ -115,7 +114,6 @@ async function insertLocalQueueMessage(message) {
 
     try {
         connection = await getDatabaseConnection()
-        await ensureOutboundMessageQueueTable(connection, table)
         const domain = normalizeDomainValue(message?.payload?.domain)
 
         const result = await connection.query(

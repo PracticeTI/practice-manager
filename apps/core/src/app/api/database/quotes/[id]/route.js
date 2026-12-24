@@ -1,6 +1,5 @@
 import { NextResponse } from 'next/server'
 import { detectDatabaseType } from '@/lib/database'
-import { ensurePatientQuotesTables } from '@/lib/patientQuotesTable'
 import { resolveAdminDomainScope } from '@/lib/adminDomainScope'
 import { getDomainBoundConnection } from '@/lib/domainScopedConnection'
 import { activityActorFromAdminUser, recordActivity } from '@/lib/activities'
@@ -59,7 +58,6 @@ export async function GET(request, { params }) {
 
     let connection = null
     try {
-        await ensurePatientQuotesTables()
         connection = await getDomainBoundConnection(domain)
 
         const quote = await loadQuoteById(connection, id, domain)
@@ -108,7 +106,6 @@ export async function PATCH(request, { params }) {
             return NextResponse.json({ success: false, error: 'No updatable fields provided' }, { status: 400 })
         }
 
-        await ensurePatientQuotesTables()
         connection = await getDomainBoundConnection(domain)
 
         // Pre-existing check so a missing quote is reported as 404, not a no-op.
@@ -169,7 +166,6 @@ export async function DELETE(request, { params }) {
 
     let connection = null
     try {
-        await ensurePatientQuotesTables()
         connection = await getDomainBoundConnection(domain)
 
         const existing = await loadQuoteById(connection, id, domain)

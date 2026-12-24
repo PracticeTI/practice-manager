@@ -1,5 +1,4 @@
 import { detectDatabaseType, getDatabaseConnection } from '../database.js'
-import { ensureTableSchema, runOptionalDdl } from '../pgOptionalDdl.js'
 
 const DEFAULT_TABLE = 'outbound_messages'
 const DEFAULT_BATCH_SIZE = 10
@@ -19,10 +18,18 @@ function parsePositiveInt(value, fallback) {
     return Math.max(1, Math.floor(parsed))
 }
 
+function isSafeSqlIdentifier(value) {
+    return /^[A-Za-z_][A-Za-z0-9_]*$/.test(String(value || ''))
+}
+
+export function resolveEmailQueueTableName() {
+    return DEFAULT_TABLE
+}
+
 function getConfig() {
     return {
         enabled: isTrue(process.env.EMAIL_WORKER_ENABLED || 'false'),
-        table: DEFAULT_TABLE,
+        table: resolveEmailQueueTableName(),
         batchSize: parsePositiveInt(process.env.EMAIL_BATCH_SIZE, DEFAULT_BATCH_SIZE),
         pollSeconds: parsePositiveInt(process.env.EMAIL_POLL_SECONDS, DEFAULT_POLL_SECONDS),
         defaultMaxAttempts: parsePositiveInt(process.env.EMAIL_MAX_ATTEMPTS, DEFAULT_MAX_ATTEMPTS),
@@ -39,123 +46,9 @@ function getProvider() {
     return String(process.env.EMAIL_PROVIDER || 'resend').trim().toLowerCase()
 }
 
-async function ensureRowLevelSecurityPostgres(connection, table) {
-    await runOptionalDdl(connection, `ALTER TABLE ${table} ENABLE ROW LEVEL SECURITY`)
-}
-
-function getQueueSchemaStatements(table, dbType) {
-    if (dbType === 'postgresql') {
-        return {
-            create: `
-      CREATE TABLE IF NOT EXISTS ${table} (
-        id BIGSERIAL PRIMARY KEY,
-        status VARCHAR(32) NOT NULL DEFAULT 'queued',
-        to_email VARCHAR(320) NOT NULL,
-        category VARCHAR(80) NOT NULL DEFAULT 'generic',
-                domain VARCHAR(100),
-        subject TEXT,
-        text_body TEXT,
-        html_body TEXT,
-        payload_json TEXT NOT NULL DEFAULT '{}',
-        attempts INTEGER NOT NULL DEFAULT 0,
-        max_attempts INTEGER,
-        next_attempt_at TIMESTAMPTZ NULL,
-        claimed_at TIMESTAMPTZ NULL,
-        claimed_by VARCHAR(128),
-        sent_at TIMESTAMPTZ NULL,
-        provider VARCHAR(32),
-        provider_message_id TEXT,
-        error_message TEXT,
-        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-      )
-    `,
-            additions: [
-                'ADD COLUMN IF NOT EXISTS status VARCHAR(32) NOT NULL DEFAULT \'queued\'',
-                'ADD COLUMN IF NOT EXISTS to_email VARCHAR(320) NOT NULL',
-                'ADD COLUMN IF NOT EXISTS category VARCHAR(80) NOT NULL DEFAULT \'generic\'',
-                'ADD COLUMN IF NOT EXISTS domain VARCHAR(100)',
-                'ADD COLUMN IF NOT EXISTS subject TEXT',
-                'ADD COLUMN IF NOT EXISTS text_body TEXT',
-                'ADD COLUMN IF NOT EXISTS html_body TEXT',
-                'ADD COLUMN IF NOT EXISTS payload_json TEXT NOT NULL DEFAULT \'{}\'',
-                'ADD COLUMN IF NOT EXISTS attempts INTEGER NOT NULL DEFAULT 0',
-                'ADD COLUMN IF NOT EXISTS max_attempts INTEGER',
-                'ADD COLUMN IF NOT EXISTS next_attempt_at TIMESTAMPTZ NULL',
-                'ADD COLUMN IF NOT EXISTS claimed_at TIMESTAMPTZ NULL',
-                'ADD COLUMN IF NOT EXISTS claimed_by VARCHAR(128)',
-                'ADD COLUMN IF NOT EXISTS sent_at TIMESTAMPTZ NULL',
-                'ADD COLUMN IF NOT EXISTS provider VARCHAR(32)',
-                'ADD COLUMN IF NOT EXISTS provider_message_id TEXT',
-                'ADD COLUMN IF NOT EXISTS error_message TEXT',
-                'ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()',
-                'ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()'
-            ]
-        }
-    }
-
-    if (dbType === 'mysql') {
-        return {
-            create: `
-      CREATE TABLE IF NOT EXISTS ${table} (
-        id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
-        status VARCHAR(32) NOT NULL DEFAULT 'queued',
-        to_email VARCHAR(320) NOT NULL,
-        category VARCHAR(80) NOT NULL DEFAULT 'generic',
-                domain VARCHAR(100) NULL,
-        subject TEXT,
-        text_body LONGTEXT,
-        html_body LONGTEXT,
-        payload_json LONGTEXT NOT NULL,
-        attempts INT NOT NULL DEFAULT 0,
-        max_attempts INT NULL,
-        next_attempt_at DATETIME NULL,
-        claimed_at DATETIME NULL,
-        claimed_by VARCHAR(128) NULL,
-        sent_at DATETIME NULL,
-        provider VARCHAR(32) NULL,
-        provider_message_id TEXT,
-        error_message TEXT,
-        created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-        updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
-      )
-    `,
-            additions: [
-                'ADD COLUMN status VARCHAR(32) NOT NULL DEFAULT \'queued\'',
-                'ADD COLUMN to_email VARCHAR(320) NOT NULL',
-                'ADD COLUMN category VARCHAR(80) NOT NULL DEFAULT \'generic\'',
-                'ADD COLUMN domain VARCHAR(100) NULL',
-                'ADD COLUMN subject TEXT',
-                'ADD COLUMN text_body LONGTEXT',
-                'ADD COLUMN html_body LONGTEXT',
-                'ADD COLUMN payload_json LONGTEXT NOT NULL',
-                'ADD COLUMN attempts INT NOT NULL DEFAULT 0',
-                'ADD COLUMN max_attempts INT NULL',
-                'ADD COLUMN next_attempt_at DATETIME NULL',
-                'ADD COLUMN claimed_at DATETIME NULL',
-                'ADD COLUMN claimed_by VARCHAR(128) NULL',
-                'ADD COLUMN sent_at DATETIME NULL',
-                'ADD COLUMN provider VARCHAR(32) NULL',
-                'ADD COLUMN provider_message_id TEXT',
-                'ADD COLUMN error_message TEXT',
-                'ADD COLUMN created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP',
-                'ADD COLUMN updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP'
-            ]
-        }
-    }
-
-    throw new Error(`Unsupported database type for email queue writes: ${dbType}`)
-}
-
-export async function ensureEmailQueueTable(connection, dbType, table) {
-    const schema = getQueueSchemaStatements(table, dbType)
-
-    await ensureTableSchema(connection, dbType, table, schema)
-
-    if (dbType === 'postgresql') {
-        await ensureRowLevelSecurityPostgres(connection, table)
-        await upgradeLegacyTimestampColumnsPostgres(connection, table)
-    }
+export async function ensureEmailQueueTable(connection, dbType, table = resolveEmailQueueTableName()) {
+    if (!isSafeSqlIdentifier(table)) throw new Error('Email queue table must be a safe SQL identifier')
+    return { created: false, owned: false }
 }
 
 function safeJsonParse(value) {
@@ -520,169 +413,6 @@ function getBackoffSeconds(attempt, config) {
     return Math.min(seconds, config.retryMaxSeconds)
 }
 
-async function queueTableExistsPostgres(connection, table) {
-    const result = await connection.query(
-        'SELECT COALESCE(to_regclass($1), to_regclass($2)) IS NOT NULL AS exists',
-        [table, `public.${table}`]
-    )
-    return Boolean(result?.rows?.[0]?.exists)
-}
-
-const LEGACY_TIMESTAMP_COLUMNS = ['next_attempt_at', 'claimed_at', 'sent_at', 'created_at', 'updated_at']
-
-// Older versions of the queue table declared these columns as `timestamp
-// without time zone` and filled them with NOW(), which stores wall-clock time
-// in the Postgres session timezone. Readers then reinterpret that wall clock in
-// whatever timezone they run in, so the same instant came back hours off.
-// Convert to `timestamptz`, reading the legacy wall clock in the timezone it
-// was written with.
-async function upgradeLegacyTimestampColumnsPostgres(connection, table) {
-    const result = await connection.query(
-        `
-          SELECT column_name
-          FROM information_schema.columns
-          WHERE table_schema = 'public'
-            AND table_name = $1
-            AND data_type = 'timestamp without time zone'
-        `,
-        [table]
-    )
-
-    for (const row of result?.rows || []) {
-        const column = String(row?.column_name || '').trim()
-        if (!LEGACY_TIMESTAMP_COLUMNS.includes(column)) continue
-
-        await runOptionalDdl(
-            connection,
-            `
-              ALTER TABLE ${table}
-              ALTER COLUMN "${column}" TYPE TIMESTAMPTZ
-              USING "${column}" AT TIME ZONE current_setting('TimeZone')
-            `
-        )
-    }
-}
-
-async function createQueueTablePostgres(connection, table) {
-    await connection.query(`
-      CREATE TABLE IF NOT EXISTS ${table} (
-        id BIGSERIAL PRIMARY KEY,
-        status VARCHAR(20) NOT NULL DEFAULT 'queued',
-        to_email TEXT NOT NULL,
-                domain VARCHAR(100),
-        subject TEXT,
-        text_body TEXT,
-        html_body TEXT,
-        payload_json JSONB,
-        category VARCHAR(100),
-        attempts INTEGER NOT NULL DEFAULT 0,
-        max_attempts INTEGER,
-        next_attempt_at TIMESTAMPTZ,
-        claimed_at TIMESTAMPTZ,
-        claimed_by TEXT,
-        sent_at TIMESTAMPTZ,
-        provider VARCHAR(100),
-        provider_message_id TEXT,
-        error_message TEXT,
-        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-        CONSTRAINT ${table}_status_check CHECK (status IN ('queued', 'processing', 'sent', 'failed'))
-      )
-    `)
-
-    await connection.query(`CREATE INDEX IF NOT EXISTS ${table}_status_next_attempt_idx ON ${table} (status, next_attempt_at)`)
-    await connection.query(`CREATE INDEX IF NOT EXISTS ${table}_claimed_at_idx ON ${table} (claimed_at)`)
-    await ensureRowLevelSecurityPostgres(connection, table)
-}
-
-async function queueTableExistsMySql(connection, table) {
-    const [rows] = await connection.execute(
-        `
-      SELECT COUNT(*) AS table_count
-      FROM information_schema.tables
-      WHERE table_schema = DATABASE() AND table_name = ?
-    `,
-        [table]
-    )
-
-    return Number(rows?.[0]?.table_count || 0) > 0
-}
-
-async function createQueueTableMySql(connection, table) {
-    await connection.execute(`
-      CREATE TABLE IF NOT EXISTS ${table} (
-        id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
-        status ENUM('queued', 'processing', 'sent', 'failed') NOT NULL DEFAULT 'queued',
-        to_email VARCHAR(320) NOT NULL,
-                domain VARCHAR(100) NULL,
-        subject TEXT,
-        text_body LONGTEXT,
-        html_body LONGTEXT,
-        payload_json JSON,
-        category VARCHAR(100),
-        attempts INT NOT NULL DEFAULT 0,
-        max_attempts INT NULL,
-        next_attempt_at DATETIME NULL,
-        claimed_at DATETIME NULL,
-        claimed_by VARCHAR(255) NULL,
-        sent_at DATETIME NULL,
-        provider VARCHAR(100) NULL,
-        provider_message_id VARCHAR(255) NULL,
-        error_message TEXT NULL,
-        created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-        updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-        PRIMARY KEY (id),
-        INDEX ${table}_status_next_attempt_idx (status, next_attempt_at),
-        INDEX ${table}_claimed_at_idx (claimed_at)
-      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
-    `)
-}
-
-async function ensureQueueTableOnStartup(config) {
-    const dbType = detectDatabaseType()
-    if (!dbType || dbType === 'mongodb') {
-        console.log(`[startup] Email queue table check skipped: unsupported db (${dbType || 'none'})`)
-        return
-    }
-
-    let connection = null
-
-    try {
-        connection = await getDatabaseConnection()
-
-        const exists = dbType === 'postgresql'
-            ? await queueTableExistsPostgres(connection, config.table)
-            : await queueTableExistsMySql(connection, config.table)
-
-        if (exists) {
-            if (dbType === 'postgresql') {
-                await ensureRowLevelSecurityPostgres(connection, config.table)
-                await upgradeLegacyTimestampColumnsPostgres(connection, config.table)
-            }
-            return
-        }
-
-        console.log(`[startup] Email queue table check result: ${config.table} missing, creating...`)
-
-        if (dbType === 'postgresql') {
-            await createQueueTablePostgres(connection, config.table)
-        } else {
-            await createQueueTableMySql(connection, config.table)
-        }
-
-        console.log(`[startup] Email queue table created: ${config.table}`)
-    } catch (error) {
-        console.error(`[startup] Email queue table check failed: ${error.message}`)
-        throw error
-    } finally {
-        if (connection?.end) {
-            await connection.end().catch(() => { })
-        } else if (connection?.close) {
-            await connection.close().catch(() => { })
-        }
-    }
-}
-
 async function claimMessagesPostgres(connection, table, batchSize, workerId, defaultMaxAttempts) {
     const sql = `
     WITH candidate AS (
@@ -885,8 +615,6 @@ export async function runEmailWorkerCycle(options = {}) {
 
     try {
         connection = await getDatabaseConnection()
-        await ensureEmailQueueTable(connection, dbType, config.table)
-
         const reclaimed = dbType === 'postgresql'
             ? await reclaimStaleProcessingPostgres(connection, config.table, config.staleProcessingMinutes)
             : await reclaimStaleProcessingMySql(connection, config.table, config.staleProcessingMinutes)
@@ -981,8 +709,6 @@ export function startEmailWorker() {
 
     const bootstrap = async () => {
         try {
-            await ensureQueueTableOnStartup(config)
-
             if (stopped) {
                 return
             }

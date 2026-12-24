@@ -1,6 +1,5 @@
 import { NextResponse } from 'next/server'
 import { detectDatabaseType, getDatabaseConnection } from '@/lib/database'
-import { ensureSchedulingTables } from '@/lib/schedulingTables'
 import { loadAvailabilitySlots } from '@/lib/schedulingAvailability'
 import { buildBookingReference, formatBookingWindow, validateBookingRequest } from '@/lib/publicBooking'
 import { resolveRequestOrigin } from '@/lib/calendarOAuth'
@@ -85,7 +84,6 @@ export async function GET(request) {
         const { searchParams } = new URL(request.url)
         const domain = resolvePublicBookingDomain(request, searchParams.get('domain'))
 
-        await ensureSchedulingTables()
         connection = await getDatabaseConnection()
 
         const settings = await readBookingSettings(domain)
@@ -152,7 +150,6 @@ export async function POST(request) {
             return jsonError(errors[0], 400)
         }
 
-        await ensureSchedulingTables()
         connection = await getDatabaseConnection()
 
         const limited = await consumeRateLimit(connection, {

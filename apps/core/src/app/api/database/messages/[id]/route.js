@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server'
 import { detectDatabaseType, getDatabaseConnection } from '@/lib/database'
 import { verifyAdminToken } from '@/lib/auth'
-import { ensureContactEnquiryReviewColumns, markContactEnquiryReviewed } from '@/lib/contactEnquiryReview'
+import { markContactEnquiryReviewed } from '@/lib/contactEnquiryReview'
 
 const DEFAULT_OUTBOUND_TABLE = 'outbound_messages'
 const DEFAULT_INBOUND_TABLE = 'inbound_messages'
@@ -15,9 +15,9 @@ function isSafeSqlIdentifier(value) {
 }
 
 function resolveOutboundTableName() {
-  const table = String(process.env.EMAIL_QUEUE_TABLE || DEFAULT_OUTBOUND_TABLE).trim()
+  const table = DEFAULT_OUTBOUND_TABLE
   if (!isSafeSqlIdentifier(table)) {
-    throw new Error('EMAIL_QUEUE_TABLE must be a safe SQL identifier (letters, numbers, underscore)')
+    throw new Error('Outbound message queue table must be a safe SQL identifier')
   }
   return table
 }
@@ -266,7 +266,6 @@ export async function POST(request, context) {
 
     const table = resolveOutboundTableName()
     connection = await getDatabaseConnection()
-    await ensureContactEnquiryReviewColumns(connection, table)
 
     const reviewed = await markContactEnquiryReviewed(connection, {
       id: messageId,

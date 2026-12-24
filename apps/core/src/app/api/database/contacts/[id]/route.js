@@ -2,7 +2,6 @@ import { NextResponse } from 'next/server'
 import { detectDatabaseType } from '@/lib/database'
 import {
     deleteContactPatientLinks,
-    ensureContactsTable,
     replaceContactPatients,
 } from '@/lib/contactsTable'
 import { patientsTableExists, patientsBelongToDomain } from '@/lib/patientsTable'
@@ -49,7 +48,6 @@ export async function GET(request, { params }) {
 
     let connection = null
     try {
-        await ensureContactsTable()
         connection = await getDomainBoundConnection(domain)
 
         const includePatient = await patientsTableExists(connection)
@@ -101,7 +99,6 @@ export async function PATCH(request, { params }) {
         const patientLink = updates.find((update) => update.key === 'patient_ids')
         const columnUpdates = updates.filter((update) => update.key !== 'patient_ids')
 
-        await ensureContactsTable()
         connection = await getDomainBoundConnection(domain)
 
         // Pre-existing check so a missing contact is reported as 404, not a no-op.
@@ -176,7 +173,6 @@ export async function DELETE(request, { params }) {
 
     let connection = null
     try {
-        await ensureContactsTable()
         connection = await getDomainBoundConnection(domain)
 
         const existing = await loadContactById(connection, id, domain)

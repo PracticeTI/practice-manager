@@ -10,7 +10,6 @@ import {
     validateFunder,
     validateFunderDocument,
 } from '@/lib/funders'
-import { ensureFundersTables } from '@/lib/fundersTable'
 
 const FUNDER_COLUMNS = 'id, key, name, full_name, description, jurisdiction, website_url, status, sort_order, metadata, created_at, updated_at'
 const DOCUMENT_COLUMNS = 'id, funder_id, key, title, url, category, doc_type, description, effective_period, is_primary, position, status, link_status, http_status, link_checked_at, metadata, created_at, updated_at'
@@ -159,7 +158,6 @@ async function withConnection(callback) {
     const dbType = detectDatabaseType()
     if (dbType !== 'postgresql') throw new Error('Relational database required')
 
-    await ensureFundersTables()
     await ensureSeededOnce()
 
     const connection = await getDatabaseConnection()

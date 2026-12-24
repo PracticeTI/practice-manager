@@ -1,6 +1,5 @@
 import { detectDatabaseType, getDatabaseConnection } from '../database.js'
-import { ensureTableSchema } from '../pgOptionalDdl.js'
-import { ensureBillingQueueTable, resolveBillingQueueTableName } from './billingQueue.js'
+import { resolveBillingQueueTableName } from './billingQueue.js'
 
 const DEFAULT_BATCH_SIZE = 10
 const DEFAULT_POLL_SECONDS = 200
@@ -76,62 +75,6 @@ function parseJsonObject(value) {
     } catch {
         return {}
     }
-}
-
-function getDraftInvoiceSchemaStatements(table, dbType) {
-    if (dbType === 'postgresql') {
-        return {
-            create: `
-      CREATE TABLE IF NOT EXISTS ${table} (
-        id BIGSERIAL PRIMARY KEY,
-        domain VARCHAR(100) NOT NULL,
-        patient_id BIGINT NOT NULL,
-        patient_name TEXT,
-        status VARCHAR(32) NOT NULL DEFAULT 'draft',
-        summary_text TEXT,
-        draft_payload_json TEXT NOT NULL DEFAULT '{}',
-        last_job_id BIGINT,
-        created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-        updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-        CONSTRAINT ${table}_domain_patient_unique UNIQUE (domain, patient_id)
-      )
-    `,
-            indexes: [
-                `CREATE INDEX IF NOT EXISTS ${table}_domain_patient_idx ON ${table} (domain, patient_id)`,
-                `CREATE INDEX IF NOT EXISTS ${table}_updated_idx ON ${table} (updated_at)`
-            ]
-        }
-    }
-
-    if (dbType === 'mysql') {
-        return {
-            create: `
-      CREATE TABLE IF NOT EXISTS ${table} (
-        id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
-        domain VARCHAR(100) NOT NULL,
-        patient_id BIGINT NOT NULL,
-        patient_name TEXT,
-        status VARCHAR(32) NOT NULL DEFAULT 'draft',
-        summary_text TEXT,
-        draft_payload_json LONGTEXT NOT NULL,
-        last_job_id BIGINT,
-        created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-        updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-        UNIQUE KEY ${table}_domain_patient_unique (domain, patient_id),
-        KEY ${table}_domain_patient_idx (domain, patient_id),
-        KEY ${table}_updated_idx (updated_at)
-      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
-    `,
-            indexes: []
-        }
-    }
-
-    throw new Error(`Unsupported database type for billing drafts: ${dbType}`)
-}
-
-async function ensureDraftInvoicesTable(connection, dbType, table) {
-    const schema = getDraftInvoiceSchemaStatements(table, dbType)
-    await ensureTableSchema(connection, dbType, table, schema)
 }
 
 async function fetchPatientContextPostgres(connection, domain, patientId) {
@@ -516,9 +459,7 @@ export async function runBillingWorkerCycle(options = {}) {
 
     try {
         connection = await getDatabaseConnection()
-        await ensureBillingQueueTable(connection, dbType, config.table)
         const draftInvoicesTable = resolveDraftInvoicesTableName()
-        await ensureDraftInvoicesTable(connection, dbType, draftInvoicesTable)
 
         const reclaimed = dbType === 'postgresql'
             ? await reclaimStaleProcessingPostgres(connection, config.table, config.staleProcessingMinutes)

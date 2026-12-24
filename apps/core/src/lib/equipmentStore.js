@@ -1,11 +1,9 @@
 import { detectDatabaseType, getDatabaseConnection } from '@/lib/database'
-import { missingTables, runOptionalDdl } from './pgOptionalDdl.js'
 import {
     EQUIPMENT_BOOLEAN_FIELDS,
     EQUIPMENT_LIST_FIELDS,
     normalizeEquipmentSupplier,
 } from '@/lib/equipmentDirectory'
-import { ensureUniqueKeyOnColumns } from '@/lib/pgUniqueKeys'
 
 const TEXT_FIELDS = [
     'supplier', 'description', 'ndis_status', 'product_catalogue_url', 'referral_contact',
@@ -38,88 +36,11 @@ function parseSupplier(row) {
     return normalizeEquipmentSupplier(parsed)
 }
 
-/**
- * The database sync tools recreate tables from column definitions only, which drops the primary
- * key on the target database. PostgreSQL then refuses to create any foreign key that references
- * equipment_suppliers.id with:
- *   "there is no unique constraint matching given keys for referenced table \"equipment_suppliers\""
- * Repair the missing unique key before creating the dependent tables so the directory keeps working.
- */
-async function ensureSupplierIdIsUnique(connection, dbType) {
-    if (dbType !== 'postgresql') return true
-    try {
-        const result = await ensureUniqueKeyOnColumns(connection, {
-            tableName: 'equipment_suppliers',
-            columns: ['id'],
-            preferPrimary: true,
-        })
-        if (!result.ensured) {
-            const detail = (result.errors || []).join(' | ') || result.reason
-            console.warn(`[equipmentStore] equipment_suppliers.id has no unique key and one could not be added (${detail})`)
-        }
-        return result.ensured
-    } catch (error) {
-        console.warn('[equipmentStore] Could not verify equipment_suppliers.id uniqueness:', error?.message || error)
-        return false
-    }
-}
-
-async function ensureTables(connection, dbType) {
-    const supplierTable = `CREATE TABLE IF NOT EXISTS equipment_suppliers (
-            id BIGSERIAL PRIMARY KEY, supplier TEXT NOT NULL, description TEXT NOT NULL DEFAULT '',
-            equipment_categories TEXT NOT NULL DEFAULT '[]', product_types TEXT NOT NULL DEFAULT '[]',
-            professions TEXT NOT NULL DEFAULT '[]', ndis_status VARCHAR(40) NOT NULL DEFAULT '',
-            geography TEXT NOT NULL DEFAULT '[]', home_trials BOOLEAN NOT NULL DEFAULT FALSE,
-            hire_rental BOOLEAN NOT NULL DEFAULT FALSE, quotes BOOLEAN NOT NULL DEFAULT FALSE,
-            product_catalogue_url TEXT NOT NULL DEFAULT '', referral_contact TEXT NOT NULL DEFAULT '',
-            typical_response_time VARCHAR(120) NOT NULL DEFAULT '', funding TEXT NOT NULL DEFAULT '[]',
-            specialist_equipment TEXT NOT NULL DEFAULT '[]', repairs BOOLEAN NOT NULL DEFAULT FALSE,
-            website_url TEXT NOT NULL DEFAULT '', email VARCHAR(320) NOT NULL DEFAULT '', phone VARCHAR(80) NOT NULL DEFAULT '',
-            brands TEXT NOT NULL DEFAULT '[]', delivery BOOLEAN NOT NULL DEFAULT FALSE, trial_area TEXT NOT NULL DEFAULT '',
-            last_verified_at VARCHAR(32) NOT NULL DEFAULT '', status VARCHAR(24) NOT NULL DEFAULT 'published',
-            domain VARCHAR(120) NOT NULL DEFAULT '',
-            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-        )`
-    const favoritesTable = `CREATE TABLE IF NOT EXISTS equipment_supplier_favorites (
-            id BIGSERIAL PRIMARY KEY, supplier_id BIGINT NOT NULL REFERENCES equipment_suppliers(id) ON DELETE CASCADE,
-            admin_key VARCHAR(255) NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-            UNIQUE (supplier_id, admin_key)
-        )`
-    const adminDeletionsTable = `CREATE TABLE IF NOT EXISTS equipment_supplier_admin_deletions (
-            id BIGSERIAL PRIMARY KEY, supplier_id BIGINT NOT NULL REFERENCES equipment_suppliers(id) ON DELETE CASCADE,
-            admin_key VARCHAR(255) NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-            UNIQUE (supplier_id, admin_key)
-        )`
-
-    // Lazy creation is only reachable while the connection owns the schema, so probe
-    // first: a provisioned database then issues no DDL at all.
-    const missing = await missingTables(connection, [
-        'equipment_suppliers',
-        'equipment_supplier_favorites',
-        'equipment_supplier_admin_deletions',
-    ])
-
-    if (missing.includes('equipment_suppliers')) await connection.query(supplierTable)
-
-    // Both tables below reference equipment_suppliers(id), which must be unique.
-    if (await ensureSupplierIdIsUnique(connection, dbType)) {
-        if (missing.includes('equipment_supplier_favorites')) await connection.query(favoritesTable)
-        if (missing.includes('equipment_supplier_admin_deletions')) await connection.query(adminDeletionsTable)
-    } else {
-        console.warn('[equipmentStore] Skipping equipment_supplier_favorites and equipment_supplier_admin_deletions: equipment_suppliers.id is not unique. Favourites and admin soft-deletes will be unavailable until it is repaired.')
-    }
-
-    // CREATE TABLE IF NOT EXISTS won't add columns to a table that already exists, so backfill separately.
-    const addDomainColumn = 'ALTER TABLE equipment_suppliers ADD COLUMN IF NOT EXISTS domain VARCHAR(120) NOT NULL DEFAULT \'\''
-    await runOptionalDdl(connection, addDomainColumn)
-}
-
 async function withConnection(callback) {
     const dbType = detectDatabaseType()
     if (dbType !== 'postgresql') throw new Error('Relational database required')
     const connection = await getDatabaseConnection()
     try {
-        await ensureTables(connection, dbType)
         return await callback(connection, dbType)
     } finally {
         if (connection?.end) await connection.end().catch(() => { })

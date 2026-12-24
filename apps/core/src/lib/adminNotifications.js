@@ -21,7 +21,6 @@
  */
 
 import { detectDatabaseType, getDatabaseConnection } from '@/lib/database.js'
-import { missingTables } from './pgOptionalDdl.js'
 import { isSuperAdmin, verifyAdminToken } from '@/lib/auth.js'
 import { resolveAdminUsernameForToken } from './adminSessions.js'
 import { resolveInboundMessagesTableName } from '@/lib/inboundMessages.js'
@@ -75,9 +74,9 @@ function isSafeSqlIdentifier(value) {
 }
 
 function resolveOutboundTableName() {
-    const table = String(process.env.EMAIL_QUEUE_TABLE || DEFAULT_OUTBOUND_TABLE).trim()
+    const table = DEFAULT_OUTBOUND_TABLE
     if (!isSafeSqlIdentifier(table)) {
-        throw new Error('EMAIL_QUEUE_TABLE must be a safe SQL identifier (letters, numbers, underscore)')
+        throw new Error('Outbound message queue table must be a safe SQL identifier')
     }
     return table
 }
@@ -315,29 +314,6 @@ function buildNotification({ id, type, title, summary, domain, timestamp, severi
  * Keeping them here is what makes an opt-out safe: the alert leaves the inbox
  * but stays visible in the panel.
  */
-// Exported for the owner schema pass: recordSuppressedNotification() is the only
-// other caller, and it writes a row.
-export async function ensureAdminSuppressedNotificationsTable(connection) {
-    if ((await missingTables(connection, [ADMIN_SUPPRESSED_TABLE])).length === 0) return
-
-    await connection.query(`
-        CREATE TABLE IF NOT EXISTS ${ADMIN_SUPPRESSED_TABLE} (
-            id BIGSERIAL PRIMARY KEY,
-            domain VARCHAR(100),
-            notification_type VARCHAR(80) NOT NULL,
-            category VARCHAR(80),
-            title TEXT,
-            summary TEXT,
-            recipients TEXT,
-            payload_json JSONB NOT NULL DEFAULT '{}'::jsonb,
-            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-        )
-    `)
-    await connection.query(
-        `CREATE INDEX IF NOT EXISTS ${ADMIN_SUPPRESSED_TABLE}_domain_created_idx ON ${ADMIN_SUPPRESSED_TABLE} (domain, created_at)`
-    )
-}
-
 /**
  * Record a notification email that was not sent because the recipients had all
  * opted out of that notification type.
@@ -349,7 +325,6 @@ export async function recordSuppressedNotification({ domain, category, title, su
     const normalizedRecipients = normalizeNotificationRecipients(recipients).join(', ')
 
     return withConnection(async (connection) => {
-        await ensureAdminSuppressedNotificationsTable(connection)
         const result = await connection.query(
             `INSERT INTO ${ADMIN_SUPPRESSED_TABLE}
                 (domain, notification_type, category, title, summary, recipients, payload_json, created_at)

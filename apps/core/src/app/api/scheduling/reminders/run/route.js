@@ -1,7 +1,6 @@
 import { NextResponse } from 'next/server'
 import { detectDatabaseType } from '@/lib/database'
 import { getDomainBoundConnection, getSuperAdminConnection } from '@/lib/domainScopedConnection'
-import { ensureSchedulingTables } from '@/lib/schedulingTables'
 import { resolveAdminDomainScope } from '@/lib/adminDomainScope'
 import { resolvePublicOrigin, runDueReminders } from '@/lib/appointmentReminders'
 
@@ -76,7 +75,6 @@ async function handleRun(request) {
 
     let connection = null
     try {
-        await ensureSchedulingTables()
         // An admin run is scoped to one domain; the cron/service run sweeps every
         // domain that has upcoming appointments, which is a superadmin session.
         connection = domain

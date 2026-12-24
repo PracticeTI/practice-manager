@@ -3,7 +3,6 @@
 
 import { getDomainSetting, setDomainSetting } from '@/lib/appSettings'
 import { readDomainPracticeName } from '@/lib/domainPracticeName'
-import { ensurePatientsImportSchema } from '@/lib/patientsTable'
 import { isScheduleConflictError } from '@/lib/schedulingConstraint'
 import {
     resolvePublicOrigin,
@@ -183,7 +182,6 @@ export async function loadBookingCatalog(connection, domain) {
  * person was already a patient.
  */
 export async function findOrCreateBookingPatient(connection, { domain, name, email, phone }) {
-    await ensurePatientsImportSchema()
 
     const normalizedEmail = cleanText(email).toLowerCase()
     const normalizedPhone = cleanText(phone)

@@ -1,6 +1,5 @@
 import { NextResponse } from 'next/server'
 import { detectDatabaseType } from '@/lib/database'
-import { ensureFormsTable } from '@/lib/formsTable'
 import { resolveAdminDomainScope } from '@/lib/adminDomainScope'
 import { getDomainBoundConnection } from '@/lib/domainScopedConnection'
 import { activityActorFromAdminUser, recordImportActivity } from '@/lib/activities'
@@ -54,7 +53,6 @@ export async function POST(request) {
             return NextResponse.json({ success: false, error: 'No CSV content was provided' }, { status: 400 })
         }
 
-        await ensureFormsTable()
         connection = await getDomainBoundConnection(domain)
 
         const summary = await importFormsFromCsv(connection, {

@@ -36,7 +36,6 @@ import {
     roundMoney,
     toFinite,
 } from '@/lib/patientQuotes'
-import { ensurePatientQuotesTables } from '@/lib/patientQuotesTable'
 import {
     QUOTE_WRITER_LABEL,
     QUOTE_WRITER_ORIGIN,
@@ -55,7 +54,6 @@ import {
     QUOTE_WRITER_EVENT_CONFIG_CHANGED,
     QUOTE_WRITER_EVENT_ENABLED,
     QUOTE_WRITER_EVENT_REQUESTED,
-    ensureQuoteWriterQueueTable,
     resolveQuoteWriterQueueTableName,
 } from '@/lib/patientQuoteJobs'
 
@@ -613,10 +611,6 @@ function parseJobPayload(row) {
     }
 }
 
-export async function ensureQuoteWriterTables(connection) {
-    await ensureQuoteWriterQueueTable(connection, 'postgresql')
-}
-
 async function reclaimStaleJobs(connection, table, minutes) {
     const result = await connection.query(
         `UPDATE ${table} SET status = 'queued', claimed_at = NULL, claimed_by = NULL, updated_at = NOW()
@@ -692,10 +686,8 @@ export async function runQuoteWriterCycle({ forceRun = false, batchSize = null }
     let connection = null
     try {
         // Called before the connection is taken: it opens its own short-lived one.
-        await ensurePatientQuotesTables()
         connection = await getDatabaseConnection()
         const table = config.queueTable
-        await ensureQuoteWriterTables(connection)
 
         const reclaimed = await reclaimStaleJobs(connection, table, config.staleProcessingMinutes)
         const limit = Number.isFinite(batchSize) && batchSize > 0 ? Math.floor(batchSize) : config.batchSize

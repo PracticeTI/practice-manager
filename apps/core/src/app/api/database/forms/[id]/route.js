@@ -1,6 +1,5 @@
 import { NextResponse } from 'next/server'
 import { detectDatabaseType } from '@/lib/database'
-import { ensureFormsTable } from '@/lib/formsTable'
 import { resolveAdminDomainScope } from '@/lib/adminDomainScope'
 import { getDomainBoundConnection } from '@/lib/domainScopedConnection'
 import { activityActorFromAdminUser, recordActivity } from '@/lib/activities'
@@ -46,7 +45,6 @@ export async function GET(request, { params }) {
 
     let connection = null
     try {
-        await ensureFormsTable()
         connection = await getDomainBoundConnection(domain)
         const record = await loadFormById(connection, id, domain)
         if (!record) {
@@ -91,7 +89,6 @@ export async function PATCH(request, { params }) {
             return NextResponse.json({ success: false, error: 'No updatable fields provided' }, { status: 400 })
         }
 
-        await ensureFormsTable()
         connection = await getDomainBoundConnection(domain)
 
         // Pre-existing check so a missing form is reported as 404, not a no-op.
@@ -208,7 +205,6 @@ export async function DELETE(request, { params }) {
 
     let connection = null
     try {
-        await ensureFormsTable()
         connection = await getDomainBoundConnection(domain)
 
         const existing = await loadFormById(connection, id, domain)

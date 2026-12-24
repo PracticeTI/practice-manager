@@ -1,6 +1,5 @@
 import { NextResponse } from 'next/server'
 import { detectDatabaseType } from '@/lib/database'
-import { ensureSchedulingTables } from '@/lib/schedulingTables'
 import { resolveAdminDomainScope } from '@/lib/adminDomainScope'
 import { getDomainBoundConnection } from '@/lib/domainScopedConnection'
 import { activityActorFromAdminUser, recordImportActivity } from '@/lib/activities'
@@ -55,7 +54,6 @@ export async function POST(request) {
             return NextResponse.json({ success: false, error: 'No CSV content was provided' }, { status: 400 })
         }
 
-        await ensureSchedulingTables()
         connection = await getDomainBoundConnection(domain)
 
         const summary = await importAppointmentsFromCsv(connection, dbType, {

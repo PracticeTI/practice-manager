@@ -1,6 +1,5 @@
 import { NextResponse } from 'next/server'
 import { detectDatabaseType, getDatabaseConnection } from '@/lib/database'
-import { ensureSchedulingTables } from '@/lib/schedulingTables'
 import { resolveDomainAiConfig } from '@/lib/domainAiConfig'
 import { DOMAIN_AI_FEATURE_BOOKING_ASSISTANT } from '@/lib/domainAiFeatures'
 import { requestOpenAiChatCompletion } from '@/lib/openaiClient'
@@ -59,7 +58,6 @@ export async function POST(request) {
         const message = String(payload?.message || '').trim().slice(0, MAX_MESSAGE_LENGTH)
         if (message.length < 2) return jsonError('Tell me what you are looking for')
 
-        await ensureSchedulingTables()
         connection = await getDatabaseConnection()
 
         const limited = await consumeRateLimit(connection, {

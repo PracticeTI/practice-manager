@@ -100,6 +100,8 @@ const nextConfig = {
     '/api/images/resolve': ['./.git/**/*', './media/**/*', './content/**/*', './.next/cache/**/*', './package-lock.json'],
   },
   outputFileTracingIncludes: {
+    // The operator migration route reads versioned SQL files from disk.
+    '/api/database/create-tables': ['../../packages/db/supabase/migrations/**/*'],
     // Template Library reads private .md templates from ./content at runtime. Runtime
     // fs reads aren't statically traceable, so the directory must be bundled explicitly.
     '/api/settings/reports/template-library': ['./content/**/*'],

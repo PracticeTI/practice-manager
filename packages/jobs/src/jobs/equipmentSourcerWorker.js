@@ -1,7 +1,5 @@
 import { detectDatabaseType, getDatabaseConnection } from '../database.js'
-import { ensureEquipmentSourcerQueueTable, resolveEquipmentSourcerQueueTableName } from './equipmentSourcerQueue.js'
-import { missingTables } from '../pgOptionalDdl.js'
-import { ensurePermissiveRowLevelSecurity } from './postgresRls.js'
+import { resolveEquipmentSourcerQueueTableName } from './equipmentSourcerQueue.js'
 
 const DEFAULT_BATCH_SIZE = 10
 const DEFAULT_POLL_SECONDS = 200
@@ -163,54 +161,6 @@ function isOtf10Report(row) {
     return reportType.includes('otf10') || reportType.includes('home services review')
 }
 
-function getResultsSchema(table, dbType) {
-    if (dbType === 'postgresql') {
-        return `
-      CREATE TABLE IF NOT EXISTS ${table} (
-        id BIGSERIAL PRIMARY KEY,
-        domain VARCHAR(100) NOT NULL,
-        patient_id BIGINT NOT NULL,
-        patient_name TEXT,
-        status VARCHAR(32) NOT NULL DEFAULT 'ready',
-        suggestions_json TEXT NOT NULL DEFAULT '[]',
-        source_report_id BIGINT,
-        source_report_updated_at TIMESTAMP NULL,
-        last_job_id BIGINT,
-        created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-        updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-        CONSTRAINT ${table}_domain_patient_unique UNIQUE (domain, patient_id)
-      )
-    `
-    }
-
-    return `
-      CREATE TABLE IF NOT EXISTS ${table} (
-        id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
-        domain VARCHAR(100) NOT NULL,
-        patient_id BIGINT NOT NULL,
-        patient_name TEXT,
-        status VARCHAR(32) NOT NULL DEFAULT 'ready',
-        suggestions_json LONGTEXT NOT NULL,
-        source_report_id BIGINT NULL,
-        source_report_updated_at DATETIME NULL,
-        last_job_id BIGINT NULL,
-        created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-        updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-        UNIQUE KEY ${table}_domain_patient_unique (domain, patient_id)
-      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
-    `
-}
-
-async function ensureResultsTable(connection, dbType, table) {
-    const create = getResultsSchema(table, dbType)
-    if (dbType !== 'postgresql' || (await missingTables(connection, [table])).length > 0) {
-        await connection.query(create)
-    }
-    if (dbType === 'postgresql') {
-        await ensurePermissiveRowLevelSecurity(connection, table, `${table}_rls_policy`)
-    }
-}
-
 async function fetchLatestReport(connection, dbType, table, domain, patientId) {
     const sql = `
       SELECT id, patient_name, report_markdown, source_metadata_json, updated_at, created_at
@@ -343,8 +293,6 @@ export async function runEquipmentSourcerWorkerCycle(options = {}) {
     let connection = null
     try {
         connection = await getDatabaseConnection()
-        await ensureEquipmentSourcerQueueTable(connection, dbType, config.queueTable)
-        await ensureResultsTable(connection, dbType, config.resultsTable)
         const reclaimed = await reclaimStaleJobs(connection, dbType, config.queueTable, config.staleProcessingMinutes)
         const jobs = await claimJobs(connection, dbType, config.queueTable, config, `two-equipment-sourcer-${process.pid}`)
         if (jobs.length === 0) return { skipped: true, reason: reclaimed ? 'reclaimed-only' : 'empty', reclaimed }

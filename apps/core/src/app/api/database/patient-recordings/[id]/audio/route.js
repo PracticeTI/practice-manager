@@ -2,7 +2,6 @@ import { NextResponse } from 'next/server'
 import { detectDatabaseType } from '@/lib/database'
 import { isSuperAdmin, verifyAdminToken } from '@/lib/auth'
 import { getDomainBoundConnection } from '@/lib/domainScopedConnection'
-import { ensurePatientRecordingsTable } from '@/lib/patientRecordingsTable'
 import { verifyRecordingAccessToken } from '@/lib/recordingAccessToken'
 import { RANGE_UNSATISFIABLE, parseByteRange, planChunkReads, sumChunkBytes } from '@/lib/recordingByteRange'
 
@@ -94,7 +93,6 @@ export async function GET(request, { params }) {
 
     let connection = null
     try {
-        await ensurePatientRecordingsTable()
         connection = await getDomainBoundConnection(context.domain)
 
         const recordingResult = await connection.query(

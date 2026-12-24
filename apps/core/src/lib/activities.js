@@ -9,7 +9,6 @@
 
 import { detectDatabaseType, getDatabaseConnection } from '@/lib/database'
 import { verifyAdminToken, verifyServiceAuth } from '@/lib/auth'
-import { ensureActivitiesTable } from '@/lib/activitiesTable'
 import {
     buildActivityDeepLink,
     describeImportSummary,
@@ -20,15 +19,6 @@ import {
 
 const SERVICE_ACTOR = { actorType: 'agent', actorId: 'service', actorName: 'Domain service', actorRole: null }
 const SYSTEM_ACTOR = { actorType: 'system', actorId: null, actorName: 'System', actorRole: null }
-
-// The schema is static, so the DDL only needs to run once per process.
-let activitiesTableReady = false
-
-async function ensureActivitiesReady() {
-    if (activitiesTableReady) return
-    await ensureActivitiesTable()
-    activitiesTableReady = true
-}
 
 function normalizeText(value, maxLength = 255) {
     const text = String(value ?? '').trim()
@@ -198,8 +188,6 @@ export async function recordActivity({
         )
 
         if (detectDatabaseType() !== 'postgresql') return null
-        await ensureActivitiesReady()
-
         if (!activeConnection) {
             activeConnection = await getDatabaseConnection()
             ownsConnection = true

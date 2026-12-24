@@ -1,6 +1,5 @@
 import { NextResponse } from 'next/server'
 import { detectDatabaseType } from '@/lib/database'
-import { ensurePatientServiceAgreementsTables } from '@/lib/patientServiceAgreementsTable'
 import { resolveAdminDomainScope } from '@/lib/adminDomainScope'
 import { getDomainBoundConnection } from '@/lib/domainScopedConnection'
 import { activityActorFromAdminUser, recordActivity } from '@/lib/activities'
@@ -39,7 +38,6 @@ export async function GET(request) {
         const status = String(searchParams.get('status') || '').trim().toLowerCase()
         const limit = parseLimit(searchParams.get('limit'))
 
-        await ensurePatientServiceAgreementsTables()
         connection = await getDomainBoundConnection(domain)
 
         let query = `${buildServiceAgreementSelect()} WHERE sa.domain = $1`
@@ -104,7 +102,6 @@ export async function POST(request) {
             return NextResponse.json({ success: false, error: 'metadata must be an object or null' }, { status: 400 })
         }
 
-        await ensurePatientServiceAgreementsTables()
         connection = await getDomainBoundConnection(domain)
 
         const exists = await patientExists(connection, dbType, patientId, domain)

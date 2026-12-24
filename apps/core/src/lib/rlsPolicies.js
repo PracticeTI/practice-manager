@@ -1,6 +1,10 @@
-import { IDENTITY_TABLES } from './identitySchema.js'
-
-export { IDENTITY_TABLES }
+export const IDENTITY_TABLES = [
+    'users',
+    'user_emails',
+    'user_credentials',
+    'user_tokens',
+    'auth_identities',
+]
 
 // Row-level security policies for every table that had RLS enabled without a
 // policy. Tables are grouped by access model; see docs/postgres-rls-rollout.md.

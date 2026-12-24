@@ -5,7 +5,6 @@ import { resolveAssessmentTemplateId as resolveSharedAssessmentTemplateId } from
 import { readAssessmentTemplatesForDomain } from '@/lib/reportSettingsStore'
 import { buildReportAiUsagePayload } from '@/lib/reportAiUsagePayload'
 import { DOMAIN_AI_FEATURE_SCRIBE } from '@/lib/domainAiFeatures'
-import { missingTables, runOptionalDdl } from './pgOptionalDdl.js'
 
 const DEFAULT_SCRIBE_QUEUE_TABLE = 'patient_transcript_scribe_jobs'
 const ASSESSMENT_STYLE_CONFIG_KEYS = {
@@ -24,62 +23,6 @@ export function resolveScribeQueueTableName() {
         throw new Error('SCRIBE_QUEUE_TABLE must be a safe SQL identifier (letters, numbers, underscore)')
     }
     return table
-}
-
-function getScribeQueueSchemaStatements(table, dbType) {
-    if (dbType === 'postgresql') {
-        return {
-            create: `
-      CREATE TABLE IF NOT EXISTS ${table} (
-        id BIGSERIAL PRIMARY KEY,
-        status VARCHAR(32) NOT NULL DEFAULT 'queued',
-        domain VARCHAR(100) NOT NULL,
-        patient_id BIGINT NOT NULL,
-        patient_name TEXT,
-        transcription_id BIGINT,
-        event_type VARCHAR(80) NOT NULL DEFAULT 'transcript_completed',
-        requested_action VARCHAR(80) NOT NULL DEFAULT 'summarize_transcript',
-        payload_json TEXT NOT NULL DEFAULT '{}',
-        attempts INTEGER NOT NULL DEFAULT 0,
-        max_attempts INTEGER,
-        next_attempt_at TIMESTAMP NULL,
-        claimed_at TIMESTAMP NULL,
-        claimed_by VARCHAR(128),
-        completed_at TIMESTAMP NULL,
-        error_message TEXT,
-        created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-        updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
-      )
-    `,
-            indexes: [
-                `CREATE INDEX IF NOT EXISTS ${table}_status_next_attempt_idx ON ${table} (status, next_attempt_at)`,
-                `CREATE INDEX IF NOT EXISTS ${table}_domain_patient_idx ON ${table} (domain, patient_id, created_at)`,
-                `CREATE INDEX IF NOT EXISTS ${table}_transcription_idx ON ${table} (transcription_id)`
-            ]
-        }
-    }
-
-    throw new Error(`Unsupported database type for scribe queue fallback writes: ${dbType}`)
-}
-
-// Exported for the owner schema pass; enqueuePatientScribeJob() would otherwise
-// have to insert a job to create the table.
-export async function ensureScribeQueueTable(connection, dbType, table = resolveScribeQueueTableName()) {
-    return ensureLocalScribeQueueTable(connection, dbType, table)
-}
-
-async function ensureLocalScribeQueueTable(connection, dbType, table) {
-    const schema = getScribeQueueSchemaStatements(table, dbType)
-    // `CREATE TABLE IF NOT EXISTS` still asks for CREATE on the schema, so a
-    // constrained runtime role is refused even when the queue table is already there.
-    if ((await missingTables(connection, [table])).length > 0) {
-        await connection.query(schema.create)
-    }
-
-    // A non-owner role cannot create the indexes; the queue still works without them.
-    for (const indexStatement of schema.indexes) {
-        await runOptionalDdl(connection, indexStatement)
-    }
 }
 
 function normalizeDelaySeconds(value) {
@@ -184,8 +127,6 @@ async function enqueuePatientScribeJobLocalFallback({
     forceRedraft = false,
 }) {
     const table = resolveScribeQueueTableName()
-    await ensureLocalScribeQueueTable(connection, dbType, table)
-
     const normalizedDelaySeconds = normalizeDelaySeconds(delaySeconds)
     const payload = {
         domain,

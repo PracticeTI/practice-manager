@@ -1,6 +1,5 @@
 import { NextResponse } from 'next/server'
 import { detectDatabaseType } from '@/lib/database'
-import { ensurePatientQuotesTables } from '@/lib/patientQuotesTable'
 import { resolveAdminDomainScope } from '@/lib/adminDomainScope'
 import { getDomainBoundConnection } from '@/lib/domainScopedConnection'
 import {
@@ -55,7 +54,6 @@ export async function GET(request, { params }) {
 
     let connection = null
     try {
-        await ensurePatientQuotesTables()
         connection = await getDomainBoundConnection(domain)
 
         const result = await connection.query(
@@ -104,7 +102,6 @@ export async function POST(request, { params }) {
             return NextResponse.json({ success: false, error: 'metadata must be an object or null' }, { status: 400 })
         }
 
-        await ensurePatientQuotesTables()
         connection = await getDomainBoundConnection(domain)
 
         const quote = await loadQuoteHeader(connection, quoteId, domain)

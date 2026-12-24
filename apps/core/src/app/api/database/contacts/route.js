@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server'
 import { detectDatabaseType } from '@/lib/database'
-import { ensureContactsTable, linkContactToPatient } from '@/lib/contactsTable'
+import { linkContactToPatient } from '@/lib/contactsTable'
 import { patientsTableExists, patientsBelongToDomain } from '@/lib/patientsTable'
 import { resolveAdminDomainScope } from '@/lib/adminDomainScope'
 import { getDomainBoundConnection } from '@/lib/domainScopedConnection'
@@ -41,7 +41,6 @@ export async function GET(request) {
         const limit = parseLimit(searchParams.get('limit'))
         const patientId = validateId(searchParams.get('patientId'))
 
-        await ensureContactsTable()
         connection = await getDomainBoundConnection(domain)
 
         // The patient name is only joined when the table exists, so a domain that
@@ -113,7 +112,6 @@ export async function POST(request) {
 
         const patientIds = updates.find((update) => update.key === 'patient_ids')?.value || []
 
-        await ensureContactsTable()
         connection = await getDomainBoundConnection(domain)
 
         if (!(await patientsBelongToDomain(connection, patientIds, domain))) {

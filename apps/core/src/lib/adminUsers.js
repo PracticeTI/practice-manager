@@ -10,7 +10,6 @@
  * Each user profile also carries an optional contact `email` and IANA
  * `timezone` (e.g. Australia/Sydney).
  */
-import { runOptionalDdl, whenTablesMissing } from './pgOptionalDdl.js'
 import { ADMIN_ROLE_DOMAIN_ADMIN, ADMIN_ROLE_LEGACY_ADMIN, DEFAULT_ADMIN_ROLE } from './adminRoles.js'
 import { ensureAdminIdentity } from './identityEmails.js'
 
@@ -106,28 +105,7 @@ export async function verifyPassword(password, storedHash) {
     }
 }
 
-async function ensureAdminUsersTable(client, dbType) {
-    await whenTablesMissing(client, ['admin_users'], async () => {
-        await client.query(`
-            CREATE TABLE IF NOT EXISTS admin_users (
-                id SERIAL PRIMARY KEY,
-                username VARCHAR(100) UNIQUE NOT NULL,
-                role VARCHAR(50) NOT NULL DEFAULT 'admin',
-                domain VARCHAR(100),
-                email VARCHAR(255),
-                timezone VARCHAR(100),
-                created_at TIMESTAMPTZ DEFAULT NOW()
-            )
-        `)
-    })
-
-    // Add the profile columns to tables created before they existed. An `ALTER`
-    // needs table ownership even when the column is already there, so a constrained
-    // runtime role has to skip it — the read that follows fails loudly if a column
-    // really is missing.
-    await runOptionalDdl(client, 'ALTER TABLE admin_users ADD COLUMN IF NOT EXISTS email VARCHAR(255)')
-    await runOptionalDdl(client, 'ALTER TABLE admin_users ADD COLUMN IF NOT EXISTS timezone VARCHAR(100)')
-
+async function normalizeLegacyAdminRoles(client) {
     await renameLegacyDomainAdmins(client)
 }
 
@@ -176,7 +154,7 @@ export async function findAdminUserByUsername(username) {
 
     const client = await getDatabaseConnection()
     try {
-        await ensureAdminUsersTable(client, dbType)
+        await normalizeLegacyAdminRoles(client)
         const result = await client.query(
             `SELECT ${ADMIN_USER_COLUMNS}
              FROM admin_users
@@ -197,7 +175,7 @@ export async function listAdminUsers() {
 
     const client = await getDatabaseConnection()
     try {
-        await ensureAdminUsersTable(client, dbType)
+        await normalizeLegacyAdminRoles(client)
         const result = await client.query(
             `SELECT ${ADMIN_USER_COLUMNS} FROM admin_users ORDER BY created_at ASC`
         )
@@ -287,7 +265,7 @@ export async function findAdminUserById(id) {
 
     const client = await getDatabaseConnection()
     try {
-        await ensureAdminUsersTable(client, dbType)
+        await normalizeLegacyAdminRoles(client)
         const result = await client.query(
             `SELECT ${ADMIN_USER_COLUMNS} FROM admin_users WHERE id = $1`,
             [id]
@@ -315,7 +293,7 @@ export async function createAdminUser({
     const providedConnection = options?.connection || null
     const client = providedConnection || await getDatabaseConnection()
     try {
-        await ensureAdminUsersTable(client, dbType)
+        await normalizeLegacyAdminRoles(client)
         await client.query('BEGIN')
         try {
             const result = await client.query(
@@ -369,7 +347,7 @@ export async function updateAdminUser(id, fields = {}, options = {}) {
     const providedConnection = options?.connection || null
     const client = providedConnection || await getDatabaseConnection()
     try {
-        await ensureAdminUsersTable(client, dbType)
+        await normalizeLegacyAdminRoles(client)
         const result = await client.query(
             `UPDATE admin_users SET ${assignments.join(', ')} WHERE id = $${values.length} RETURNING ${ADMIN_USER_COLUMNS}`,
             values

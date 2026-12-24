@@ -229,9 +229,9 @@ function normalizeEmail(value) {
 }
 
 function resolveEmailQueueTableName() {
-    const table = String(process.env.EMAIL_QUEUE_TABLE || DEFAULT_EMAIL_QUEUE_TABLE).trim()
+    const table = DEFAULT_EMAIL_QUEUE_TABLE
     if (!isSafeSqlIdentifier(table)) {
-        throw new Error('EMAIL_QUEUE_TABLE must be a safe SQL identifier (letters, numbers, underscore)')
+        throw new Error('Outbound message queue table must be a safe SQL identifier')
     }
     return table
 }

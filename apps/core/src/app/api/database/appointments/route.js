@@ -1,6 +1,5 @@
 import { NextResponse } from 'next/server'
 import { detectDatabaseType } from '@/lib/database'
-import { ensureSchedulingTables } from '@/lib/schedulingTables'
 import { isScheduleConflictError, SCHEDULE_CONFLICT_MESSAGE } from '@/lib/schedulingConstraint'
 import { findInvalidDomainReferences } from '@/lib/schedulingReferences'
 import { syncReminderRowsForAppointment } from '@/lib/appointmentReminders'
@@ -62,7 +61,6 @@ export async function GET(request) {
         const includeArchived = ['1', 'true', 'yes'].includes(cleanString(searchParams.get('includeArchived')).toLowerCase())
         const limit = parseLimit(searchParams.get('limit'))
 
-        await ensureSchedulingTables()
         connection = await getDomainBoundConnection(domain)
 
         const select = buildAppointmentSelect(dbType)
@@ -154,7 +152,6 @@ export async function POST(request) {
             return NextResponse.json({ success: false, error: 'starts_at is required' }, { status: 400 })
         }
 
-        await ensureSchedulingTables()
         connection = await getDomainBoundConnection(domain)
 
         const referenceErrors = await findInvalidDomainReferences(connection, domain, fields)

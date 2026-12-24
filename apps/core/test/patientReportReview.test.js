@@ -10,7 +10,6 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 
 import {
-    ensureReportReviewColumns,
     loadLatestReportJob,
     loadLatestReportJobs,
     markReportJobReviewed,
@@ -63,16 +62,6 @@ test('a queue table without the review columns still reads as unopened', () => {
 
     assert.equal(row.reviewedAt, null)
     assert.equal(isUnreviewedReportJob(row), true)
-})
-
-test('the review columns are added as an upgrade to the worker table', async () => {
-    const connection = fakeConnection()
-    await ensureReportReviewColumns(connection, 'patient_report_jobs')
-
-    assert.deepEqual(connection.queries.map((query) => query.sql), [
-        'ALTER TABLE patient_report_jobs ADD COLUMN IF NOT EXISTS reviewed_at TIMESTAMP NULL',
-        'ALTER TABLE patient_report_jobs ADD COLUMN IF NOT EXISTS reviewed_by VARCHAR(128)',
-    ])
 })
 
 test('a review is written only onto a job that finished', async () => {

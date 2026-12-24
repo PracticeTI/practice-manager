@@ -1,7 +1,6 @@
 import { NextResponse } from 'next/server'
 import { detectDatabaseType, getDatabaseConnection } from '@/lib/database'
 import { verifyAdminToken } from '@/lib/auth'
-import { ensurePatientTranscriptionsTable } from '@/lib/patientTranscriptionsTable'
 import { cleanupRecyclingItems, fetchRecyclingItems, restoreRecyclingItem } from '@/lib/recycling'
 
 function normalizeDomain(value) {
@@ -75,7 +74,6 @@ export async function POST(request) {
             return NextResponse.json({ success: false, error: 'Unsupported recycling action' }, { status: 400 })
         }
 
-        await ensurePatientTranscriptionsTable()
         connection = await getDatabaseConnection()
 
         if (action === 'cleanup') {
@@ -133,7 +131,6 @@ export async function GET(request) {
         const limit = parseLimit(searchParams.get('limit'))
         const sourceKey = normalizeDomain(searchParams.get('type') || 'all') || 'all'
 
-        await ensurePatientTranscriptionsTable()
         connection = await getDatabaseConnection()
 
         const data = await fetchRecyclingItems({

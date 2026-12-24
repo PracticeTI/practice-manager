@@ -16,7 +16,6 @@
 
 import { getDatabaseConnection } from './database.js'
 import { withPostgresRlsContext } from './postgresRlsContext.js'
-import { ensurePatientFilesTable } from './patientFilesTable.js'
 import { extractAttachmentText, ATTACHMENT_TEXT_OK } from './attachmentText.js'
 import { readStoredFileBuffer } from './fileStore.js'
 import { MAX_ANALYSIS_DOCUMENT_TEXT_CHARS, normalizeAnalysisDocuments } from './analysisEvidenceDocumentScope.js'
@@ -71,7 +70,6 @@ export async function loadAnalysisEvidenceDocuments({ domain, patientId } = {}) 
 
     let connection = null
     try {
-        await ensurePatientFilesTable()
         connection = await getDatabaseConnection()
         const result = await withPostgresRlsContext(
             connection,

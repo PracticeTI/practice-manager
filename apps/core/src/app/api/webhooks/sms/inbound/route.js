@@ -1,7 +1,6 @@
 import { NextResponse } from 'next/server'
 import { detectDatabaseType } from '@/lib/database'
 import { getSuperAdminConnection } from '@/lib/domainScopedConnection'
-import { ensureSchedulingTables } from '@/lib/schedulingTables'
 import { phoneMatchKey, resolvePatientContact } from '@/lib/appointmentMessaging'
 import { cancelPendingReminders } from '@/lib/appointmentReminders'
 
@@ -98,7 +97,6 @@ export async function POST(request) {
 
     let connection = null
     try {
-        await ensureSchedulingTables()
         // The sender's phone number is matched against every tenant's upcoming
         // appointments, so the read is cross-domain; the update is then keyed by
         // the matched row's own domain.

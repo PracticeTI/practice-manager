@@ -1,6 +1,5 @@
 import { NextResponse } from 'next/server'
 import { detectDatabaseType, getDatabaseConnection } from '@/lib/database'
-import { ensureFormsTable } from '@/lib/formsTable'
 import { clientIp, consumeRateLimit } from '@/lib/rateLimits'
 import {
     extractIntakeContact,
@@ -51,7 +50,6 @@ export async function POST(request) {
             return jsonError('Please agree to the consent statement to continue', 400)
         }
 
-        await ensureFormsTable()
         connection = await getDatabaseConnection()
 
         const limited = await consumeRateLimit(connection, {
