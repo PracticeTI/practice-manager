@@ -17,7 +17,7 @@
     "./fcaReportTemplate": "./src/jobs/fcaReportTemplate.js"
   },
   "engines": {
-    "node": ">=22.13.0 <23 || >=24"
+    "node": ">=26"
   },
   "scripts": {
     "test": "node --test \"test/**/*.test.js\"",

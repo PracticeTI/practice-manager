@@ -4,6 +4,7 @@ import { Fragment, Suspense, useCallback, useEffect, useMemo, useRef, useState }
 import { useRouter } from 'next/navigation'
 import { MoreVertical } from 'lucide-react'
 import AdminHeader from '@/admin-ui/components/AdminHeader'
+import SinglePatientPicker from '@/admin-ui/components/SinglePatientPicker'
 import { getCurrentUser, getOrCreateAdminTokenForLocalhost } from '@/lib/clientAdminAuth'
 import { DEFAULT_DOMAIN_MODE, getEffectiveDomainMode } from '@/lib/domainMode'
 import { isDocsBackedPageEnabled } from '@/lib/domainFeatureFlags'
@@ -51,6 +52,7 @@ function FormsPageContent() {
     const [searchQuery, setSearchQuery] = useState('')
     const [includeArchived, setIncludeArchived] = useState(false)
     const [expandedFormId, setExpandedFormId] = useState(null)
+    const [activeActionsFormId, setActiveActionsFormId] = useState(null)
 
     // Kept in a ref so `refreshForms` stays stable and the checkbox can trigger
     // a refetch with the freshly toggled value.
@@ -148,6 +150,26 @@ function FormsPageContent() {
             document.removeEventListener('keydown', handleKeyDown)
         }
     }, [importMenuOpen])
+
+    useEffect(() => {
+        if (activeActionsFormId === null) return undefined
+
+        const handlePointerDown = (event) => {
+            const target = event.target
+            if (target?.closest?.('[data-form-actions]')) return
+            setActiveActionsFormId(null)
+        }
+        const handleKeyDown = (event) => {
+            if (event.key === 'Escape') setActiveActionsFormId(null)
+        }
+
+        document.addEventListener('mousedown', handlePointerDown)
+        document.addEventListener('keydown', handleKeyDown)
+        return () => {
+            document.removeEventListener('mousedown', handlePointerDown)
+            document.removeEventListener('keydown', handleKeyDown)
+        }
+    }, [activeActionsFormId])
 
     useEffect(() => {
         let cancelled = false
@@ -322,6 +344,36 @@ function FormsPageContent() {
         } catch (error) {
             setStatusMessage(error?.message || 'Failed to delete form')
             setStatusTone('error')
+        }
+    }, [activeDomain, getAdminAuthHeaders, refreshForms])
+
+    const [linkBusyFormId, setLinkBusyFormId] = useState(null)
+
+    const updateFormPatient = useCallback(async (row, patient) => {
+        setLinkBusyFormId(row.id)
+        setStatusMessage('')
+        try {
+            const headers = await getAdminAuthHeaders()
+            const query = new URLSearchParams({ domain: activeDomain })
+            const response = await fetchWithTimeout(`/api/database/forms/${row.id}?${query.toString()}`, {
+                method: 'PATCH',
+                headers: { ...headers, 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    domain: activeDomain,
+                    patient_id: patient?.id || null,
+                    patient_name: patient?.name || null,
+                }),
+            })
+            const data = await response.json().catch(() => ({}))
+            if (!response.ok) throw new Error(data?.error || 'Failed to update form link')
+            await refreshForms(activeDomain)
+            setStatusMessage(patient ? `Form linked to ${patient.name}.` : 'Form unlinked from patient.')
+            setStatusTone('success')
+        } catch (error) {
+            setStatusMessage(error?.message || 'Failed to update form link')
+            setStatusTone('error')
+        } finally {
+            setLinkBusyFormId(null)
         }
     }, [activeDomain, getAdminAuthHeaders, refreshForms])
 
@@ -593,7 +645,17 @@ function FormsPageContent() {
                                                     )}
                                                 </td>
                                                 <td className="px-3 py-2 font-medium text-gray-900">
-                                                    {row.linked_patient_name || row.patient_name || '—'}
+                                                    {row.patient_id ? (
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => openPatient(row)}
+                                                            className="font-medium text-gray-900 underline decoration-gray-300 underline-offset-2 hover:text-blue-700 hover:decoration-blue-400"
+                                                        >
+                                                            {row.linked_patient_name || row.patient_name || `Patient #${row.patient_id}`}
+                                                        </button>
+                                                    ) : (
+                                                        <span>{row.patient_name || '—'}</span>
+                                                    )}
                                                     {row.patient_id ? (
                                                         <span className="block text-xs text-emerald-700">Linked</span>
                                                     ) : row.patient_name ? (
@@ -601,17 +663,19 @@ function FormsPageContent() {
                                                     ) : null}
                                                 </td>
                                                 <td className="px-3 py-2 text-gray-700">
-                                                    {row.title || '—'}
-                                                    <span className="block text-xs text-gray-500">{row.submitted_message || ''}</span>
-                                                </td>
-                                                <td className="px-3 py-2 text-gray-700">
                                                     <button
                                                         type="button"
                                                         onClick={() => setExpandedFormId(isExpanded ? null : row.id)}
-                                                        className="text-xs font-medium text-gray-700 underline decoration-gray-300 underline-offset-2 hover:text-gray-900"
+                                                        className="font-medium text-gray-700 underline decoration-gray-300 underline-offset-2 hover:text-blue-700 hover:decoration-blue-400"
                                                     >
-                                                        {isExpanded ? 'Hide' : 'View'} {Object.keys(row.answers || {}).length} mapped answer(s)
+                                                        {row.title || 'Untitled form'}
                                                     </button>
+                                                    <span className="block text-xs text-gray-500">{row.submitted_message || ''}</span>
+                                                </td>
+                                                <td className="px-3 py-2 text-gray-700">
+                                                    <span className="text-xs text-gray-700">
+                                                        {Object.keys(row.answers || {}).length} mapped answer(s)
+                                                    </span>
                                                     <span className="block text-xs text-gray-500">{describeFormSummary(row)}</span>
                                                 </td>
                                                 <td className="px-3 py-2 text-xs text-gray-500">
@@ -619,23 +683,48 @@ function FormsPageContent() {
                                                     <span className="block text-gray-400">{row.external_source}</span>
                                                 </td>
                                                 <td className="px-3 py-2">
-                                                    <div className="flex items-center gap-2">
-                                                        {row.patient_id ? (
-                                                            <button
-                                                                type="button"
-                                                                onClick={() => openPatient(row)}
-                                                                className="rounded-md border border-gray-300 bg-white px-3 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-50"
-                                                            >
-                                                                Open patient
-                                                            </button>
-                                                        ) : null}
+                                                    <div className="relative" data-form-actions>
                                                         <button
                                                             type="button"
-                                                            onClick={() => deleteForm(row)}
-                                                            className="rounded-md border border-red-200 bg-white px-3 py-1.5 text-xs font-medium text-red-700 hover:bg-red-50"
+                                                            onClick={() => setActiveActionsFormId((current) => (
+                                                                String(current) === String(row.id) ? null : row.id
+                                                            ))}
+                                                            className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-gray-300 bg-white text-gray-600 hover:bg-gray-50"
+                                                            aria-label={`Actions for ${row.title || 'form'}`}
+                                                            aria-haspopup="true"
+                                                            aria-expanded={String(activeActionsFormId) === String(row.id)}
                                                         >
-                                                            Delete
+                                                            <MoreVertical className="h-4 w-4" aria-hidden="true" />
                                                         </button>
+                                                        {String(activeActionsFormId) === String(row.id) && (
+                                                            <div className="absolute right-0 z-30 mt-1 w-72 rounded-md border border-gray-200 bg-white p-3 shadow-lg">
+                                                                <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-gray-500">Link patient</p>
+                                                                <SinglePatientPicker
+                                                                    domain={activeDomain}
+                                                                    value={row.patient_id ? {
+                                                                        id: row.patient_id,
+                                                                        name: row.linked_patient_name || row.patient_name || `Patient #${row.patient_id}`,
+                                                                    } : null}
+                                                                    onChange={(patient) => {
+                                                                        updateFormPatient(row, patient)
+                                                                        setActiveActionsFormId(null)
+                                                                    }}
+                                                                    disabled={linkBusyFormId === row.id}
+                                                                />
+                                                                <div className="mt-3 border-t border-gray-100 pt-2">
+                                                                    <button
+                                                                        type="button"
+                                                                        onClick={() => {
+                                                                            setActiveActionsFormId(null)
+                                                                            deleteForm(row)
+                                                                        }}
+                                                                        className="block w-full rounded-md px-3 py-2 text-left text-xs font-medium text-red-700 hover:bg-red-50"
+                                                                    >
+                                                                        Delete form
+                                                                    </button>
+                                                                </div>
+                                                            </div>
+                                                        )}
                                                     </div>
                                                 </td>
                                             </tr>

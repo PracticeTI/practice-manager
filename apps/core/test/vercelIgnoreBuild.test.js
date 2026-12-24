@@ -43,7 +43,7 @@ function runScript(root, cwd = root) {
 test('skips the build for a documentation-only commit', () => {
     const project = createProject()
     project.commit({ 'package.json': '{}\n' })
-    project.commit({ 'README.md': '# Readme\n', 'docs/roadmap/auth.md': '# Auth\n' })
+    project.commit({ 'README.md': '# Readme\n', 'docs/roadmap/federated-auth.md': '# Auth\n' })
 
     const result = runScript(project.root)
 
@@ -54,7 +54,7 @@ test('skips the build for a documentation-only commit', () => {
 test('builds when the commit also changes the app', () => {
     const project = createProject()
     project.commit({ 'package.json': '{}\n' })
-    project.commit({ 'docs/roadmap/auth.md': '# Auth\n', 'apps/core/package.json': '{}\n' })
+    project.commit({ 'docs/roadmap/federated-auth.md': '# Auth\n', 'apps/core/package.json': '{}\n' })
 
     const result = runScript(project.root)
 
@@ -77,7 +77,7 @@ test('builds on a workspace package change even from the app directory', () => {
 
 test('builds when there is no parent commit to diff against', () => {
     const project = createProject()
-    project.commit({ 'docs/roadmap/auth.md': '# Auth\n' })
+    project.commit({ 'docs/roadmap/federated-auth.md': '# Auth\n' })
 
     const result = runScript(project.root)
 

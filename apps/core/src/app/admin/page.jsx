@@ -1825,6 +1825,18 @@ export default function AdminDashboard() {
       if (tasksPageEnabledOverride) {
         const tasksQuery = new URLSearchParams(query)
         tasksQuery.set('limit', String(DASHBOARD_TASK_PREVIEW_LIMIT))
+        let soloBackup = {}
+        if (window.practiceManager?.exportGetSchedule) {
+          const scheduleResult = await window.practiceManager.exportGetSchedule()
+          if (scheduleResult?.ok) {
+            soloBackup = {
+              enabled: scheduleResult.schedule?.enabled === true,
+              installedAt: scheduleResult.schedule?.installedAt || '',
+            }
+            tasksQuery.set('soloBackupEnabled', soloBackup.enabled ? 'true' : 'false')
+            if (soloBackup.installedAt) tasksQuery.set('soloInstalledAt', soloBackup.installedAt)
+          }
+        }
 
         const tasksResponse = await fetch(`/api/admin/tasks?${tasksQuery.toString()}`, {
           mode: 'cors',
@@ -2593,13 +2605,28 @@ export default function AdminDashboard() {
     if (!token || !itemKey || taskPreviewDismissing) return
 
     const domainKey = getDashboardDomainKey()
+    let soloBackup = {}
+    if (window.practiceManager?.exportGetSchedule) {
+      const scheduleResult = await window.practiceManager.exportGetSchedule()
+      if (scheduleResult?.ok) {
+        soloBackup = {
+          enabled: scheduleResult.schedule?.enabled === true,
+          installedAt: scheduleResult.schedule?.installedAt || '',
+        }
+      }
+    }
 
     setTaskPreviewDismissing(true)
     try {
       const response = await fetch(`/api/admin/tasks?domain=${encodeURIComponent(domainKey)}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ action: 'dismiss', itemKey }),
+        body: JSON.stringify({
+          action: 'dismiss',
+          itemKey,
+          soloBackupEnabled: soloBackup.enabled,
+          soloInstalledAt: soloBackup.installedAt,
+        }),
       })
 
       if (!response.ok) return

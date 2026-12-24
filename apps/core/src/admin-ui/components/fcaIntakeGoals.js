@@ -100,7 +100,11 @@ export function extractIntakeGoals(patient) {
     const profileGoals = clinicalProfile
         .filter((entry) => {
             const label = normalizeAnswerKey(entry?.label)
-            return label === 'ndis objective' || label === 'ndis goal' || label === 'ndis goals'
+            return label === 'ndis objective'
+                || label === 'ndis goal'
+                || label === 'ndis goals'
+                || label === 'goal'
+                || label === 'goals'
         })
         .map((entry) => String(entry?.value ?? '').trim())
         .filter(Boolean)

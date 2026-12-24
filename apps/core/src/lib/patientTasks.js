@@ -32,6 +32,17 @@ export const CONTACT_ENQUIRY_GROUP_KEY = 'website-enquiries'
 export const CONTACT_ENQUIRY_GROUP_LABEL = 'Website enquiries'
 export const PRACTICE_SETUP_GROUP_KEY = 'practice-setup'
 export const PRACTICE_SETUP_GROUP_LABEL = 'Practice setup'
+export const SOLO_BACKUP_SETUP_TASK_KEY = 'practice-setup:solo-backups'
+const TWO_DAYS_MS = 2 * 24 * 60 * 60 * 1000
+
+function isoWeekKey(date) {
+    const value = date instanceof Date ? date : new Date(date)
+    if (Number.isNaN(value.getTime())) return ''
+    const weekStart = new Date(Date.UTC(value.getUTCFullYear(), value.getUTCMonth(), value.getUTCDate()))
+    const day = (weekStart.getUTCDay() + 6) % 7
+    weekStart.setUTCDate(weekStart.getUTCDate() - day)
+    return weekStart.toISOString().slice(0, 10)
+}
 
 /** Deep link into a patient record, on the tab that holds the work. */
 export function buildPatientTaskHref(patientId, tab) {
@@ -132,7 +143,13 @@ export function isPracticeSetupGroup(group) {
 }
 
 /** First-run setup, expressed as ordinary Tasks entries instead of an interrupting modal. */
-export function buildPracticeSetupGroup({ databaseConfigured = true, aiProviderConfigured = true } = {}) {
+export function buildPracticeSetupGroup({
+    databaseConfigured = true,
+    aiProviderConfigured = true,
+    soloBackupConfigured = null,
+    soloInstalledAt = null,
+    now = new Date(),
+} = {}) {
     const items = []
 
     if (databaseConfigured !== true) {
@@ -169,6 +186,33 @@ export function buildPracticeSetupGroup({ databaseConfigured = true, aiProviderC
             patientName: PRACTICE_SETUP_GROUP_LABEL,
             href: '/admin/tools?setup=1',
         })
+    }
+
+    if (soloBackupConfigured === false) {
+        const installedAt = new Date(soloInstalledAt || '')
+        const nowValue = now instanceof Date ? now : new Date(now)
+        if (
+            soloInstalledAt
+            && !Number.isNaN(installedAt.getTime())
+            && !Number.isNaN(nowValue.getTime())
+            && nowValue.getTime() - installedAt.getTime() >= TWO_DAYS_MS
+        ) {
+            items.push({
+                key: SOLO_BACKUP_SETUP_TASK_KEY,
+                kind: 'setup',
+                tab: null,
+                count: 1,
+                title: 'Set up automatic backups',
+                detail: 'Enable scheduled Solo backups and choose a folder to keep this practice recoverable.',
+                actionLabel: 'Set up backups',
+                workerLabel: 'Practice setup',
+                oldestCreatedAt: new Date(installedAt.getTime() + TWO_DAYS_MS).toISOString(),
+                recordIds: [isoWeekKey(nowValue)],
+                patientId: null,
+                patientName: PRACTICE_SETUP_GROUP_LABEL,
+                href: '/admin/tools/import-export',
+            })
+        }
     }
 
     if (items.length === 0) return null

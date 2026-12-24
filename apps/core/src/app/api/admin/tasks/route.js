@@ -13,6 +13,7 @@ import {
     buildPracticeSetupGroup,
     flattenPatientTaskItems,
     summarizePatientTasks,
+    SOLO_BACKUP_SETUP_TASK_KEY,
 } from '@/lib/patientTasks'
 import { AI_PROVIDER_IDS } from '@/lib/ai/providers'
 import { resolveAiProviderApiKey } from '@/lib/ai/credentials'
@@ -23,6 +24,7 @@ import {
     syncTaskEntries,
 } from '@/lib/taskEntries'
 import { isUnreviewedReportJob } from '@/lib/workerProvenance'
+import { isSoloEdition } from '@/lib/edition'
 import {
     ensureReportReviewColumns,
     loadLatestReportJobs,
@@ -58,6 +60,14 @@ function parseJsonArray(value) {
         return Array.isArray(parsed) ? parsed : []
     } catch {
         return []
+    }
+
+    function readSoloBackupOptions(source = {}) {
+        const enabled = ['1', 'true', 'yes'].includes(
+            String(source?.soloBackupEnabled ?? source?.backupEnabled ?? '').trim().toLowerCase()
+        )
+        const installedAt = String(source?.soloInstalledAt ?? source?.installedAt ?? '').trim()
+        return { enabled, installedAt }
     }
 }
 
@@ -173,7 +183,7 @@ async function loadEnquiryRows(connection, domain) {
 }
 
 /** Suggested first-run setup work, derived from the live database and provider state. */
-async function loadPracticeSetupGroup(domain) {
+async function loadPracticeSetupGroup(domain, soloBackup = {}) {
     const databaseConfigured = detectDatabaseType() === 'postgresql'
     let aiProviderConfigured = false
 
@@ -188,13 +198,35 @@ async function loadPracticeSetupGroup(domain) {
         }
     }
 
-    return buildPracticeSetupGroup({ databaseConfigured, aiProviderConfigured })
+    return buildPracticeSetupGroup({
+        databaseConfigured,
+        aiProviderConfigured,
+        soloBackupConfigured: isSoloEdition() ? soloBackup.enabled : null,
+        soloInstalledAt: soloBackup.installedAt,
+    })
 }
 
 /** Close a connection opened by one of the two handlers below. */
 async function closeConnection(connection) {
     if (connection?.end) await connection.end().catch(() => { })
     else if (connection?.close) await connection.close().catch(() => { })
+}
+
+async function settleSoloBackupTask(connection, { domain, soloBackup, entries, dismissedBy = null }) {
+    if (!isSoloEdition() || soloBackup?.enabled !== true) return entries
+
+    const existing = entries.find((entry) => entry.itemKey === SOLO_BACKUP_SETUP_TASK_KEY)
+    if (!existing || existing.dismissedAt) return entries
+
+    const dismissed = await dismissTaskEntry(connection, {
+        domain,
+        itemKey: SOLO_BACKUP_SETUP_TASK_KEY,
+        dismissedBy,
+    })
+    if (!dismissed) return entries
+    return entries.map((entry) => (
+        entry.itemKey === SOLO_BACKUP_SETUP_TASK_KEY ? dismissed : entry
+    ))
 }
 
 /**
@@ -243,6 +275,10 @@ export async function GET(request) {
 
     const domain = String(context.domain || '').trim().toLowerCase()
     const previewLimit = parseLimit(searchParams.get('limit')) ?? DEFAULT_PREVIEW_LIMIT
+    const soloBackup = readSoloBackupOptions({
+        soloBackupEnabled: searchParams.get('soloBackupEnabled'),
+        soloInstalledAt: searchParams.get('soloInstalledAt'),
+    })
 
     try {
         if (!(await isTasksEnabledForDomain(domain))) {
@@ -259,7 +295,7 @@ export async function GET(request) {
 
         const dbType = detectDatabaseType()
         if (dbType !== 'postgresql') {
-            const setupGroup = await loadPracticeSetupGroup(domain)
+            const setupGroup = await loadPracticeSetupGroup(domain, soloBackup)
             const groups = setupGroup ? [setupGroup] : []
             return NextResponse.json({
                 success: true,
@@ -277,9 +313,14 @@ export async function GET(request) {
             connection = await getDomainBoundConnection(domain)
 
             const derivedGroups = await loadTaskGroups(connection, domain)
-            const setupGroup = await loadPracticeSetupGroup(domain)
+            const setupGroup = await loadPracticeSetupGroup(domain, soloBackup)
             if (setupGroup) derivedGroups.push(setupGroup)
-            const entries = await syncTaskEntries(connection, { domain, groups: derivedGroups })
+            const syncedEntries = await syncTaskEntries(connection, { domain, groups: derivedGroups })
+            const entries = await settleSoloBackupTask(connection, {
+                domain,
+                soloBackup,
+                entries: syncedEntries,
+            })
             const { groups, dismissedItems } = buildTaskBoard({ groups: derivedGroups, entries })
 
             return NextResponse.json({
@@ -325,6 +366,7 @@ export async function POST(request) {
     const body = await request.json().catch(() => ({}))
     const action = String(body?.action || '').trim().toLowerCase()
     const itemKey = String(body?.itemKey || '').trim()
+    const soloBackup = readSoloBackupOptions(body)
 
     if (!itemKey) {
         return NextResponse.json({ success: false, error: 'itemKey is required' }, { status: 400 })
@@ -357,9 +399,17 @@ export async function POST(request) {
             }
 
             const derivedGroups = await loadTaskGroups(connection, domain)
-            const setupGroup = await loadPracticeSetupGroup(domain)
+            const setupGroup = await loadPracticeSetupGroup(domain, soloBackup)
             if (setupGroup) derivedGroups.push(setupGroup)
-            const entries = await syncTaskEntries(connection, { domain, groups: derivedGroups })
+            const syncedEntries = await syncTaskEntries(connection, { domain, groups: derivedGroups })
+            const entries = await settleSoloBackupTask(connection, {
+                domain,
+                soloBackup,
+                entries: syncedEntries,
+                dismissedBy: String(
+                    context.adminUser?.username || context.adminUser?.email || ''
+                ).trim() || null,
+            })
 
             if (!entries.some((entry) => entry.itemKey === itemKey)) {
                 return NextResponse.json(

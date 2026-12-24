@@ -235,7 +235,11 @@ function removePreviousOverlay() {
     let current = path.join(repoRoot, relativeDir)
     while (current.startsWith(repoRoot) && current !== repoRoot) {
       if (!fs.existsSync(current) || fs.readdirSync(current).length > 0) break
-      fs.rmdirSync(current)
+      try {
+        fs.rmdirSync(current)
+      } catch (error) {
+        if (error?.code !== 'ENOENT') throw error
+      }
       current = path.dirname(current)
     }
   }

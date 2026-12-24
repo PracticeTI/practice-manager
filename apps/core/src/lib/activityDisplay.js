@@ -6,7 +6,7 @@
 // builder so the API route, the recorder and the admin page all agree on the
 // same values. Pure and client-safe: no database or Node-only APIs.
 
-export const ACTIVITY_ACTIONS = ['create', 'update', 'delete', 'import']
+export const ACTIVITY_ACTIONS = ['create', 'update', 'delete', 'import', 'export']
 
 export const ACTIVITY_ACTOR_TYPES = ['human', 'agent', 'system']
 
@@ -57,6 +57,7 @@ const ACTION_LABELS = {
     update: 'Updated',
     delete: 'Deleted',
     import: 'Imported',
+    export: 'Exported',
 }
 
 function normalizeKey(value) {

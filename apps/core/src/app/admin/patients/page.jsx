@@ -134,6 +134,7 @@ function PatientModal({
     patientFilesError,
     onUploadPatientFile,
     onPreviewPatientFile,
+    onExtractPatientFileText,
     onDownloadPatientFile,
     onDeletePatientFile,
     onLoadPatientFileObjectives,
@@ -2433,8 +2434,10 @@ function PatientModal({
                             })}
 
                             <ClinicalProfileSection
+                                domainKey={activeDomain}
                                 entries={draft.clinicalProfile}
                                 onChange={onChangeClinicalProfile}
+                                fundingSource={reportingFunder}
                                 patientFiles={patientFiles}
                                 patientFilesLoading={patientFilesLoading}
                                 onLoadPatientFileObjectives={onLoadPatientFileObjectives}
@@ -2601,6 +2604,7 @@ function PatientModal({
                         <PatientFilesTab
                             onDeletePatientFile={onDeletePatientFile}
                             onDownloadPatientFile={onDownloadPatientFile}
+                            onExtractPatientFileText={onExtractPatientFileText}
                             onPreviewPatientFile={onPreviewPatientFile}
                             onUploadPatientFile={onUploadPatientFile}
                             patientFileDeletingId={patientFileDeletingId}
@@ -2868,6 +2872,7 @@ function PatientsPageContent() {
     // rather than part of the day-to-day list view.
     const [importMenuOpen, setImportMenuOpen] = useState(false)
     const importMenuRef = useRef(null)
+    const [walkthroughOpen, setWalkthroughOpen] = useState(true)
 
     const [showModal, setShowModal] = useState(false)
     const [modalMode, setModalMode] = useState('create')
@@ -4253,6 +4258,21 @@ function PatientsPageContent() {
             throw new Error(data?.error || 'Failed to load file')
         }
         return response.blob()
+    }, [activeDomain, getAdminAuthHeaders])
+
+    const extractPatientFileText = useCallback(async (file) => {
+        const fileId = String(file?.id || '').trim()
+        if (!fileId) throw new Error('Missing file id')
+        const headers = await getAdminAuthHeaders()
+        const response = await fetchWithTimeout(
+            `/api/database/patient-files/${encodeURIComponent(fileId)}/text?domain=${encodeURIComponent(activeDomain)}`,
+            { headers }
+        )
+        const data = await response.json().catch(() => ({}))
+        if (!response.ok || data?.success !== true) {
+            throw new Error(data?.error || 'Failed to extract text from PDF')
+        }
+        return data.data
     }, [activeDomain, getAdminAuthHeaders])
 
     // Pull objectives out of a stored file for the Clinical Profile. The route de-identifies the
@@ -6173,6 +6193,107 @@ function PatientsPageContent() {
                     )}
                 </section>
 
+                {!loadingPatients && patients.length === 0 && (
+                    <section className="overflow-hidden rounded-lg border border-gray-200 bg-white shadow-sm">
+                        <button
+                            type="button"
+                            onClick={() => setWalkthroughOpen((open) => !open)}
+                            className="flex w-full items-center justify-between gap-4 px-6 py-4 text-left hover:bg-gray-50"
+                            aria-expanded={walkthroughOpen}
+                        >
+                            <div>
+                                <p className="text-sm font-semibold text-gray-900">New patient walkthrough</p>
+                                <p className="mt-0.5 text-xs text-gray-500">
+                                    Create a record, upload a file, and add clinical profile information.
+                                </p>
+                            </div>
+                            <ChevronDown
+                                className={`h-4 w-4 shrink-0 text-gray-500 transition-transform ${walkthroughOpen ? 'rotate-180' : ''}`}
+                                aria-hidden="true"
+                            />
+                        </button>
+
+                    {walkthroughOpen && (
+                        <div className="border-t border-gray-200 px-6 py-5">
+                            <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+                                <article className="rounded-lg border border-gray-200 p-4">
+                                    <div className="flex items-center gap-2">
+                                        <span className="flex h-6 w-6 items-center justify-center rounded-full bg-gray-900 text-xs font-semibold text-white">1</span>
+                                        <h3 className="text-sm font-semibold text-gray-900">Create a patient record</h3>
+                                    </div>
+                                    <p className="mt-2 text-xs leading-5 text-gray-600">
+                                        Select <span className="font-semibold text-gray-800">Add Patient</span>, enter the patient name and intake details, then save.
+                                    </p>
+                                    <div className="mt-3 rounded-md border border-gray-200 bg-gray-50 p-3">
+                                        <div className="mb-2 flex items-center justify-between">
+                                            <span className="text-[10px] font-semibold text-gray-500">Patient</span>
+                                            <span className="rounded bg-gray-900 px-2 py-1 text-[9px] font-medium text-white">Add Patient</span>
+                                        </div>
+                                        <div className="rounded border border-gray-200 bg-white px-2 py-2 text-[10px] text-gray-400">Patient name</div>
+                                    </div>
+                                    <button
+                                        type="button"
+                                        onClick={openCreateModal}
+                                        disabled={!patientsEnabled}
+                                        className="mt-3 inline-flex items-center gap-1.5 rounded-md border border-gray-300 bg-white px-3 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-60"
+                                    >
+                                        <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                                        Try Add Patient
+                                    </button>
+                                </article>
+
+                                <article className="rounded-lg border border-gray-200 p-4">
+                                    <div className="flex items-center gap-2">
+                                        <span className="flex h-6 w-6 items-center justify-center rounded-full bg-gray-900 text-xs font-semibold text-white">2</span>
+                                        <h3 className="text-sm font-semibold text-gray-900">Upload the source file</h3>
+                                    </div>
+                                    <p className="mt-2 text-xs leading-5 text-gray-600">
+                                        Open the patient, select <span className="font-semibold text-gray-800">Files</span>, and upload a PDF or other supported document.
+                                    </p>
+                                    <div className="mt-3 rounded-md border border-gray-200 bg-gray-50 p-3">
+                                        <div className="mb-2 flex gap-1 border-b border-gray-200 pb-2">
+                                            {['Overview', 'Info', 'Files'].map((label) => (
+                                                <span
+                                                    key={label}
+                                                    className={`rounded px-2 py-1 text-[9px] ${label === 'Files' ? 'bg-gray-900 text-white' : 'text-gray-500'}`}
+                                                >
+                                                    {label}
+                                                </span>
+                                            ))}
+                                        </div>
+                                        <div className="flex items-center justify-center rounded border border-dashed border-gray-300 bg-white px-2 py-4 text-[10px] text-gray-500">
+                                            Upload patient file
+                                        </div>
+                                    </div>
+                                </article>
+
+                                <article className="rounded-lg border border-gray-200 p-4">
+                                    <div className="flex items-center gap-2">
+                                        <span className="flex h-6 w-6 items-center justify-center rounded-full bg-gray-900 text-xs font-semibold text-white">3</span>
+                                        <h3 className="text-sm font-semibold text-gray-900">Add to Clinical Profile</h3>
+                                    </div>
+                                    <p className="mt-2 text-xs leading-5 text-gray-600">
+                                        Under <span className="font-semibold text-gray-800">Info</span>, expand <span className="font-semibold text-gray-800">Clinical Profile</span>, choose <span className="font-semibold text-gray-800">Add information</span>, then <span className="font-semibold text-gray-800">Add from file</span>.
+                                    </p>
+                                    <div className="mt-3 rounded-md border border-gray-200 bg-gray-50 p-3">
+                                        <div className="flex items-center justify-between rounded border border-gray-200 bg-white px-2 py-2">
+                                            <span className="text-[10px] font-medium text-gray-700">Clinical Profile</span>
+                                            <span className="rounded border border-gray-300 px-1.5 py-0.5 text-[9px] text-gray-600">+ Add</span>
+                                        </div>
+                                        <div className="mt-2 rounded border border-gray-200 bg-white px-2 py-2 text-[10px] text-gray-500">
+                                            Add from file
+                                        </div>
+                                    </div>
+                                    <p className="mt-3 text-[11px] leading-4 text-gray-500">
+                                        Select the uploaded document, review the extracted entries, and save the patient.
+                                    </p>
+                                </article>
+                            </div>
+                        </div>
+                    )}
+                </section>
+                )}
+
                 <section className="rounded-lg border border-gray-200 bg-white p-6 shadow-sm">
                     <div className="flex flex-wrap items-center justify-between gap-3">
                         <h2 className="text-base font-semibold text-gray-900">Patient Records</h2>
@@ -6362,6 +6483,7 @@ function PatientsPageContent() {
                 patientFilesError={patientFilesError}
                 onUploadPatientFile={uploadPatientFile}
                 onPreviewPatientFile={fetchPatientFileBlob}
+                onExtractPatientFileText={extractPatientFileText}
                 onDownloadPatientFile={downloadPatientFile}
                 onDeletePatientFile={deletePatientFile}
                 onLoadPatientFileObjectives={loadPatientFileObjectives}
