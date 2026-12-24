@@ -1,6 +1,5 @@
 import { NextResponse } from 'next/server'
 import { detectDatabaseType, getDatabaseConnection } from '@/lib/database'
-import { ensureSchedulingTables } from '@/lib/schedulingTables'
 import { resolveAdminDomainScope } from '@/lib/adminDomainScope'
 import { resolveRouteParams, validateId } from '@/lib/appointments'
 import { syncCalendarConnection } from '@/lib/calendarSync'
@@ -22,7 +21,6 @@ export async function POST(request, { params }) {
 
     let connection = null
     try {
-        await ensureSchedulingTables()
         connection = await getDatabaseConnection()
         const result = await syncCalendarConnection(connection, {
             domain: context.domain,

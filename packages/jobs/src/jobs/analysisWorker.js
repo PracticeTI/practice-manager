@@ -1,8 +1,6 @@
 import { detectDatabaseType, getDatabaseConnection } from '../database.js'
-import { ensureAnalysisQueueTable, resolveAnalysisQueueTableName } from './analysisQueue.js'
-import { ensureScribeQueueTable, resolveScribeQueueTableName } from './scribeQueue.js'
-import { ensurePermissiveRowLevelSecurity } from './postgresRls.js'
-import { ensureTableSchema } from '../pgOptionalDdl.js'
+import { resolveAnalysisQueueTableName } from './analysisQueue.js'
+import { resolveScribeQueueTableName } from './scribeQueue.js'
 import { FCA_ANALYSIS_NOTES_CHARS, generateAnalysisEvidenceWithOpenAi, normalizeEvidenceDocuments } from './fcaAnalysisEvidence.js'
 import { buildIdentityBlockFromPatient, resolveSubjectNoun } from '../privacy/index.js'
 import { resolveChatProviderLabel } from './chatModelRequest.js'
@@ -355,7 +353,6 @@ async function enqueueMissingTranscriptSummaryJobs({ connection, dbType, domain,
 
     const queueTable = resolveScribeQueueTableName()
     const summariesTable = resolveScribeSummariesTableName()
-    await ensureScribeQueueTable(connection, dbType, queueTable)
 
     const queuedCount = dbType === 'postgresql'
         ? await enqueueTranscriptSummaryJobsPostgres(connection, queueTable, summariesTable, {
@@ -374,70 +371,6 @@ async function enqueueMissingTranscriptSummaryJobs({ connection, dbType, domain,
     return {
         eligibleCount: transcriptionIds.length,
         queuedCount,
-    }
-}
-
-function getAnalysisSchemaStatements(table, dbType) {
-    if (dbType === 'postgresql') {
-        return {
-            create: `
-      CREATE TABLE IF NOT EXISTS ${table} (
-        id BIGSERIAL PRIMARY KEY,
-        domain VARCHAR(100) NOT NULL,
-        patient_id BIGINT NOT NULL,
-        patient_name TEXT,
-        status VARCHAR(32) NOT NULL DEFAULT 'ready',
-        summary_text TEXT,
-        analysis_payload_json TEXT NOT NULL DEFAULT '{}',
-        last_job_id BIGINT,
-        source_notes_length INTEGER NOT NULL DEFAULT 0,
-        transcript_count INTEGER NOT NULL DEFAULT 0,
-        created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-        updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-        CONSTRAINT ${table}_domain_patient_unique UNIQUE (domain, patient_id)
-      )
-    `,
-            indexes: [
-                `CREATE INDEX IF NOT EXISTS ${table}_domain_patient_idx ON ${table} (domain, patient_id)`,
-                `CREATE INDEX IF NOT EXISTS ${table}_updated_idx ON ${table} (updated_at)`
-            ]
-        }
-    }
-
-    if (dbType === 'mysql') {
-        return {
-            create: `
-      CREATE TABLE IF NOT EXISTS ${table} (
-        id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
-        domain VARCHAR(100) NOT NULL,
-        patient_id BIGINT NOT NULL,
-        patient_name TEXT,
-        status VARCHAR(32) NOT NULL DEFAULT 'ready',
-        summary_text TEXT,
-        analysis_payload_json LONGTEXT NOT NULL,
-        last_job_id BIGINT,
-        source_notes_length INT NOT NULL DEFAULT 0,
-        transcript_count INT NOT NULL DEFAULT 0,
-        created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-        updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-        UNIQUE KEY ${table}_domain_patient_unique (domain, patient_id),
-        KEY ${table}_domain_patient_idx (domain, patient_id),
-        KEY ${table}_updated_idx (updated_at)
-      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
-    `,
-            indexes: []
-        }
-    }
-
-    throw new Error(`Unsupported database type for patient analysis: ${dbType}`)
-}
-
-async function ensurePatientAnalysisTable(connection, dbType, table) {
-    const schema = getAnalysisSchemaStatements(table, dbType)
-    await ensureTableSchema(connection, dbType, table, schema)
-
-    if (dbType === 'postgresql') {
-        await ensurePermissiveRowLevelSecurity(connection, table, `${table}_rls_policy`)
     }
 }
 
@@ -1263,9 +1196,7 @@ export async function runAnalysisWorkerCycle(options = {}) {
 
     try {
         connection = await getDatabaseConnection()
-        await ensureAnalysisQueueTable(connection, dbType, config.table)
         const analysisTable = resolvePatientAnalysisTableName()
-        await ensurePatientAnalysisTable(connection, dbType, analysisTable)
 
         const reclaimed = dbType === 'postgresql'
             ? await reclaimStaleProcessingPostgres(connection, config.table, config.staleProcessingMinutes)

@@ -1,7 +1,6 @@
 import { detectDatabaseType, getDatabaseConnection } from '../database.js'
-import { ensureReportQueueTable, resolveReportQueueTableName } from './reportQueue.js'
-import { ensureScribeQueueTable, resolveScribeQueueTableName } from './scribeQueue.js'
-import { ensureTableSchema, runOptionalDdl } from '../pgOptionalDdl.js'
+import { resolveReportQueueTableName } from './reportQueue.js'
+import { resolveScribeQueueTableName } from './scribeQueue.js'
 import { extractBuilderFormData, generateFcaReportDraft, isFcaReportType, resolveTranscriptSelection } from './fcaReportGeneration.js'
 import { buildFcaCoverVariables, buildReportFromTemplate, formatAustralianDate, removeFcaTemplateScaffolding } from './fcaReportTemplate.js'
 import { requestChatCompletion, resolveChatApiKey, resolveChatProviderLabel, isUnsupportedChatProvider } from './chatModelRequest.js'
@@ -347,7 +346,6 @@ async function enqueueMissingTranscriptSummaryJobs({ connection, dbType, domain,
 
     const queueTable = resolveScribeQueueTableName()
     const summariesTable = resolveScribeSummariesTableName()
-    await ensureScribeQueueTable(connection, dbType, queueTable)
 
     // Only the non-secret model context travels to the scribe queue; the worker resolves the
     // API key from its own environment.
@@ -1059,160 +1057,6 @@ function buildFormalReport({ patientName, domain, practiceName, notes, transcrip
 }
 
 const PENDING_DELETE_STATUS = 'pending delete'
-
-function getReportTableSchemaStatements(table, dbType) {
-    if (dbType === 'postgresql') {
-        return {
-            create: `
-      CREATE TABLE IF NOT EXISTS ${table} (
-        id BIGSERIAL PRIMARY KEY,
-        domain VARCHAR(100) NOT NULL,
-        patient_id BIGINT NOT NULL,
-        patient_name TEXT,
-        report_markdown TEXT NOT NULL,
-        source_notes TEXT,
-        transcript_count INTEGER NOT NULL DEFAULT 0,
-        source_metadata_json TEXT NOT NULL DEFAULT '{}',
-        last_job_id BIGINT,
-        status VARCHAR(32) NOT NULL DEFAULT 'ready',
-        created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-        updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-        CONSTRAINT ${table}_domain_patient_unique UNIQUE (domain, patient_id)
-      )
-    `,
-            indexes: [
-                `CREATE INDEX IF NOT EXISTS ${table}_domain_patient_idx ON ${table} (domain, patient_id)`,
-                `CREATE INDEX IF NOT EXISTS ${table}_updated_idx ON ${table} (updated_at)`
-            ]
-        }
-    }
-
-    if (dbType === 'mysql') {
-        return {
-            create: `
-      CREATE TABLE IF NOT EXISTS ${table} (
-        id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
-        domain VARCHAR(100) NOT NULL,
-        patient_id BIGINT NOT NULL,
-        patient_name TEXT,
-        report_markdown LONGTEXT NOT NULL,
-        source_notes LONGTEXT,
-        transcript_count INT NOT NULL DEFAULT 0,
-        source_metadata_json LONGTEXT NOT NULL,
-        last_job_id BIGINT,
-        status VARCHAR(32) NOT NULL DEFAULT 'ready',
-        created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-        updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-        UNIQUE KEY ${table}_domain_patient_unique (domain, patient_id),
-        KEY ${table}_domain_patient_idx (domain, patient_id),
-        KEY ${table}_updated_idx (updated_at)
-      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
-    `,
-            indexes: []
-        }
-    }
-
-    throw new Error(`Unsupported database type for patient reports: ${dbType}`)
-}
-
-function getReportDraftTableSchemaStatements(table, dbType) {
-    if (dbType === 'postgresql') {
-        return {
-            create: `
-            CREATE TABLE IF NOT EXISTS ${table} (
-                id BIGSERIAL PRIMARY KEY,
-                domain VARCHAR(100) NOT NULL,
-                patient_id BIGINT NOT NULL,
-                patient_name TEXT,
-                report_markdown TEXT NOT NULL,
-                source_notes TEXT,
-                transcript_count INTEGER NOT NULL DEFAULT 0,
-                source_metadata_json TEXT NOT NULL DEFAULT '{}',
-                last_job_id BIGINT,
-                status VARCHAR(32) NOT NULL DEFAULT 'ready',
-                created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
-            )
-        `,
-            indexes: [
-                `CREATE INDEX IF NOT EXISTS ${table}_domain_patient_idx ON ${table} (domain, patient_id)`,
-                `CREATE INDEX IF NOT EXISTS ${table}_updated_idx ON ${table} (updated_at)`
-            ]
-        }
-    }
-
-    if (dbType === 'mysql') {
-        return {
-            create: `
-            CREATE TABLE IF NOT EXISTS ${table} (
-                id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
-                domain VARCHAR(100) NOT NULL,
-                patient_id BIGINT NOT NULL,
-                patient_name TEXT,
-                report_markdown LONGTEXT NOT NULL,
-                source_notes LONGTEXT,
-                transcript_count INT NOT NULL DEFAULT 0,
-                source_metadata_json LONGTEXT NOT NULL,
-                last_job_id BIGINT,
-                status VARCHAR(32) NOT NULL DEFAULT 'ready',
-                created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-                KEY ${table}_domain_patient_idx (domain, patient_id),
-                KEY ${table}_updated_idx (updated_at)
-            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
-        `,
-            indexes: []
-        }
-    }
-
-    throw new Error(`Unsupported database type for patient report drafts: ${dbType}`)
-}
-
-async function ensureFormalReportsTable(connection, dbType, table) {
-    const schema = getReportTableSchemaStatements(table, dbType)
-    await ensureTableSchema(connection, dbType, table, schema)
-
-    if (dbType === 'postgresql') {
-        // Legacy tables may exist without a unique key needed by ON CONFLICT. Both
-        // statements need ownership, so they are skipped for a constrained runtime role
-        // that is using a database db:init has already shaped.
-        await runOptionalDdl(
-            connection,
-            `
-              WITH ranked AS (
-                SELECT id,
-                  ROW_NUMBER() OVER (
-                    PARTITION BY domain, patient_id
-                    ORDER BY COALESCE(updated_at, created_at) DESC, id DESC
-                  ) AS rn
-                FROM ${table}
-              )
-              DELETE FROM ${table} target
-              USING ranked
-              WHERE target.id = ranked.id
-                AND ranked.rn > 1
-            `
-        )
-
-        await runOptionalDdl(
-            connection,
-            `CREATE UNIQUE INDEX IF NOT EXISTS ${table}_domain_patient_unique ON ${table} (domain, patient_id)`
-        )
-    }
-}
-
-async function ensureReportDraftsTable(connection, dbType, table) {
-    const schema = getReportDraftTableSchemaStatements(table, dbType)
-    await ensureTableSchema(connection, dbType, table, schema)
-
-    if (dbType === 'postgresql') {
-        // Unique index required for ON CONFLICT (domain, patient_id, last_job_id) idempotency guard.
-        await runOptionalDdl(
-            connection,
-            `CREATE UNIQUE INDEX IF NOT EXISTS ${table}_domain_patient_job_unique ON ${table} (domain, patient_id, last_job_id) WHERE last_job_id IS NOT NULL`
-        )
-    }
-}
 
 /**
  * The patient's note bodies, read from the Notes entity.
@@ -2163,11 +2007,8 @@ export async function runReportWorkerCycle(options = {}) {
 
     try {
         connection = await getDatabaseConnection()
-        await ensureReportQueueTable(connection, dbType, config.table)
         const formalReportsTable = resolveFormalReportsTableName()
         const reportDraftsTable = resolveReportDraftsTableName()
-        await ensureFormalReportsTable(connection, dbType, formalReportsTable)
-        await ensureReportDraftsTable(connection, dbType, reportDraftsTable)
 
         const reclaimed = dbType === 'postgresql'
             ? await reclaimStaleProcessingPostgres(connection, config.table, config.staleProcessingMinutes)

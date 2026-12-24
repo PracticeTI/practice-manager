@@ -1,7 +1,6 @@
 import { NextResponse } from 'next/server'
 import { detectDatabaseType } from '@/lib/database'
 import { getDomainBoundConnection } from '@/lib/domainScopedConnection'
-import { ensureSchedulingTables } from '@/lib/schedulingTables'
 import { encryptSecret } from '@/lib/secretBox'
 import {
     buildCalendarRedirectUri,
@@ -98,7 +97,6 @@ export async function GET(request, { params }) {
             ? await fetchGoogleCalendarEmail({ accessToken: tokens.accessToken })
             : await fetchMicrosoftCalendarEmail({ accessToken: tokens.accessToken })
 
-        await ensureSchedulingTables()
         connection = await getDomainBoundConnection(state.domain)
 
         const saved = await connection.query(

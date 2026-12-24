@@ -1,6 +1,5 @@
 import { NextResponse } from 'next/server'
 import { detectDatabaseType } from '@/lib/database'
-import { ensureBillingTable } from '@/lib/billingTable'
 import { normalizeBillingMetadata } from '@/lib/billingMetadata'
 import { getBillingSelectExpressions, resolveBillingColumns } from '@/lib/billingSchema'
 import { resolveAdminDomainScope } from '@/lib/adminDomainScope'
@@ -51,7 +50,6 @@ export async function GET(request) {
 
     let connection = null
     try {
-        await ensureBillingTable()
 
         const { searchParams } = new URL(request.url)
         const context = await resolveAdminDomainScope(request, searchParams.get('domain'))
@@ -105,7 +103,6 @@ export async function POST(request) {
 
     let connection = null
     try {
-        await ensureBillingTable()
 
         const payload = await request.json().catch(() => ({}))
         const billingAccountId = String(payload?.account_id || '').trim()

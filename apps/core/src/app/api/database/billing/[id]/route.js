@@ -1,6 +1,5 @@
 import { NextResponse } from 'next/server'
 import { detectDatabaseType } from '@/lib/database'
-import { ensureBillingTable } from '@/lib/billingTable'
 import { normalizeBillingMetadata } from '@/lib/billingMetadata'
 import { getBillingSelectExpressions, resolveBillingColumns } from '@/lib/billingSchema'
 import { resolveAdminDomainScope } from '@/lib/adminDomainScope'
@@ -74,7 +73,6 @@ export async function GET(request, { params }) {
 
     let connection = null
     try {
-        await ensureBillingTable()
         connection = await getDomainBoundConnection(domain)
         const billingColumns = await resolveBillingColumns(connection, dbType)
         const { accountIdExpr, accountNameExpr, metadataExpr } = getBillingSelectExpressions(billingColumns)
@@ -120,7 +118,6 @@ export async function PATCH(request, { params }) {
 
     let connection = null
     try {
-        await ensureBillingTable()
 
         const payload = await request.json().catch(() => ({}))
         const billingAccountId = String(payload?.account_id || '').trim()
@@ -199,7 +196,6 @@ export async function DELETE(request, { params }) {
 
     let connection = null
     try {
-        await ensureBillingTable()
         connection = await getDomainBoundConnection(domain)
 
         const result = await connection.query(

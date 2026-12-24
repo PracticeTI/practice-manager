@@ -1,6 +1,5 @@
 import { NextResponse } from 'next/server'
 import { detectDatabaseType } from '@/lib/database'
-import { ensureNotesTable } from '@/lib/notesTable'
 import { resolveAdminDomainScope } from '@/lib/adminDomainScope'
 import { getDomainBoundConnection } from '@/lib/domainScopedConnection'
 import { activityActorFromAdminUser, recordActivity } from '@/lib/activities'
@@ -44,7 +43,6 @@ export async function GET(request, { params }) {
 
     let connection = null
     try {
-        await ensureNotesTable()
         connection = await getDomainBoundConnection(domain)
         const record = await loadNoteById(connection, id, domain)
         if (!record) {
@@ -89,7 +87,6 @@ export async function PATCH(request, { params }) {
             return NextResponse.json({ success: false, error: 'No updatable fields provided' }, { status: 400 })
         }
 
-        await ensureNotesTable()
         connection = await getDomainBoundConnection(domain)
 
         // Pre-existing check so a missing note is reported as 404, not a no-op.
@@ -155,7 +152,6 @@ export async function DELETE(request, { params }) {
 
     let connection = null
     try {
-        await ensureNotesTable()
         connection = await getDomainBoundConnection(domain)
 
         const existing = await loadNoteById(connection, id, domain)

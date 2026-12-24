@@ -1,5 +1,4 @@
 import { detectDatabaseType, getDatabaseConnection } from '@/lib/database'
-import { whenTablesMissing } from './pgOptionalDdl.js'
 
 function normalizeChatRoles(rawRoles) {
     if (!Array.isArray(rawRoles)) return []
@@ -34,35 +33,6 @@ export function normalizeChatRole(allowedRoles = [], requestedRole = '', fallbac
     return String(fallbackRole || 'Contact').trim() || 'Contact'
 }
 
-export async function ensureChatsTable(connection, dbType) {
-    const resolvedDbType = dbType || detectDatabaseType()
-
-    if (resolvedDbType === 'postgresql') {
-        await whenTablesMissing(connection, ['chats'], async () => {
-            await connection.query(`
-                CREATE TABLE IF NOT EXISTS chats (
-                    id BIGSERIAL PRIMARY KEY,
-                    domain VARCHAR(100) NOT NULL,
-                    role VARCHAR(50) NOT NULL,
-                    session_id VARCHAR(255),
-                    messages JSONB NOT NULL DEFAULT '[]',
-                    metadata JSONB,
-                    status VARCHAR(50) DEFAULT 'active',
-                    created_at TIMESTAMPTZ DEFAULT NOW(),
-                    updated_at TIMESTAMPTZ DEFAULT NOW()
-                )
-            `)
-
-            await connection.query('CREATE INDEX IF NOT EXISTS idx_chats_domain_role ON chats(domain, role)')
-            await connection.query('CREATE INDEX IF NOT EXISTS idx_chats_session_id ON chats(session_id)')
-            await connection.query('CREATE INDEX IF NOT EXISTS idx_chats_created_at ON chats(created_at)')
-        })
-        return
-    }
-
-    throw new Error(`Chat support requires postgresql (detected: ${resolvedDbType || 'none'})`)
-}
-
 export async function logChatSession({ domain, role, sessionId = '', messages = [], metadata = {}, status = 'completed' }) {
     const dbType = detectDatabaseType()
     if (dbType !== 'postgresql') {
@@ -83,7 +53,6 @@ export async function logChatSession({ domain, role, sessionId = '', messages = 
 
     try {
         connection = await getDatabaseConnection()
-        await ensureChatsTable(connection, dbType)
 
         const result = await connection.query(
             `INSERT INTO chats (domain, role, session_id, messages, metadata, status, created_at, updated_at)

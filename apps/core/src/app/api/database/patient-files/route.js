@@ -1,7 +1,6 @@
 import { NextResponse } from 'next/server'
 import { detectDatabaseType, getDatabaseConnection } from '@/lib/database'
 import { isSuperAdmin, verifyAdminToken } from '@/lib/auth'
-import { ensurePatientFilesTable } from '@/lib/patientFilesTable'
 import { withPostgresRlsContext } from '@/lib/postgresRlsContext'
 import { loadActivityPatientName, recordActivity, resolveActivityActor } from '@/lib/activities'
 import { FileStorageError, resolvePracticeFileStorage, saveStoredFile } from '@/lib/fileStore'
@@ -99,7 +98,6 @@ export async function GET(request) {
 
     let connection = null
     try {
-        await ensurePatientFilesTable()
         connection = await getDatabaseConnection()
         const { descriptor } = await resolvePracticeFileStorage(context.domain)
 
@@ -202,7 +200,6 @@ export async function POST(request) {
         const fileName = String(file.name || 'unnamed-file').trim().slice(0, 500) || 'unnamed-file'
         const mimeType = String(file.type || 'application/octet-stream').trim().slice(0, 255) || 'application/octet-stream'
         const buffer = Buffer.from(await file.arrayBuffer())
-        await ensurePatientFilesTable()
         connection = await getDatabaseConnection()
 
         if (patientId) {

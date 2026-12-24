@@ -3,7 +3,6 @@ import { detectDatabaseType } from '@/lib/database'
 import { verifyServiceAuth } from '@/lib/auth'
 import { resolveAdminDomainScope } from '@/lib/adminDomainScope'
 import { getDomainBoundConnection } from '@/lib/domainScopedConnection'
-import { ensureActivitiesTable } from '@/lib/activitiesTable'
 import { activityActorFromAdminUser, normalizeActivityActor, recordActivity } from '@/lib/activities'
 import { normalizeActivityEntityType, normalizeActivityRow } from '@/lib/activityDisplay'
 import { ACTIVITY_COLUMNS, buildActivityWhere, parseActivityFilters } from '@/lib/activitiesQuery'
@@ -33,7 +32,6 @@ export async function GET(request) {
         const filters = parseActivityFilters(searchParams)
         const { clause, params } = buildActivityWhere(filters, { domain: context.domain })
 
-        await ensureActivitiesTable()
         connection = await getDomainBoundConnection(context.domain)
 
         const countResult = await connection.query(

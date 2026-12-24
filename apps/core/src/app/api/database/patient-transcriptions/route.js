@@ -2,8 +2,6 @@ import { NextResponse } from 'next/server'
 import { detectDatabaseType } from '@/lib/database'
 import { getDomainBoundConnection } from '@/lib/domainScopedConnection'
 import { verifyAdminToken } from '@/lib/auth'
-import { ensurePatientTranscriptionsTable } from '@/lib/patientTranscriptionsTable'
-import { ensurePatientRecordingsTable } from '@/lib/patientRecordingsTable'
 import { enqueuePatientScribeJob, isScribeAgentEnabled } from '@/lib/patientScribeQueue'
 import { enqueueAssessmentSummaryJobs } from '@/lib/patientTranscriptSummaries'
 import { activityActorFromAdminUser, loadActivityPatientName, recordActivity } from '@/lib/activities'
@@ -162,8 +160,6 @@ export async function GET(request) {
         const limit = parseLimit(searchParams.get('limit'))
         const compact = isTruthyParam(searchParams.get('compact'))
 
-        await ensurePatientTranscriptionsTable()
-        await ensurePatientRecordingsTable()
         connection = await getDomainBoundConnection(context.domain)
 
         const columns = compact
@@ -234,7 +230,6 @@ export async function POST(request) {
             return NextResponse.json({ success: false, error: metadataError }, { status: 400 })
         }
 
-        await ensurePatientTranscriptionsTable()
         connection = await getDomainBoundConnection(context.domain)
 
         const serializedMetadata = JSON.stringify(metadata || {})

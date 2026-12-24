@@ -12,10 +12,10 @@
 
 import { detectDatabaseType, getDatabaseConnection } from './database.js'
 import { QueueError } from './errors.js'
-import { resolveReportQueueTableName, ensureReportQueueTable } from './jobs/reportQueue.js'
-import { resolveAnalysisQueueTableName, ensureAnalysisQueueTable } from './jobs/analysisQueue.js'
-import { resolveScribeQueueTableName, ensureScribeQueueTable } from './jobs/scribeQueue.js'
-import { resolveBillingQueueTableName, ensureBillingQueueTable } from './jobs/billingQueue.js'
+import { resolveReportQueueTableName } from './jobs/reportQueue.js'
+import { resolveAnalysisQueueTableName } from './jobs/analysisQueue.js'
+import { resolveScribeQueueTableName } from './jobs/scribeQueue.js'
+import { resolveBillingQueueTableName } from './jobs/billingQueue.js'
 import { resolvePatientAnalysisTableName, resolveScribeSummariesTableName } from './jobs/analysisWorker.js'
 
 function normalizeDomain(value) {
@@ -163,7 +163,6 @@ export async function getReportJobStatus(input = {}) {
 
   const table = resolveReportQueueTableName()
   const state = await withConnection(async (connection) => {
-    await ensureReportQueueTable(connection, 'postgresql', table)
     return fetchQueueState(connection, table, domain, patientId, reportStatusLabel)
   })
 
@@ -208,7 +207,6 @@ export async function getAnalysisJobStatus(input = {}) {
     }
 
     try {
-      await ensureAnalysisQueueTable(connection, 'postgresql', queueTable)
       const state = await fetchQueueState(connection, queueTable, domain, patientId)
       return queueStatusPayload({ domain, patientId, source: 'analysis-queue', ...state, fallbackLabel: 'Waiting' })
     } catch (error) {
@@ -264,7 +262,6 @@ export async function getScribeJobStatus(input = {}) {
     }
 
     try {
-      await ensureScribeQueueTable(connection, 'postgresql', queueTable)
       const state = await fetchQueueState(connection, queueTable, domain, patientId)
       return queueStatusPayload({ domain, patientId, source: 'scribe-queue', ...state, fallbackLabel: 'Waiting' })
     } catch (error) {
@@ -288,7 +285,6 @@ export async function getBillingJobStatus(input = {}) {
 
   const table = resolveBillingQueueTableName()
   const state = await withConnection(async (connection) => {
-    await ensureBillingQueueTable(connection, 'postgresql', table)
     return fetchQueueState(connection, table, domain, patientId)
   })
 

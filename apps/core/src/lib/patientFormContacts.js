@@ -21,7 +21,7 @@
 // Kept DB-agnostic apart from the shared connection it is handed, so the
 // derivation can also be exercised on its own.
 
-import { ensureContactsTable, countContactPatientLinks, linkContactToPatient, unlinkContactFromPatient } from './contactsTable.js'
+import { countContactPatientLinks, linkContactToPatient, unlinkContactFromPatient } from './contactsTable.js'
 import {
     CONTACT_FIELD_LIMITS,
     cleanBoundedString,
@@ -277,7 +277,6 @@ export async function syncPatientFormContacts(connection, { domain, patientId, m
 
     const candidates = derivePatientFormContacts(metadata)
 
-    await ensureContactsTable()
 
     const existing = await connection.query(
         `SELECT c.id, c.name, c.email, c.phone, c.role, c.notes, c.association, c.metadata

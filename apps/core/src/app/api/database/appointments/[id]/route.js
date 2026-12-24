@@ -1,6 +1,5 @@
 import { NextResponse } from 'next/server'
 import { detectDatabaseType } from '@/lib/database'
-import { ensureSchedulingTables } from '@/lib/schedulingTables'
 import { isScheduleConflictError, SCHEDULE_CONFLICT_MESSAGE } from '@/lib/schedulingConstraint'
 import { findInvalidDomainReferences } from '@/lib/schedulingReferences'
 import { syncReminderRowsForAppointment } from '@/lib/appointmentReminders'
@@ -46,7 +45,6 @@ export async function GET(request, { params }) {
 
     let connection = null
     try {
-        await ensureSchedulingTables()
         connection = await getDomainBoundConnection(domain)
         const record = await loadAppointmentById(connection, dbType, id, domain)
         if (!record) {
@@ -92,7 +90,6 @@ export async function PATCH(request, { params }) {
             return NextResponse.json({ success: false, error: 'No updatable fields provided' }, { status: 400 })
         }
 
-        await ensureSchedulingTables()
         connection = await getDomainBoundConnection(domain)
 
         // Pre-existing check so a missing appointment is reported as 404, not a no-op.
@@ -179,7 +176,6 @@ export async function DELETE(request, { params }) {
 
     let connection = null
     try {
-        await ensureSchedulingTables()
         connection = await getDomainBoundConnection(domain)
 
         const existing = await loadAppointmentById(connection, dbType, id, domain)

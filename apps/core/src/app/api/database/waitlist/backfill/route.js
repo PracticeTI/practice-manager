@@ -1,7 +1,6 @@
 import crypto from 'node:crypto'
 import { NextResponse } from 'next/server'
 import { detectDatabaseType } from '@/lib/database'
-import { ensureSchedulingTables } from '@/lib/schedulingTables'
 import { resolveAdminDomainScope } from '@/lib/adminDomainScope'
 import { getDomainBoundConnection } from '@/lib/domainScopedConnection'
 import { rankWaitlistEntries, buildWaitlistActionToken } from '@/lib/appointmentMessaging'
@@ -62,7 +61,6 @@ export async function POST(request) {
 
     let connection = null
     try {
-        await ensureSchedulingTables()
         connection = await getDomainBoundConnection(domain)
 
         const appointmentId = parsePositiveInt(payload?.appointment_id)

@@ -1,95 +1,60 @@
 #!/usr/bin/env node
-/**
- * Refuse a schema change that landed in a table initialiser but not in a migration.
- *
- *   npm run db:check-drift
- *
- * Runs against a database already built from `packages/db/supabase/migrations` (CI creates an
- * empty one). It snapshots the catalog, runs the legacy per-table initialisers, snapshots again,
- * and fails on any difference except the per-user permissive queue policies the bootstrap adds
- * for a local owner. A Supabase preview branch and a fresh install are built from the migrations
- * alone, so anything only the initialisers create would be missing there.
- *
- * Exits non-zero on drift or a failed initialiser, so the CI `Schema` job can gate a pull request.
- */
 
-import { Client } from 'pg'
+/**
+ * Verify that schema ownership remains in migrations.
+ *
+ * The old implementation built a temporary schema with runtime table initialisers.
+ * Runtime initialisers are gone, so this check instead verifies migrations are current
+ * and rejects DDL creeping into normal request/data modules.
+ */
+import fs from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 
 import { applyMigrations } from '../src/lib/migrations.js'
-import { buildPgClientConfig } from '../src/lib/pgClientConfig.js'
-import { describeDrift, diffSchemas, snapshotSchema } from '../src/lib/schemaDrift.js'
 
-const asJson = process.argv.includes('--json')
+const here = path.dirname(fileURLToPath(import.meta.url))
+const roots = [
+  path.resolve(here, '../src/lib'),
+  path.resolve(here, '../src/app/api'),
+  path.resolve(here, '../../../packages/jobs/src'),
+]
+const allowedRuntimeDdl = new Set([
+  path.resolve(here, '../src/lib/migrations.js'),
+  path.resolve(here, '../src/lib/rlsPolicies.js'),
+])
+const operatorRoute = /\/api\/database\/(?:migrate(?:-to-attributes)?(?:\/|$)|productions\/|fix-content-id-sequence\/)/
+const ddl = /\b(?:(?:CREATE|ALTER|DROP)\s+(?:UNIQUE\s+)?(?:TABLE|INDEX|POLICY|SEQUENCE|SCHEMA|TYPE|EXTENSION)|ENABLE\s+ROW\s+LEVEL\s+SECURITY)\b/i
 
-function fail(message) {
-    console.error(`[db:check-drift] ${message}`)
-    process.exitCode = 1
+function sourceFiles(directory) {
+  return fs.readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
+    const file = path.join(directory, entry.name)
+    if (entry.isDirectory()) return sourceFiles(file)
+    return /\.(?:js|jsx|mjs)$/.test(entry.name) ? [file] : []
+  })
 }
 
-const connectionString = String(process.env.POSTGRES_URL || process.env.DATABASE_URL || '').trim()
-if (!connectionString) {
-    fail('Missing POSTGRES_URL or DATABASE_URL')
-} else {
-    const migrationResult = await applyMigrations({
-        connectionString,
-        log: (message) => console.log(`[db:check-drift] ${message}`),
-    })
-    if (asJson) console.error(`[db:check-drift] migrations: ${migrationResult.applied.length} applied, ${migrationResult.adopted.length} adopted`)
+const violations = roots.flatMap(sourceFiles).filter((file) => {
+  const normalized = file.split(path.sep).join('/')
+  return !allowedRuntimeDdl.has(file)
+    && !operatorRoute.test(normalized)
+    && ddl.test(fs.readFileSync(file, 'utf8'))
+})
 
-    const client = new Client({
-        ...buildPgClientConfig(connectionString),
-        application_name: 'practice-manager-schema-drift',
-    })
-    await client.connect()
-
-    try {
-        const before = await snapshotSchema(client)
-        const currentUser = (await client.query('select current_user as role')).rows[0].role
-
-        const { SCHEMA_STEPS, bootstrapSchema } = await import('../src/lib/schemaBootstrap.js')
-        console.log(`[db:check-drift] running ${SCHEMA_STEPS.length} legacy schema steps as ${currentUser}`)
-        const { applied, failed } = await bootstrapSchema({ log: (message) => console.log(`[db:check-drift] ${message}`) })
-
-        if (failed.length > 0) {
-            for (const failure of failed) console.error(`[db:check-drift] failed ${failure.name}: ${failure.error}`)
-            fail(`${applied.length}/${SCHEMA_STEPS.length} legacy steps applied`)
-        } else {
-            const after = await snapshotSchema(client)
-            const drift = diffSchemas(before, after, { currentUser })
-
-            if (drift.unexpected.length > 0) {
-                if (asJson) {
-                    console.log(
-                        JSON.stringify(
-                            {
-                                drift: true,
-                                added: drift.added.map((object) => `${object.kind} ${object.key}`),
-                                removed: drift.removed.map((object) => `${object.kind} ${object.key}`),
-                                changed: drift.changed.map(({ after: next }) => `${next.kind} ${next.key}`),
-                            },
-                            null,
-                            2
-                        )
-                    )
-                } else {
-                    for (const line of describeDrift(drift)) console.error(`[db:check-drift]   ${line}`)
-                }
-                fail(
-                    'the legacy initialisers create objects the migrations do not. ' +
-                        'Add a migration in packages/db/supabase/migrations: a preview branch and a fresh install are built from those files alone.'
-                )
-            } else {
-                if (asJson) {
-                    console.log(JSON.stringify({ drift: false, allowed: drift.allowed.length }, null, 2))
-                } else {
-                    console.log(
-                        `[db:check-drift] no drift (${applied.length}/${SCHEMA_STEPS.length} legacy steps, ` +
-                            `${drift.allowed.length} per-user queue policies ignored)`
-                    )
-                }
-            }
-        }
-    } finally {
-        await client.end().catch(() => {})
-    }
+if (violations.length > 0) {
+  for (const file of violations) {
+    console.error(`[db:check-drift] runtime DDL is not allowed: ${path.relative(process.cwd(), file)}`)
+  }
+  process.exit(1)
 }
+
+const result = await applyMigrations({
+  log: (message) => console.log(`[db:check-drift] ${message}`),
+})
+
+if (result.applied.length > 0 || result.adopted.length > 0) {
+  console.error('[db:check-drift] migrations were not current; run db:init before this check')
+  process.exit(1)
+}
+
+console.log('[db:check-drift] migrations are current and normal runtime modules contain no schema DDL')

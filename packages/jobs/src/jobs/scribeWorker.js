@@ -1,8 +1,6 @@
 import { createHash } from 'node:crypto'
 import { detectDatabaseType, getDatabaseConnection } from '../database.js'
-import { ensureScribeQueueTable, resolveScribeQueueTableName } from './scribeQueue.js'
-import { ensurePermissiveRowLevelSecurity } from './postgresRls.js'
-import { ensureTableSchema, runOptionalDdl } from '../pgOptionalDdl.js'
+import { resolveScribeQueueTableName } from './scribeQueue.js'
 import { requestChatCompletion, resolveChatApiKey, resolveChatProviderLabel, isUnsupportedChatProvider } from './chatModelRequest.js'
 import {
     EGRESS_CHANNEL_TRANSCRIPT_SUMMARY,
@@ -1018,86 +1016,6 @@ function isScribeAgentEnabled(metadata, summaryStyle = DEFAULT_SCRIBE_SUMMARY_ST
     return false
 }
 
-function getSummarySchemaStatements(table, dbType) {
-    if (dbType === 'postgresql') {
-        return {
-            create: `
-      CREATE TABLE IF NOT EXISTS ${table} (
-        id BIGSERIAL PRIMARY KEY,
-        domain VARCHAR(100) NOT NULL,
-        patient_id BIGINT NOT NULL,
-        transcription_id BIGINT NOT NULL,
-        summary_style VARCHAR(80) NOT NULL DEFAULT 'topic-bullets-third-person',
-        status VARCHAR(32) NOT NULL DEFAULT 'ready',
-        summary_text TEXT,
-        summary_payload_json TEXT NOT NULL DEFAULT '{}',
-        last_job_id BIGINT,
-        source_text_length INTEGER NOT NULL DEFAULT 0,
-        created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-        updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-        CONSTRAINT ${table}_domain_transcription_style_unique UNIQUE (domain, transcription_id, summary_style)
-      )
-    `,
-            indexes: [
-                `CREATE INDEX IF NOT EXISTS ${table}_domain_patient_idx ON ${table} (domain, patient_id)`,
-                `CREATE INDEX IF NOT EXISTS ${table}_updated_idx ON ${table} (updated_at)`
-            ]
-        }
-    }
-
-    if (dbType === 'mysql') {
-        return {
-            create: `
-      CREATE TABLE IF NOT EXISTS ${table} (
-        id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
-        domain VARCHAR(100) NOT NULL,
-        patient_id BIGINT NOT NULL,
-        transcription_id BIGINT NOT NULL,
-        summary_style VARCHAR(80) NOT NULL DEFAULT 'topic-bullets-third-person',
-        status VARCHAR(32) NOT NULL DEFAULT 'ready',
-        summary_text TEXT,
-        summary_payload_json LONGTEXT NOT NULL,
-        last_job_id BIGINT,
-        source_text_length INT NOT NULL DEFAULT 0,
-        created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-        updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-        UNIQUE KEY ${table}_domain_transcription_style_unique (domain, transcription_id, summary_style),
-        KEY ${table}_domain_patient_idx (domain, patient_id),
-        KEY ${table}_updated_idx (updated_at)
-      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
-    `,
-            indexes: []
-        }
-    }
-
-    throw new Error(`Unsupported database type for transcript summaries: ${dbType}`)
-}
-
-async function ensureScribeSummariesTable(connection, dbType, table) {
-    const schema = getSummarySchemaStatements(table, dbType)
-    await ensureTableSchema(connection, dbType, table, schema)
-
-    if (dbType === 'postgresql') {
-        // Column and constraint upgrades an older table may still need. Skipped for a
-        // role that does not own the table; db:init owns its shape.
-        const added = await runOptionalDdl(connection, `ALTER TABLE ${table} ADD COLUMN IF NOT EXISTS summary_style VARCHAR(80) NOT NULL DEFAULT 'topic-bullets-third-person'`)
-        if (added) {
-            await connection.query(`UPDATE ${table} SET summary_style = COALESCE(NULLIF(summary_payload_json::jsonb->>'summaryStyle', ''), 'topic-bullets-third-person') WHERE summary_style = 'topic-bullets-third-person'`)
-            await runOptionalDdl(connection, `ALTER TABLE ${table} DROP CONSTRAINT IF EXISTS ${table}_domain_transcription_unique`)
-        }
-        await runOptionalDdl(connection, `CREATE UNIQUE INDEX IF NOT EXISTS ${table}_domain_transcription_style_unique ON ${table} (domain, transcription_id, summary_style)`)
-    } else {
-        await connection.query(`ALTER TABLE ${table} ADD COLUMN IF NOT EXISTS summary_style VARCHAR(80) NOT NULL DEFAULT 'topic-bullets-third-person'`)
-        await connection.query(`UPDATE ${table} SET summary_style = COALESCE(NULLIF(JSON_UNQUOTE(JSON_EXTRACT(summary_payload_json, '$.summaryStyle')), ''), 'topic-bullets-third-person') WHERE summary_style = 'topic-bullets-third-person'`)
-        try { await connection.query(`ALTER TABLE ${table} DROP INDEX ${table}_domain_transcription_unique`) } catch { }
-        try { await connection.query(`ALTER TABLE ${table} ADD UNIQUE KEY ${table}_domain_transcription_style_unique (domain, transcription_id, summary_style)`) } catch { }
-    }
-
-    if (dbType === 'postgresql') {
-        await ensurePermissiveRowLevelSecurity(connection, table, `${table}_rls_policy`)
-    }
-}
-
 function getBackoffSeconds(attempt, config) {
     const exponent = Math.max(0, attempt - 1)
     const seconds = config.retryBaseSeconds * (2 ** exponent)
@@ -2071,8 +1989,6 @@ export async function runScribeWorkerCycle(options = {}) {
 
     try {
         connection = await getDatabaseConnection()
-        await ensureScribeQueueTable(connection, dbType, config.table)
-        await ensureScribeSummariesTable(connection, dbType, config.summariesTable)
 
         const reclaimed = dbType === 'postgresql'
             ? await reclaimStaleProcessingPostgres(connection, config.table, config.staleProcessingMinutes)

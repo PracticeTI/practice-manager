@@ -73,12 +73,11 @@ test('supports the dry-run probe without a connection', async () => {
     })
 })
 
-test('rejects an unsafe queue table name', async () => {
-    await assert.rejects(
-        () => withEnv(
-            { ...NO_DB, POSTGRES_URL: 'postgresql://localhost:5432/test', EMAIL_QUEUE_TABLE: 'outbound_messages; DROP TABLE patients' },
-            () => enqueueEmailMessage({ toEmail: 'avery.sample@example.com', dryRun: true })
-        ),
-        (error) => error instanceof QueueError && error.code === 'invalid_table'
+test('ignores the retired email queue table override', async () => {
+    const result = await withEnv(
+        { ...NO_DB, POSTGRES_URL: 'postgresql://localhost:5432/test', EMAIL_QUEUE_TABLE: 'outbound_messages; DROP TABLE patients' },
+        () => enqueueEmailMessage({ toEmail: 'avery.sample@example.com', dryRun: true })
     )
+
+    assert.equal(result.table, 'outbound_messages')
 })

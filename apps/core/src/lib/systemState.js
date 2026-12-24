@@ -17,7 +17,6 @@ import {
     getSystemSetting,
     setSystemSetting,
 } from '@/lib/appSettings'
-import { SYSTEM_SETTINGS_TABLE_STATEMENT } from './settingsTables.js'
 
 function parseSystemStateValue(value) {
     if (value === null || value === undefined) return null
@@ -30,10 +29,6 @@ function parseSystemStateValue(value) {
         }
     }
     return value
-}
-
-async function ensureSystemStateTable(connection) {
-    await connection.query(SYSTEM_SETTINGS_TABLE_STATEMENT)
 }
 
 export async function getSystemStateValue(key) {
@@ -68,8 +63,6 @@ export async function listSystemStateRecords(options = {}) {
 
         const { limit, offset, query } = normalizeListOptions(options)
         connection = await getDatabaseConnection()
-        await ensureSystemStateTable(connection)
-
         const params = query ? [`%${query}%`, limit, offset] : [limit, offset]
         const whereClause = query ? 'WHERE key ILIKE $1 OR value ILIKE $1' : ''
         const limitParam = query ? '$2' : '$1'
@@ -106,8 +99,6 @@ export async function countSystemStateRecords(options = {}) {
 
         const { query } = normalizeListOptions(options)
         connection = await getDatabaseConnection()
-        await ensureSystemStateTable(connection)
-
         const result = await connection.query(
             `SELECT COUNT(*)::int AS count FROM system_settings ${query ? 'WHERE key ILIKE $1 OR value ILIKE $1' : ''}`,
             query ? [`%${query}%`] : []

@@ -1,6 +1,5 @@
 import { NextResponse } from 'next/server'
 import { detectDatabaseType } from '@/lib/database'
-import { ensurePatientCasesTables } from '@/lib/patientCasesTable'
 import { resolveAdminDomainScope } from '@/lib/adminDomainScope'
 import { getDomainBoundConnection } from '@/lib/domainScopedConnection'
 import { activityActorFromAdminUser, recordActivity } from '@/lib/activities'
@@ -102,7 +101,6 @@ export async function GET(request) {
         const status = String(searchParams.get('status') || '').trim().toLowerCase()
         const limit = parseLimit(searchParams.get('limit'))
 
-        await ensurePatientCasesTables()
         connection = await getDomainBoundConnection(domain)
         const select = buildCaseSelect(dbType)
 
@@ -164,7 +162,6 @@ export async function POST(request) {
             return NextResponse.json({ success: false, error: 'metadata must be an object or null' }, { status: 400 })
         }
 
-        await ensurePatientCasesTables()
         connection = await getDomainBoundConnection(domain)
 
         const exists = await patientExists(connection, dbType, patientId, domain)

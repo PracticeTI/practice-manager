@@ -1,5 +1,4 @@
 import { detectDatabaseType, getDatabaseConnection } from '@/lib/database'
-import { missingTables, runOptionalDdl } from './pgOptionalDdl.js'
 import {
     PROVIDER_BOOLEAN_FIELDS,
     PROVIDER_LIST_FIELDS,
@@ -36,50 +35,11 @@ function parseProvider(row) {
     return normalizeProvider(parsed)
 }
 
-async function ensureTables(connection, dbType) {
-    const providerTable = `CREATE TABLE IF NOT EXISTS allied_health_providers (
-            id BIGSERIAL PRIMARY KEY, provider TEXT NOT NULL, description TEXT NOT NULL DEFAULT '',
-            professions TEXT NOT NULL DEFAULT '[]', service_types TEXT NOT NULL DEFAULT '[]',
-            age_groups TEXT NOT NULL DEFAULT '[]', ndis_status VARCHAR(40) NOT NULL DEFAULT '',
-            funding TEXT NOT NULL DEFAULT '[]', geography TEXT NOT NULL DEFAULT '[]',
-            languages_spoken TEXT NOT NULL DEFAULT '[]', telehealth BOOLEAN NOT NULL DEFAULT FALSE,
-            home_visits BOOLEAN NOT NULL DEFAULT FALSE, bulk_billing BOOLEAN NOT NULL DEFAULT FALSE,
-            accepting_new_clients BOOLEAN NOT NULL DEFAULT FALSE, referral_required BOOLEAN NOT NULL DEFAULT FALSE,
-            registration_body VARCHAR(120) NOT NULL DEFAULT '', typical_wait_time VARCHAR(120) NOT NULL DEFAULT '',
-            website_url TEXT NOT NULL DEFAULT '', email VARCHAR(320) NOT NULL DEFAULT '', phone VARCHAR(80) NOT NULL DEFAULT '',
-            last_verified_at VARCHAR(32) NOT NULL DEFAULT '', status VARCHAR(24) NOT NULL DEFAULT 'published',
-            domain VARCHAR(120) NOT NULL DEFAULT '',
-            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-        )`
-    const favoritesTable = `CREATE TABLE IF NOT EXISTS allied_health_provider_favorites (
-            id BIGSERIAL PRIMARY KEY, provider_id BIGINT NOT NULL REFERENCES allied_health_providers(id) ON DELETE CASCADE,
-            admin_key VARCHAR(255) NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-            UNIQUE (provider_id, admin_key)
-        )`
-    const adminDeletionsTable = `CREATE TABLE IF NOT EXISTS allied_health_provider_admin_deletions (
-            id BIGSERIAL PRIMARY KEY, provider_id BIGINT NOT NULL REFERENCES allied_health_providers(id) ON DELETE CASCADE,
-            admin_key VARCHAR(255) NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-            UNIQUE (provider_id, admin_key)
-        )`
-
-    const required = ['allied_health_providers', 'allied_health_provider_favorites', 'allied_health_provider_admin_deletions']
-    if ((await missingTables(connection, required)).length > 0) {
-        await connection.query(providerTable)
-        await connection.query(favoritesTable)
-        await connection.query(adminDeletionsTable)
-    }
-
-    // CREATE TABLE IF NOT EXISTS won't add columns to a table that already exists, so backfill separately.
-    const addDomainColumn = 'ALTER TABLE allied_health_providers ADD COLUMN IF NOT EXISTS domain VARCHAR(120) NOT NULL DEFAULT \'\''
-    await runOptionalDdl(connection, addDomainColumn)
-}
-
 async function withConnection(callback) {
     const dbType = detectDatabaseType()
     if (dbType !== 'postgresql') throw new Error('Relational database required')
     const connection = await getDatabaseConnection()
     try {
-        await ensureTables(connection, dbType)
         return await callback(connection, dbType)
     } finally {
         if (connection?.end) await connection.end().catch(() => { })

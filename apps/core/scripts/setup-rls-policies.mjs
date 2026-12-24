@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 
-// Installs the settings tables, row-level security policies for every table that
-// had RLS enabled without a policy, and grants the runtime role the privileges RLS
-// then checks. `npm run db:prepare` runs this against a deployment's database.
+// Applies migrations, then installs the explicit row-level security policies and
+// grants the runtime role the privileges RLS checks. `npm run db:prepare` runs
+// this against a deployment's database.
 //
 // Dry run by default: the DDL runs inside a transaction and is rolled back, so
 // the SQL is validated without changing anything. Pass `--apply` to commit.
@@ -22,16 +22,9 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { Client as PgClient } from 'pg'
 import { isLocalPostgresConnectionString } from '../src/lib/supabaseRls.js'
-import { SETTINGS_TABLE_STATEMENTS } from '../src/lib/settingsTables.js'
-import {
-    IDENTITY_COLUMN_STATEMENTS,
-    IDENTITY_INDEX_STATEMENTS,
-    IDENTITY_RLS_STATEMENTS,
-    IDENTITY_TABLE_STATEMENTS,
-} from '../src/lib/identitySchema.js'
+import { applyMigrations } from '../src/lib/migrations.js'
 import {
     DIRECTORY_CHILD_TABLES,
-    IDENTITY_TABLES,
     OWNER_ONLY_TABLES,
     RLS_POLICY_TABLES,
     TENANT_SCOPED_TABLES,
@@ -98,7 +91,7 @@ async function roleExists(client, role) {
     return result.rows.length > 0
 }
 
-// This script's DDL — CREATE TABLE, ALTER TABLE, CREATE POLICY, GRANT — needs the
+// This script's DDL — migration schema, CREATE POLICY, GRANT — needs the
 // table owner. A pooled connection can arrive with `role` already set, either from
 // `ALTER ROLE ... SET role` or as the residue of another client's session-level
 // `SET ROLE` on a transaction-mode pooler (Supabase, pgbouncer). Then `current_user`
@@ -205,6 +198,15 @@ async function main() {
         throw new Error('Missing POSTGRES_URL or DATABASE_URL in environment.')
     }
 
+    if (APPLY) {
+        await applyMigrations({
+            connectionString,
+            log: (message) => console.log(`[db:prepare] ${message}`),
+        })
+    } else {
+        console.log('[db:prepare] Dry run: migration application is skipped; schema must already be current.')
+    }
+
     const runtimeRole = String(process.env.POSTGRES_RLS_RUNTIME_ROLE || 'practice_manager_app').trim()
 
     const client = new PgClient(buildPgConfig(connectionString))
@@ -214,22 +216,12 @@ async function main() {
         // Owner DDL, so drop any role the pooler assumed before touching anything.
         await ensureOwnerSession(client)
 
-        // The settings tables hold the app's own configuration, and their policies are
-        // part of this set. Create them first so one command provisions schema and
-        // policies together; both statements are idempotent.
-        for (const statement of SETTINGS_TABLE_STATEMENTS) {
-            await client.query(statement)
-        }
-
         const present = await existingTables(client, RLS_POLICY_TABLES)
-        const provisionedBySetup = new Set(IDENTITY_TABLES)
-        const installed = RLS_POLICY_TABLES.filter(
-            (table) => present.has(table) || provisionedBySetup.has(table)
-        )
+        const installed = RLS_POLICY_TABLES.filter((table) => present.has(table))
         const missing = RLS_POLICY_TABLES.filter((table) => !installed.includes(table))
 
         if (installed.length === 0) {
-            throw new Error('None of the target tables exist. Start the application once so it creates its schema.')
+            throw new Error('None of the target tables exist. Run database migrations before installing policies.')
         }
 
         const tenantInstalled = TENANT_SCOPED_TABLES.filter((table) => present.has(table))
@@ -255,7 +247,7 @@ async function main() {
 
         const policyStatements = buildPolicyStatements({ role: runtimeRole }).filter((statement) => {
             const match = statement.match(/public\."([^"]+)"/)
-            return !match || present.has(match[1]) || provisionedBySetup.has(match[1])
+            return !match || present.has(match[1])
         })
 
         console.log(`Installing policies for ${installed.length} of ${RLS_POLICY_TABLES.length} tables.`)
@@ -266,17 +258,6 @@ async function main() {
         await client.query('BEGIN')
         let inTransaction = new Map()
         try {
-            // The identity model may not exist on a database predating it. Create it
-            // inside the transaction before installing its runtime-role policies.
-            for (const statement of [
-                ...IDENTITY_TABLE_STATEMENTS,
-                ...IDENTITY_COLUMN_STATEMENTS,
-                ...IDENTITY_INDEX_STATEMENTS,
-                ...IDENTITY_RLS_STATEMENTS,
-            ]) {
-                await client.query(statement)
-            }
-
             for (const statement of policyStatements) {
                 await client.query(statement)
             }

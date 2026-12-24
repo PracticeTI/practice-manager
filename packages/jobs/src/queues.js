@@ -1,9 +1,8 @@
 /**
  * Queue-table helpers.
  *
- * These own the table names and the `CREATE TABLE IF NOT EXISTS` calls for every queue a
- * worker polls. Route handlers (apps/runtime) and the inline bridge (apps/core) both go
- * through this module so a queue table is only ever described in one place.
+ * Queue table compatibility helpers. Schema is migration-owned; the exported ensure
+ * functions only retain identifier validation for existing callers.
  */
 
 export { ensureReportQueueTable, resolveReportQueueTableName, reportQueueAvailable } from './jobs/reportQueue.js'

@@ -1,6 +1,5 @@
 import { NextResponse } from 'next/server'
 import { detectDatabaseType } from '@/lib/database'
-import { ensurePatientCasesTables } from '@/lib/patientCasesTable'
 import { resolveAdminDomainScope } from '@/lib/adminDomainScope'
 import { getDomainBoundConnection } from '@/lib/domainScopedConnection'
 import { activityActorFromAdminUser, loadActivityPatientName, recordActivity } from '@/lib/activities'
@@ -31,7 +30,6 @@ export async function DELETE(request, { params }) {
 
     let connection = null
     try {
-        await ensurePatientCasesTables()
         connection = await getDomainBoundConnection(domain)
 
         const result = await connection.query(

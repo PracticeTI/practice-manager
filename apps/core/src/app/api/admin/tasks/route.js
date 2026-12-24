@@ -7,7 +7,6 @@ import { normalizeDomainFeatureFlags } from '@/lib/domainFeatureFlags'
 import { isEquipmentSourcerEnabled } from '@/lib/patientEquipmentQueue'
 import { resolveSourcingResultsTable } from '@/lib/equipmentSourcing'
 import { buildQuoteSelect } from '@/lib/patientQuotes'
-import { ensurePatientQuotesTables } from '@/lib/patientQuotesTable'
 import {
     buildPatientTaskGroups,
     buildPracticeSetupGroup,
@@ -26,12 +25,10 @@ import {
 import { isUnreviewedReportJob } from '@/lib/workerProvenance'
 import { isSoloEdition } from '@/lib/edition'
 import {
-    ensureReportReviewColumns,
     loadLatestReportJobs,
     resolveReportQueueTableName,
 } from '@/lib/patientReportReview'
 import {
-    ensureContactEnquiryReviewColumns,
     loadUnreviewedContactEnquiries,
 } from '@/lib/contactEnquiryReview'
 
@@ -103,7 +100,6 @@ async function loadPatients(connection, domain) {
  * queue builder rather than restated here.
  */
 async function loadQuoteRows(connection, domain) {
-    await ensurePatientQuotesTables()
 
     const result = await connection.query(
         `${buildQuoteSelect()} WHERE pq.domain = $1 AND pq.status = 'draft' ORDER BY pq.id DESC`,
@@ -143,7 +139,6 @@ async function loadReportJobRows(connection, domain) {
     const table = resolveReportQueueTableName()
 
     try {
-        await ensureReportReviewColumns(connection, table)
     } catch {
         // A queue table that predates the review columns is still readable — the
         // missing column simply reads as "nobody has opened this report yet".
@@ -166,7 +161,6 @@ async function loadReportJobRows(connection, domain) {
  */
 async function loadEnquiryRows(connection, domain) {
     try {
-        await ensureContactEnquiryReviewColumns(connection)
     } catch (error) {
         // A practice whose queue table has not been created yet has no enquiries,
         // which is an empty list rather than a failure.

@@ -29,9 +29,7 @@
  * Server-only: the page reads this through the Tasks API.
  */
 
-import { runOptionalDdl, whenTablesMissing } from './pgOptionalDdl.js'
 import { oldestOf } from './patientTasks.js'
-import { DEFAULT_POLICY_ROLE, tenantPolicyStatements } from './rlsPolicies.js'
 
 export const TASK_ENTRIES_TABLE = 'task_entries'
 
@@ -261,62 +259,6 @@ export function buildTaskBoard({
     return { groups: groupsOut, dismissedItems }
 }
 
-/**
- * The domain policy the ledger is created with, so a lazily created table never
- * lands in the "RLS enabled, no policy" state.
- *
- * `lib/supabaseRls.js` enables row-level security after every `CREATE TABLE` it
- * sees, and a table with RLS on and no policy is unreadable to every role but its
- * owner. Best-effort: only the owner may write a policy, and a database that has
- * never run `db:prepare` has no runtime role for the policy to name.
- */
-async function installTaskEntriesPolicy(connection) {
-    const role = String(process.env.POSTGRES_RLS_RUNTIME_ROLE || '').trim() || DEFAULT_POLICY_ROLE
-
-    const { rows } = await connection.query('SELECT 1 FROM pg_roles WHERE rolname = $1', [role])
-    if ((rows || []).length === 0) return
-
-    for (const statement of tenantPolicyStatements(TASK_ENTRIES_TABLE, { role })) {
-        if (!(await runOptionalDdl(connection, statement))) return
-    }
-}
-
-/** Create the ledger on first use; a provisioned database already has it. */
-export async function ensureTaskEntriesTable(connection) {
-    const missing = await whenTablesMissing(connection, [TASK_ENTRIES_TABLE], async () => {
-        await connection.query(`
-            CREATE TABLE IF NOT EXISTS task_entries (
-                id SERIAL PRIMARY KEY,
-                domain VARCHAR(100) NOT NULL,
-                item_key VARCHAR(200) NOT NULL,
-                fingerprint TEXT NOT NULL DEFAULT '',
-                group_key VARCHAR(160) NOT NULL DEFAULT '',
-                group_name VARCHAR(255) NOT NULL DEFAULT '',
-                kind VARCHAR(32) NOT NULL DEFAULT '',
-                patient_id VARCHAR(64),
-                patient_name VARCHAR(255) NOT NULL DEFAULT '',
-                worker_label VARCHAR(160) NOT NULL DEFAULT '',
-                title TEXT NOT NULL DEFAULT '',
-                detail TEXT NOT NULL DEFAULT '',
-                action_label VARCHAR(120) NOT NULL DEFAULT '',
-                href TEXT NOT NULL DEFAULT '',
-                item_count INTEGER NOT NULL DEFAULT 0,
-                oldest_created_at TIMESTAMPTZ NULL,
-                first_seen_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-                dismissed_at TIMESTAMPTZ NULL,
-                dismissed_by VARCHAR(128)
-            )
-        `)
-        await connection.query(`
-            CREATE UNIQUE INDEX IF NOT EXISTS task_entries_domain_item_idx
-                ON task_entries(domain, item_key)
-        `)
-    })
-
-    if (missing.length === 0) return
-    await installTaskEntriesPolicy(connection)
-}
-
 /** Every entry this practice has raised, newest first. */
 export async function loadTaskEntries(connection, { domain } = {}) {
     const normalizedDomain = String(domain || '').trim().toLowerCase()
@@ -408,7 +350,6 @@ export async function syncTaskEntries(connection, { domain, groups } = {}) {
 
     if (pending.length === 0) return entries
 
-    await ensureTaskEntriesTable(connection)
 
     for (const { entry } of pending) {
         const saved = await saveTaskEntry(connection, { domain: normalizedDomain, entry })

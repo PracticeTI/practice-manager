@@ -1,6 +1,5 @@
 import { NextResponse } from 'next/server'
 import { detectDatabaseType, getDatabaseConnection } from '@/lib/database'
-import { ensureSchedulingTables } from '@/lib/schedulingTables'
 import { resolveAdminDomainScope } from '@/lib/adminDomainScope'
 import { activityActorFromAdminUser, recordActivity } from '@/lib/activities'
 import { parseMetadataValue, resolveRouteParams, validateId } from '@/lib/appointments'
@@ -227,7 +226,6 @@ export function createSchedulingCollectionHandlers(resourceKey) {
             if (scoped.error) return scoped.error
             const { domain } = scoped
 
-            await ensureSchedulingTables()
 
             const params = [domain]
             const where = ['domain = $1']
@@ -310,7 +308,6 @@ export function createSchedulingCollectionHandlers(resourceKey) {
                 return jsonError('No fields provided')
             }
 
-            await ensureSchedulingTables()
 
             const keys = ['domain', ...Object.keys(fields)]
             const values = [domain, ...Object.values(fields).map(serializeValue)]
@@ -385,7 +382,6 @@ export function createSchedulingItemHandlers(resourceKey) {
             if (scoped.error) return scoped.error
             const { domain } = scoped
 
-            await ensureSchedulingTables()
 
             let connection = null
             try {
@@ -421,7 +417,6 @@ export function createSchedulingItemHandlers(resourceKey) {
             if (errors.length > 0) return jsonError(errors[0])
             if (Object.keys(fields).length === 0) return jsonError('No updatable fields provided')
 
-            await ensureSchedulingTables()
 
             let connection = null
             try {
@@ -484,7 +479,6 @@ export function createSchedulingItemHandlers(resourceKey) {
             if (scoped.error) return scoped.error
             const { context, domain } = scoped
 
-            await ensureSchedulingTables()
 
             let connection = null
             try {

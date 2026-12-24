@@ -1,6 +1,5 @@
 import { NextResponse } from 'next/server'
 import { detectDatabaseType } from '@/lib/database'
-import { ensurePatientServiceAgreementsTables } from '@/lib/patientServiceAgreementsTable'
 import { resolveAdminDomainScope } from '@/lib/adminDomainScope'
 import { getDomainBoundConnection } from '@/lib/domainScopedConnection'
 import { activityActorFromAdminUser, recordActivity } from '@/lib/activities'
@@ -53,7 +52,6 @@ export async function GET(request, { params }) {
 
     let connection = null
     try {
-        await ensurePatientServiceAgreementsTables()
         connection = await getDomainBoundConnection(domain)
 
         const agreement = await loadServiceAgreementById(connection, id, domain)
@@ -102,7 +100,6 @@ export async function PATCH(request, { params }) {
             return NextResponse.json({ success: false, error: 'No updatable fields provided' }, { status: 400 })
         }
 
-        await ensurePatientServiceAgreementsTables()
         connection = await getDomainBoundConnection(domain)
 
         // Pre-existing check so a missing agreement is reported as 404, not a no-op.
@@ -163,7 +160,6 @@ export async function DELETE(request, { params }) {
 
     let connection = null
     try {
-        await ensurePatientServiceAgreementsTables()
         connection = await getDomainBoundConnection(domain)
 
         const existing = await loadServiceAgreementById(connection, id, domain)

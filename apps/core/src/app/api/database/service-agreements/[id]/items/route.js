@@ -1,6 +1,5 @@
 import { NextResponse } from 'next/server'
 import { detectDatabaseType } from '@/lib/database'
-import { ensurePatientServiceAgreementsTables } from '@/lib/patientServiceAgreementsTable'
 import { resolveAdminDomainScope } from '@/lib/adminDomainScope'
 import { getDomainBoundConnection } from '@/lib/domainScopedConnection'
 import {
@@ -50,7 +49,6 @@ export async function GET(request, { params }) {
 
     let connection = null
     try {
-        await ensurePatientServiceAgreementsTables()
         connection = await getDomainBoundConnection(domain)
 
         const result = await connection.query(
@@ -99,7 +97,6 @@ export async function POST(request, { params }) {
             return NextResponse.json({ success: false, error: 'metadata must be an object or null' }, { status: 400 })
         }
 
-        await ensurePatientServiceAgreementsTables()
         connection = await getDomainBoundConnection(domain)
 
         const agreement = await loadAgreementHeader(connection, agreementId, domain)

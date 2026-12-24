@@ -16,8 +16,6 @@
  * for a reply, and never enter the queue.
  */
 
-import { runOptionalDdl } from './pgOptionalDdl.js'
-
 export const CONTACT_ENQUIRY_CATEGORY = 'contact_form'
 export const CONTACT_ENQUIRY_TEST_SOURCE = 'one-admin-domain-settings-test'
 export const DEFAULT_OUTBOUND_TABLE = 'outbound_messages'
@@ -26,20 +24,14 @@ export const DEFAULT_OUTBOUND_TABLE = 'outbound_messages'
  * that predates the marker still answers the query. */
 const ENQUIRY_COLUMNS = 'id, domain, category, subject, payload_json, created_at'
 
-/** The review marker's own columns, added to a queue table that predates them. */
-const REVIEW_COLUMN_STATEMENTS = [
-    'ADD COLUMN IF NOT EXISTS reviewed_at TIMESTAMP NULL',
-    'ADD COLUMN IF NOT EXISTS reviewed_by VARCHAR(128)',
-]
-
 function isSafeSqlIdentifier(value) {
     return /^[A-Za-z_][A-Za-z0-9_]*$/.test(String(value || ''))
 }
 
 export function resolveOutboundTableName() {
-    const table = String(process.env.EMAIL_QUEUE_TABLE || DEFAULT_OUTBOUND_TABLE).trim()
+    const table = DEFAULT_OUTBOUND_TABLE
     if (!isSafeSqlIdentifier(table)) {
-        throw new Error('EMAIL_QUEUE_TABLE must be a safe SQL identifier (letters, numbers, underscore)')
+        throw new Error('Outbound message queue table must be a safe SQL identifier')
     }
     return table
 }
@@ -60,17 +52,6 @@ function toIsoString(value) {
     if (!value) return null
     const date = new Date(value)
     return Number.isFinite(date.getTime()) ? date.toISOString() : null
-}
-
-/**
- * The marker's columns are created lazily, but only an owner credential can run the
- * DDL. A constrained runtime role logs the skip and carries on — the read below
- * already tolerates a table without the column.
- */
-export async function ensureContactEnquiryReviewColumns(connection, table = resolveOutboundTableName()) {
-    for (const statement of REVIEW_COLUMN_STATEMENTS) {
-        await runOptionalDdl(connection, `ALTER TABLE ${table} ${statement}`)
-    }
 }
 
 export function isTestContactEnquiryRow(row) {

@@ -1,6 +1,5 @@
 import { NextResponse } from 'next/server'
 import { detectDatabaseType } from '@/lib/database'
-import { ensureSchedulingTables } from '@/lib/schedulingTables'
 import { resolveAdminDomainScope } from '@/lib/adminDomainScope'
 import { getDomainBoundConnection } from '@/lib/domainScopedConnection'
 import { resolveRouteParams, validateId } from '@/lib/appointments'
@@ -29,7 +28,6 @@ export async function GET(request, { params }) {
 
     let connection = null
     try {
-        await ensureSchedulingTables()
         connection = await getDomainBoundConnection(scoped.domain)
         const result = await connection.query(
             `SELECT id, kind, channel, offset_hours, scheduled_for, status,
@@ -73,7 +71,6 @@ export async function POST(request, { params }) {
 
     let connection = null
     try {
-        await ensureSchedulingTables()
         connection = await getDomainBoundConnection(scoped.domain)
 
         const origin = request.headers.get('x-forwarded-host')

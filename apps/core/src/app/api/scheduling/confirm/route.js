@@ -1,7 +1,6 @@
 import { NextResponse } from 'next/server'
 import { detectDatabaseType } from '@/lib/database'
 import { getDomainBoundConnection } from '@/lib/domainScopedConnection'
-import { ensureSchedulingTables } from '@/lib/schedulingTables'
 import { readDomainPracticeName } from '@/lib/domainPracticeName'
 import { verifyAppointmentActionToken } from '@/lib/appointmentMessaging'
 import {
@@ -182,7 +181,6 @@ async function handle(request) {
 
     let connection = null
     try {
-        await ensureSchedulingTables()
         connection = await getDomainBoundConnection(domain)
 
         const appointment = await loadAppointmentForMessaging(connection, { domain, appointmentId })

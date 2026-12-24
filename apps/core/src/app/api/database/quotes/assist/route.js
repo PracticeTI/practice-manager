@@ -8,7 +8,6 @@ import {
     parseMetadataValue,
     toFinite,
 } from '@/lib/patientQuotes'
-import { ensurePatientQuotesTables } from '@/lib/patientQuotesTable'
 import {
     normalizeQuoteWriterConfig,
     summarizeQuoteDraft,
@@ -86,7 +85,6 @@ export async function POST(request) {
         // one"; no quote means "make me a draft".
         const mode = requestedMode || (payload?.quote_id ? 'propose' : 'draft')
 
-        await ensurePatientQuotesTables()
         connection = await getDomainBoundConnection(domain)
 
         const patientResult = await connection.query(
