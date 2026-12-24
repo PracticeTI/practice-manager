@@ -21,6 +21,10 @@ export default function ImportExportAdminPage() {
     const [includeNotes, setIncludeNotes] = useState(true)
     const [includeFiles, setIncludeFiles] = useState(true)
     const [includeTranscripts, setIncludeTranscripts] = useState(true)
+    const [importFiles, setImportFiles] = useState([])
+    const [importing, setImporting] = useState(false)
+    const [importMessage, setImportMessage] = useState('')
+    const [importResult, setImportResult] = useState(null)
     const [desktopSchedule, setDesktopSchedule] = useState(null)
     const [scheduleSaving, setScheduleSaving] = useState(false)
     const [nextRunAt, setNextRunAt] = useState('')
@@ -122,6 +126,40 @@ export default function ImportExportAdminPage() {
         }
     }
 
+    async function handleImport(dryRun) {
+        if (importFiles.length === 0) return
+        setImporting(true)
+        setImportMessage('')
+        setImportResult(null)
+
+        try {
+            const token = window.localStorage.getItem('adminToken') || ''
+            const formData = new FormData()
+            formData.append('domain', activeDomain)
+            formData.append('dryRun', dryRun ? 'true' : 'false')
+            importFiles.forEach((file) => formData.append('files', file))
+
+            const response = await fetch('/api/database/import', {
+                method: 'POST',
+                cache: 'no-store',
+                headers: token ? { authorization: `Bearer ${token}` } : {},
+                body: formData,
+            })
+            const data = await response.json().catch(() => ({}))
+            if (!response.ok) throw new Error(data.error || 'Import failed')
+
+            const result = data.data || {}
+            setImportResult(result)
+            setImportMessage(dryRun
+                ? 'Preview complete. Nothing was changed.'
+                : `Import complete: ${result.inserted || 0} added, ${result.updated || 0} updated.`)
+        } catch (error) {
+            setImportMessage(error?.message || 'Import failed')
+        } finally {
+            setImporting(false)
+        }
+    }
+
     async function saveDesktopSchedule(patch) {
         if (!window.practiceManager?.exportSaveSchedule) return
         setScheduleSaving(true)
@@ -161,7 +199,7 @@ export default function ImportExportAdminPage() {
     }
 
     if (loading) {
-        return <div className="flex min-h-screen items-center justify-center bg-slate-100">Loading export tools...</div>
+        return <div className="flex min-h-screen items-center justify-center bg-slate-100">Loading data tools...</div>
     }
 
     return (
@@ -254,10 +292,109 @@ export default function ImportExportAdminPage() {
                             This package contains sensitive patient information. Store it in an encrypted location and delete copies when no longer needed.
                         </p>
                         <p className="mt-4 text-xs leading-relaxed text-amber-700">
-                            ZIP packages are currently for backup and transfer. Importing a complete package is planned for a later release.
+                            Imports add new records and update matching records. Preview the package first if the target practice already contains data.
                         </p>
                     </aside>
                 </div>
+
+                <section className="mt-6 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+                    <div className="flex flex-wrap items-start justify-between gap-4">
+                        <div>
+                            <h2 className="text-xl font-semibold text-slate-900">Import patient data</h2>
+                            <p className="mt-1 text-sm text-slate-600">
+                                Restore one exported ZIP, or select one or more exported CSV files together.
+                            </p>
+                        </div>
+                        <span className="rounded-full bg-cyan-50 px-3 py-1 text-xs font-medium text-cyan-800">
+                            ZIP or CSV
+                        </span>
+                    </div>
+
+                    <div className="mt-5 rounded-xl border border-dashed border-slate-300 bg-slate-50 p-5">
+                        <label className="block text-sm font-semibold text-slate-900" htmlFor="practice-import-files">
+                            Select an export
+                        </label>
+                        <input
+                            id="practice-import-files"
+                            type="file"
+                            accept=".zip,.csv,application/zip,text/csv"
+                            multiple
+                            disabled={importing}
+                            onChange={(event) => {
+                                setImportFiles(Array.from(event.target.files || []))
+                                setImportResult(null)
+                                setImportMessage('')
+                            }}
+                            className="mt-2 block w-full text-sm text-slate-700 file:mr-4 file:rounded-lg file:border-0 file:bg-slate-900 file:px-4 file:py-2 file:font-medium file:text-white"
+                        />
+                        <p className="mt-3 text-xs text-slate-500">
+                            Include patients.csv with dependent records when restoring into another practice. Uploaded file attachments can only be restored from a ZIP. Maximum upload size: 25 MB.
+                        </p>
+                        {importFiles.length > 0 && (
+                            <ul className="mt-3 space-y-1 text-xs text-slate-600">
+                                {importFiles.map((file) => (
+                                    <li key={`${file.name}-${file.lastModified}`}>{file.name}</li>
+                                ))}
+                            </ul>
+                        )}
+                    </div>
+
+                    <div className="mt-5 flex flex-wrap gap-3">
+                        <button
+                            type="button"
+                            disabled={importing || importFiles.length === 0}
+                            onClick={() => handleImport(true)}
+                            className="rounded-lg border border-slate-300 px-4 py-2.5 text-sm font-semibold text-slate-800 disabled:cursor-not-allowed disabled:opacity-50"
+                        >
+                            {importing ? 'Checking...' : 'Preview import'}
+                        </button>
+                        <button
+                            type="button"
+                            disabled={importing || importFiles.length === 0}
+                            onClick={() => handleImport(false)}
+                            className="rounded-lg bg-cyan-700 px-4 py-2.5 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50"
+                        >
+                            {importing ? 'Importing...' : 'Import patient data'}
+                        </button>
+                    </div>
+
+                    {importMessage && (
+                        <p className="mt-5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-700">
+                            {importMessage}
+                        </p>
+                    )}
+
+                    {importResult && (
+                        <div className="mt-4 rounded-xl border border-slate-200 p-4">
+                            <div className="grid grid-cols-2 gap-3 text-sm sm:grid-cols-5">
+                                {[
+                                    ['Total', importResult.total],
+                                    ['Added', importResult.inserted],
+                                    ['Updated', importResult.updated],
+                                    ['Unchanged', importResult.unchanged],
+                                    ['Skipped', importResult.skipped],
+                                ].map(([label, value]) => (
+                                    <div key={label}>
+                                        <div className="font-semibold text-slate-900">{Number(value || 0).toLocaleString()}</div>
+                                        <div className="text-xs text-slate-500">{label}</div>
+                                    </div>
+                                ))}
+                            </div>
+                            {importResult.errors?.length > 0 && (
+                                <div className="mt-4 border-t border-slate-200 pt-3">
+                                    <h3 className="text-xs font-semibold uppercase tracking-wide text-amber-800">Import warnings</h3>
+                                    <ul className="mt-2 space-y-1 text-xs text-amber-800">
+                                        {importResult.errors.slice(0, 8).map((error, index) => (
+                                            <li key={`${error.file}-${error.row}-${index}`}>
+                                                {error.file ? `${error.file}, row ${error.row}: ` : ''}{error.message}
+                                            </li>
+                                        ))}
+                                    </ul>
+                                </div>
+                            )}
+                        </div>
+                    )}
+                </section>
 
                 {desktopSchedule && (
                     <section className="mt-6 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
