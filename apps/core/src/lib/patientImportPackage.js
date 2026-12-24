@@ -393,7 +393,7 @@ export async function parsePatientImportUpload(files) {
             const path = entry.name.replace(/^\.?\//, '')
             if (path === 'manifest.json') continue
             const baseName = normalizeFileName(path).toLowerCase()
-            if (baseName.endsWith('.csv')) {
+            if (!path.startsWith('patient_files/') && baseName.endsWith('.csv')) {
                 const bytes = await readZipEntryBytes(entry, budget, MAX_CSV_BYTES)
                 documents.push({ name: path, text: bytes.toString('utf8') })
             } else {
@@ -497,7 +497,7 @@ function stableSort(value) {
 
 function comparable(column, value, definition) {
     if (value === null || value === undefined || value === '') return null
-    if (definition.jsonColumns.has(column)) return JSON.stringify(stableSort(parseJsonValue(value)))
+    if (definition.jsonColumns?.has(column)) return JSON.stringify(stableSort(parseJsonValue(value)))
     if (definition.booleanColumns?.has(column)) return parseBoolean(value)
     if (definition.numberColumns?.has(column)) return Number(value)
     if (definition.dateColumns.has(column)) {

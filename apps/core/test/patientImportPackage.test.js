@@ -41,6 +41,44 @@ test('parses an exported ZIP and keeps file assets available', async () => {
     assert.equal(parsed.assets.get('patient_files/61/7-report.txt').toString(), 'hello')
 })
 
+test('restores CSV attachments as files, not export datasets', async () => {
+    const zip = new JSZip()
+    const csv = 'ID,Title,Draft,Content,Patient Name\n1,Progress,false,Example,Ada\n'
+    zip.file('manifest.json', JSON.stringify({
+        format: PATIENT_EXPORT_FORMAT,
+        version: 1,
+        domain: 'source',
+    }))
+    zip.file('patients.csv', 'id,patient_name,domain\n61,Ada,source\n')
+    zip.file('patient_files.csv', [
+        'id,patient_id,file_name,mime_type,file_size,created_at,analysis_evidence,archive_path,export_status',
+        `2,61,progressNote.csv,text/csv,${Buffer.byteLength(csv)},2026-12-24T00:00:00.000Z,false,patient_files/61/2-progressNote.csv,included`,
+    ].join('\n'))
+    zip.file('patient_files/61/2-progressNote.csv', csv)
+    zip.file('patient_files/61/3-notes.csv', 'arbitrary,attachment\n')
+
+    const parsed = await parsePatientImportUpload([{
+        name: 'practice-export.zip',
+        buffer: await zip.generateAsync({ type: 'nodebuffer' }),
+    }])
+    assert.equal(parsed.assets.get('patient_files/61/2-progressNote.csv').toString(), csv)
+    assert.equal(parsed.assets.get('patient_files/61/3-notes.csv').toString(), 'arbitrary,attachment\n')
+    assert.equal(parsed.datasets.notes, undefined)
+
+    let fileInsert
+    const connection = {
+        async query(sql, params) {
+            if (sql.startsWith('INSERT INTO patients')) return { rows: [{ id: 900 }] }
+            if (sql.startsWith('INSERT INTO patient_files')) fileInsert = params
+            return { rows: [] }
+        },
+    }
+    const summary = await importPatientExportPackage(connection, parsed, { domain: 'target' })
+    assert.equal(summary.tables.files.inserted, 1)
+    assert.equal(fileInsert[1], 900)
+    assert.equal(fileInsert[5].toString(), csv)
+})
+
 test('accepts individual export CSVs selected together', async () => {
     const parsed = await parsePatientImportUpload([
         upload('patients.csv', [
