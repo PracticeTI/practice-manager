@@ -1,12 +1,6 @@
 #!/usr/bin/env node
 
-export const DEFAULT_PREVIEW_DOMAINS = [
-  'www.asentic.co',
-  'trafford.asentic.co',
-  'practiceti.asentic.co',
-  'westsideot.asentic.co',
-  'southeastot.asentic.co',
-]
+export const DEFAULT_PREVIEW_DOMAINS = []
 
 export function normalizeHostname(value) {
   return String(value || '')
@@ -84,9 +78,18 @@ async function main() {
   const teamId = String(process.env.VERCEL_TEAM_ID || '').trim()
   const commitSha = requiredEnv('PREVIEW_COMMIT_SHA')
   const branch = String(process.env.PREVIEW_BRANCH || 'preview').trim()
-  const domains = String(process.env.PREVIEW_DOMAINS || '').trim()
+  let domains = String(process.env.PREVIEW_DOMAINS || '').trim()
     ? parseDomains(process.env.PREVIEW_DOMAINS)
     : DEFAULT_PREVIEW_DOMAINS
+
+  if (!domains.length) {
+    const { getPrivatePreviewHostnames } = await import('../src/lib/domainExtension.js')
+    domains = getPrivatePreviewHostnames()
+  }
+
+  if (!domains.length) {
+    throw new Error('No preview domains configured; set PREVIEW_DOMAINS or mount the private overlay')
+  }
 
   const deployments = await vercelApi(
     `/v6/deployments?projectId=${encodeURIComponent(projectId)}&target=preview&limit=100`,

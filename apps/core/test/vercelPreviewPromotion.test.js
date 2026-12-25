@@ -48,4 +48,5 @@ test('normalizes and de-duplicates preview domains', () => {
     ['www.asentic.co', 'trafford.com.au']
   )
   assert.deepEqual(parseDomains(''), DEFAULT_PREVIEW_DOMAINS)
+  assert.deepEqual(DEFAULT_PREVIEW_DOMAINS, [])
 })
