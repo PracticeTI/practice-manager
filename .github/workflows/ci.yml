@@ -32,6 +32,15 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      # Compile the real application, rather than relying only on lint/type/test checks.
+      # Vercel builds the same overlay-mounted application, so a missing export or broken
+      # import must fail the pull request before it reaches a preview deployment.
+      - name: Build core application
+        run: npm run build
+
+      - name: Preview deployment helpers
+        run: node --test apps/core/test/vercelPreviewPromotion.test.js
+
       # Same check as the Lint job in release.yml: `npm run lint` exits non-zero on errors, so a
       # lint regression fails the pull request. Warnings do not fail the build.
       - name: Lint
