@@ -4,7 +4,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 
-import { listMigrations, migrationDirectoryCandidates, resolveMigrationsDir, resolveAppVersion } from '../src/lib/migrations.js'
+import { listMigrations, migrationDirectoryCandidates, resolveMigrationsDir, migrationChecksum } from '../src/lib/migrations.js'
 
 function tempDir(files = {}) {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pm-migrations-'))
@@ -30,17 +30,17 @@ test('lists versioned SQL files in order and ignores everything else', () => {
     )
 })
 
-test('migration history records app versions and includes a repository migration for it', () => {
-    assert.equal(resolveAppVersion({ NEXT_PUBLIC_APP_VERSION: '1.4.2' }), '1.4.2')
-
+test('migration history records SHA-256 checksums and includes a repository migration for it', () => {
     const repoRoot = path.resolve(import.meta.dirname, '..', '..', '..')
     const migrations = listMigrations(path.join(repoRoot, 'packages', 'db', 'supabase', 'migrations'))
-    const migration = migrations.find((entry) => entry.name.includes('migration_history_app_version'))
-    assert.ok(migration, 'app-version migration exists')
+    const migration = migrations.find((entry) => entry.name.includes('migration_history_checksum'))
+    assert.ok(migration, 'checksum migration exists')
 
     const sql = fs.readFileSync(migration.file, 'utf8')
-    assert.match(sql, /ADD COLUMN IF NOT EXISTS app_version text/i)
+    assert.match(sql, /ADD COLUMN IF NOT EXISTS checksum char\(64\)/i)
+    assert.match(sql, /DROP COLUMN IF EXISTS app_version/i)
     assert.match(sql, /schema_migrations_status_policy/i)
+    assert.match(migrationChecksum(migration.file), /^[a-f0-9]{64}$/)
 })
 
 test('refuses two files that share a version', () => {

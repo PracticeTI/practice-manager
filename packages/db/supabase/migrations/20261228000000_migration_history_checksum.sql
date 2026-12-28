@@ -1,20 +1,23 @@
--- Record the app release that applied each migration and allow read-only status
--- queries to inspect migration history.
+-- Record a SHA-256 checksum for each applied migration and allow read-only
+-- status queries to inspect migration history.
 
 CREATE TABLE IF NOT EXISTS public.schema_migrations (
     version text PRIMARY KEY,
     name text NOT NULL,
     applied_at timestamptz NOT NULL DEFAULT now(),
-    app_version text
+    checksum char(64)
 );
 
 ALTER TABLE public.schema_migrations
-    ADD COLUMN IF NOT EXISTS app_version text;
+    ADD COLUMN IF NOT EXISTS checksum char(64);
+
+ALTER TABLE public.schema_migrations
+    DROP COLUMN IF EXISTS app_version;
 
 DO $$
 BEGIN
     IF to_regclass('supabase_migrations.schema_migrations') IS NOT NULL THEN
-        INSERT INTO public.schema_migrations (version, name, applied_at, app_version)
+        INSERT INTO public.schema_migrations (version, name, applied_at, checksum)
         SELECT
             version,
             version || ' (Supabase migration)',

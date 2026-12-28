@@ -15,6 +15,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import crypto from 'node:crypto'
 
 import { Client } from 'pg'
 
@@ -78,6 +79,10 @@ export function listMigrations(dir) {
     return migrations
 }
 
+export function migrationChecksum(file) {
+    return crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex')
+}
+
 async function readAppliedVersions(client) {
     const applied = new Set()
     const own = await client.query(`select version from ${HISTORY_TABLE}`)
@@ -108,10 +113,15 @@ async function syncSupabaseHistory(client, migrations) {
             const version = String(row.version)
             const migration = migrations.find((entry) => entry.version === version)
             await client.query(
-                `insert into ${HISTORY_TABLE} (version, name, applied_at, app_version)
-                 values ($1, $2, coalesce($3::timestamptz, now()), null)
+                `insert into ${HISTORY_TABLE} (version, name, applied_at, checksum)
+                 values ($1, $2, coalesce($3::timestamptz, now()), $4)
                  on conflict (version) do nothing`,
-                [version, migration?.name || `${version} (Supabase migration)`, row.inserted_at || null],
+                [
+                    version,
+                    migration?.name || `${version} (Supabase migration)`,
+                    row.inserted_at || null,
+                    migration ? migrationChecksum(migration.file) : null,
+                ],
             )
         }
     } catch {
@@ -126,12 +136,12 @@ async function schemaPresent(client) {
 
 async function record(client, migration, note) {
     await client.query(
-        `alter table ${HISTORY_TABLE} add column if not exists app_version text`,
+        `alter table ${HISTORY_TABLE} add column if not exists checksum char(64)`,
     )
-    await client.query(`insert into ${HISTORY_TABLE} (version, name, app_version) values ($1, $2, $3) on conflict (version) do nothing`, [
+    await client.query(`insert into ${HISTORY_TABLE} (version, name, checksum) values ($1, $2, $3) on conflict (version) do nothing`, [
         migration.version,
         note ? `${migration.name} (${note})` : migration.name,
-        resolveAppVersion(),
+        migrationChecksum(migration.file),
     ])
 }
 
@@ -165,21 +175,21 @@ export async function readMigrationStatus(options = {}) {
                     from information_schema.columns
                     where table_schema = 'public'
                       and table_name = 'schema_migrations'
-                      and column_name = 'app_version'
+                      and column_name = 'checksum'
                 ) as present
             `)
-            const appVersionColumn = columnExists.rows[0]?.present
+            const checksumColumn = columnExists.rows[0]?.present
             const history = await client.query(
-                appVersionColumn
-                    ? `select version, name, applied_at, app_version from ${HISTORY_TABLE} order by version desc`
-                    : `select version, name, applied_at, null::text as app_version from ${HISTORY_TABLE} order by version desc`,
+                checksumColumn
+                    ? `select version, name, applied_at, checksum from ${HISTORY_TABLE} order by version desc`
+                    : `select version, name, applied_at, null::text as checksum from ${HISTORY_TABLE} order by version desc`,
             )
             for (const row of history.rows) {
                 appliedByVersion.set(String(row.version), {
                     version: String(row.version),
                     name: String(row.name || ''),
                     appliedAt: row.applied_at ? new Date(row.applied_at).toISOString() : null,
-                    appVersion: row.app_version ? String(row.app_version) : null,
+                    checksum: row.checksum ? String(row.checksum).trim() : null,
                 })
             }
         }
@@ -202,7 +212,7 @@ export async function readMigrationStatus(options = {}) {
                         version,
                         name: migration?.name || `${version} (Supabase migration)`,
                         appliedAt: row.inserted_at ? new Date(row.inserted_at).toISOString() : null,
-                        appVersion: null,
+                        checksum: migration ? migrationChecksum(migration.file) : null,
                     })
                 }
             } catch {
@@ -215,11 +225,18 @@ export async function readMigrationStatus(options = {}) {
 
     const applied = migrations
         .filter((migration) => appliedByVersion.has(migration.version))
-        .map((migration) => ({
-            ...appliedByVersion.get(migration.version),
-            name: appliedByVersion.get(migration.version).name || migration.name,
-            file: migration.name,
-        }))
+        .map((migration) => {
+            const record = appliedByVersion.get(migration.version)
+            const checksum = migrationChecksum(migration.file)
+            return {
+                ...record,
+                name: record.name || migration.name,
+                file: migration.name,
+                checksum: record.checksum || null,
+                expectedChecksum: checksum,
+                checksumMatches: !record.checksum || record.checksum === checksum,
+            }
+        })
         .reverse()
 
     const pending = migrations
@@ -280,7 +297,7 @@ export async function applyMigrations(options = {}) {
                 version text primary key,
                 name text not null,
                 applied_at timestamptz not null default now(),
-                app_version text
+                checksum char(64)
             )`
         )
 

@@ -95,7 +95,10 @@ export default function InfoSummary({ activeDatabaseString }) {
                   <div className="font-mono text-xs text-gray-900 break-all">{migration.version}</div>
                   <div className="mt-0.5 text-xs text-gray-600 break-all">{migration.file || migration.name}</div>
                   <div className="mt-0.5 text-xs text-gray-500">
-                    {migration.appVersion ? `App v${migration.appVersion}` : 'App version not recorded'}
+                    {migration.checksum
+                      ? `SHA-256 ${migration.checksum.slice(0, 12)}`
+                      : 'Checksum not recorded'}
+                    {migration.checksumMatches === false ? ' · changed from applied file' : ''}
                     {migration.appliedAt ? ` · ${new Date(migration.appliedAt).toLocaleDateString()}` : ''}
                   </div>
                 </div>
