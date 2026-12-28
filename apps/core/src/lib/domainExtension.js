@@ -336,6 +336,8 @@ export function getPrivateDomainBrandMark(mode) {
  * @param {string} mode
  * @returns {string}
  */
+export const DEFAULT_GENERAL_AGENT_CARD_ARTWORK = '/general-agent-card-bg.png'
+
 export function getPrivateDomainAgentCardArtwork(mode) {
   const normalizedMode = normalize(mode)
   if (!normalizedMode) return ''

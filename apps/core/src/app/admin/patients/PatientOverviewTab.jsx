@@ -10,7 +10,7 @@ import { NDIS_PRICING_REGIONS, normalizeNdisPricingRegion } from '@/lib/ndisSupp
 import { AGENT_CARD_STYLES, ASSESSMENT_AGENT_DEFINITIONS, DEFAULT_ANALYST_AGENT_CONFIG, DEFAULT_BILLING_AGENT_CONFIG, DEFAULT_FCA_SUMMARISER_WORKER_PROMPT, DEFAULT_HSR_CREATOR_WORKER_PROMPT, DEFAULT_HSR_SUMMARISER_WORKER_PROMPT, DEFAULT_REPORTING_AGENT_CONFIG, DEFAULT_SCRIBE_AGENT_CONFIG, FCA_SUMMARY_STYLE, getReportTypeLabel, REPORTING_COMPARATIVE_OPTIONS, USE_COLORED_AGENT_CARD_BACKGROUNDS } from './patientPageConfig'
 import { AnalysisEvidenceDocumentsPanel } from './PatientPageParts'
 import { normalizeStringArray } from './patientUtils'
-import { getPrivateDomainAgentCardArtwork, hasPrivateDomainTrait } from '@/lib/domainExtension'
+import { DEFAULT_GENERAL_AGENT_CARD_ARTWORK, getPrivateDomainAgentCardArtwork, hasPrivateDomainTrait } from '@/lib/domainExtension'
 import { DEFAULT_DOMAIN_KEY } from '@/lib/domainMode'
 
 const ASSESSMENT_AGENTS = {
@@ -348,8 +348,8 @@ export default function PatientOverviewTab({
                                                 : (agent.style || 'general')
                                         const cardStyle = AGENT_CARD_STYLES[styleKey]
                                         const helperCardStyle = cardStyle?.helper === true
-                                        const cardArtwork = cardStyle?.domainArtwork === true
-                                            ? getPrivateDomainAgentCardArtwork(activeDomain)
+                                        const cardArtwork = isGeneralHelperStyle
+                                            ? (getPrivateDomainAgentCardArtwork(activeDomain) || DEFAULT_GENERAL_AGENT_CARD_ARTWORK)
                                             : ''
                                         const workerStatusClass = workerStatusLabel === 'Ready'
                                             ? (cardStyle?.status.accent || 'bg-green-100 text-green-700')
