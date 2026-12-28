@@ -115,7 +115,13 @@ async function syncSupabaseHistory(client, migrations) {
             await client.query(
                 `insert into ${HISTORY_TABLE} (version, name, applied_at, checksum)
                  values ($1, $2, coalesce($3::timestamptz, now()), $4)
-                 on conflict (version) do nothing`,
+                 on conflict (version) do update
+                 set checksum = excluded.checksum,
+                     name = case
+                         when ${HISTORY_TABLE}.name like '%(Supabase migration)%'
+                         then excluded.name
+                         else ${HISTORY_TABLE}.name
+                     end`,
                 [
                     version,
                     migration?.name || `${version} (Supabase migration)`,
@@ -138,7 +144,10 @@ async function record(client, migration, note) {
     await client.query(
         `alter table ${HISTORY_TABLE} add column if not exists checksum char(64)`,
     )
-    await client.query(`insert into ${HISTORY_TABLE} (version, name, checksum) values ($1, $2, $3) on conflict (version) do nothing`, [
+    await client.query(`insert into ${HISTORY_TABLE} (version, name, checksum) values ($1, $2, $3)
+        on conflict (version) do update
+        set checksum = excluded.checksum,
+            name = excluded.name`, [
         migration.version,
         note ? `${migration.name} (${note})` : migration.name,
         migrationChecksum(migration.file),
