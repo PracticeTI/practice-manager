@@ -14,3 +14,11 @@
 # The core app is deployed separately and stays the only HTTP server. Give it
 # INLINE_WORKERS=true so queue writes and reads stay in PostgreSQL, but no
 # *_WORKER_ENABLED flag, or it will poll as well as this stack.
+
+# Local development can opt in to one-shot database migrations:
+#
+# Add DB_MIGRATION_WORKER_ENABLED=true to deploy/docker/env/oneshot.env, then run:
+#
+#   docker compose -f deploy/docker/compose.oneshot.dev.yml --profile oneshot run --rm workers --only migrations
+#
+# This worker is always blocked outside NODE_ENV=development / APP_ENV=development.

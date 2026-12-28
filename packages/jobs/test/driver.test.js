@@ -16,6 +16,7 @@ test('registers every worker with a start and run entry point', () => {
         'schedulingReminder',
         'scribe',
         'systemInfo',
+        'migrations',
     ])
 
     for (const key of WORKER_KEYS) {

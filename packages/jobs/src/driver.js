@@ -23,6 +23,7 @@ import { startReportWorker, runReportWorkerCycle } from './jobs/reportWorker.js'
 import { startSchedulingReminderWorker, runSchedulingReminderCycle } from './jobs/schedulingReminderWorker.js'
 import { startScribeWorker, runScribeWorkerCycle } from './jobs/scribeWorker.js'
 import { startSystemInfoWorker, runSystemInfoWorkerCycle } from './jobs/systemInfoWorker.js'
+import { runMigrationWorkerCycle } from './jobs/migrationWorker.js'
 
 /**
  * The workers' own rule: a flag is on only when it is the literal `true`
@@ -59,6 +60,7 @@ export const WORKERS = {
   schedulingReminder: { label: 'Scheduling reminder worker', enableEnv: 'SCHEDULING_REMINDER_WORKER_ENABLED', start: startSchedulingReminderWorker, run: runSchedulingReminderCycle },
   scribe: { label: 'Scribe worker', enableEnv: 'SCRIBE_WORKER_ENABLED', start: startScribeWorker, run: runScribeWorkerCycle },
   systemInfo: { label: 'Environment health worker', enableEnv: 'ENV_HEALTH_WORKER_ENABLED', requiresExplicitFlag: true, start: startSystemInfoWorker, run: runSystemInfoWorkerCycle, onceOptions: { workersRan: true } },
+  migrations: { label: 'Database migration worker', enableEnv: 'DB_MIGRATION_WORKER_ENABLED', requiresExplicitFlag: true, run: runMigrationWorkerCycle, onceOptions: { explicit: true }, start: () => () => {} },
 }
 
 export const WORKER_KEYS = Object.keys(WORKERS)
