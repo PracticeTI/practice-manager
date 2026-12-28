@@ -93,16 +93,159 @@ async function readAppliedVersions(client) {
     return applied
 }
 
+async function syncSupabaseHistory(client, migrations) {
+    const remote = await client.query(
+        `select to_regclass('supabase_migrations.schema_migrations') is not null as present`,
+    )
+    if (!remote.rows[0]?.present) return
+
+    try {
+        const history = await client.query(`
+            select version, inserted_at
+            from supabase_migrations.schema_migrations
+        `)
+        for (const row of history.rows) {
+            const version = String(row.version)
+            const migration = migrations.find((entry) => entry.version === version)
+            await client.query(
+                `insert into ${HISTORY_TABLE} (version, name, applied_at, app_version)
+                 values ($1, $2, coalesce($3::timestamptz, now()), null)
+                 on conflict (version) do nothing`,
+                [version, migration?.name || `${version} (Supabase migration)`, row.inserted_at || null],
+            )
+        }
+    } catch {
+        // Supabase history is not available on plain PostgreSQL installations.
+    }
+}
+
 async function schemaPresent(client) {
     const result = await client.query(`select to_regclass($1) is not null as present`, [SCHEMA_MARKER])
     return result.rows[0]?.present === true
 }
 
 async function record(client, migration, note) {
-    await client.query(`insert into ${HISTORY_TABLE} (version, name) values ($1, $2) on conflict (version) do nothing`, [
+    await client.query(
+        `alter table ${HISTORY_TABLE} add column if not exists app_version text`,
+    )
+    await client.query(`insert into ${HISTORY_TABLE} (version, name, app_version) values ($1, $2, $3) on conflict (version) do nothing`, [
         migration.version,
         note ? `${migration.name} (${note})` : migration.name,
+        resolveAppVersion(),
     ])
+}
+
+/**
+ * Read migration history for status displays.
+ *
+ * Public history is used by Docker, LAN and desktop installs. Supabase preview
+ * branches keep their own history in `supabase_migrations.schema_migrations`;
+ * include those versions too when the table is visible.
+ */
+export async function readMigrationStatus(options = {}) {
+    const connectionString =
+        options.connectionString || String(process.env.POSTGRES_URL || process.env.DATABASE_URL || '').trim()
+    if (!connectionString) throw new Error('Missing POSTGRES_URL or DATABASE_URL')
+
+    const dir = options.dir || resolveMigrationsDir()
+    const migrations = listMigrations(dir)
+    const client = new Client({ ...buildPgClientConfig(connectionString), application_name: 'practice-manager-migration-status' })
+    await client.connect()
+
+    const appliedByVersion = new Map()
+    try {
+        const historyExists = await client.query(
+            `select to_regclass($1) is not null as present`,
+            [HISTORY_TABLE],
+        )
+        if (historyExists.rows[0]?.present) {
+            const columnExists = await client.query(`
+                select exists (
+                    select 1
+                    from information_schema.columns
+                    where table_schema = 'public'
+                      and table_name = 'schema_migrations'
+                      and column_name = 'app_version'
+                ) as present
+            `)
+            const appVersionColumn = columnExists.rows[0]?.present
+            const history = await client.query(
+                appVersionColumn
+                    ? `select version, name, applied_at, app_version from ${HISTORY_TABLE} order by version desc`
+                    : `select version, name, applied_at, null::text as app_version from ${HISTORY_TABLE} order by version desc`,
+            )
+            for (const row of history.rows) {
+                appliedByVersion.set(String(row.version), {
+                    version: String(row.version),
+                    name: String(row.name || ''),
+                    appliedAt: row.applied_at ? new Date(row.applied_at).toISOString() : null,
+                    appVersion: row.app_version ? String(row.app_version) : null,
+                })
+            }
+        }
+
+        const remote = await client.query(
+            `select to_regclass('supabase_migrations.schema_migrations') is not null as present`,
+        )
+        if (remote.rows[0]?.present) {
+            try {
+                const history = await client.query(`
+                    select version, inserted_at
+                    from supabase_migrations.schema_migrations
+                    order by version desc
+                `)
+                for (const row of history.rows) {
+                    const version = String(row.version)
+                    if (appliedByVersion.has(version)) continue
+                    const migration = migrations.find((entry) => entry.version === version)
+                    appliedByVersion.set(version, {
+                        version,
+                        name: migration?.name || `${version} (Supabase migration)`,
+                        appliedAt: row.inserted_at ? new Date(row.inserted_at).toISOString() : null,
+                        appVersion: null,
+                    })
+                }
+            } catch {
+                // The app role is intentionally not granted access to Supabase internals.
+            }
+        }
+    } finally {
+        await client.end().catch(() => {})
+    }
+
+    const applied = migrations
+        .filter((migration) => appliedByVersion.has(migration.version))
+        .map((migration) => ({
+            ...appliedByVersion.get(migration.version),
+            name: appliedByVersion.get(migration.version).name || migration.name,
+            file: migration.name,
+        }))
+        .reverse()
+
+    const pending = migrations
+        .filter((migration) => !appliedByVersion.has(migration.version))
+        .map((migration) => ({ version: migration.version, name: migration.name }))
+
+    return {
+        currentAppVersion: resolveAppVersion(),
+        latestSchemaVersion: applied[0]?.version || null,
+        applied,
+        pending,
+    }
+}
+
+export function resolveAppVersion(env = process.env) {
+    const configured = String(env.NEXT_PUBLIC_APP_VERSION || '').trim()
+    if (configured) return configured
+
+    try {
+        const packageJson = JSON.parse(fs.readFileSync(path.resolve(HERE, '..', '..', '..', '..', 'package.json'), 'utf8'))
+        const version = String(packageJson.version || '').trim()
+        if (version) return version
+    } catch {
+        // Development builds may not have package metadata available.
+    }
+    return 'dev'
 }
 
 /**
@@ -136,11 +279,13 @@ export async function applyMigrations(options = {}) {
             `create table if not exists ${HISTORY_TABLE} (
                 version text primary key,
                 name text not null,
-                applied_at timestamptz not null default now()
+                applied_at timestamptz not null default now(),
+                app_version text
             )`
         )
 
         const appliedVersions = await readAppliedVersions(client)
+        await syncSupabaseHistory(client, migrations)
         const pending = migrations.filter((migration) => !appliedVersions.has(migration.version))
         if (pending.length === 0) {
             log(`up to date (${migrations.length} migration${migrations.length === 1 ? '' : 's'})`)
