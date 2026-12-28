@@ -154,6 +154,37 @@ async function record(client, migration, note) {
     ])
 }
 
+async function reconcileMigrationHistory(client, migrations) {
+    await client.query(
+        `alter table ${HISTORY_TABLE} add column if not exists checksum char(64)`,
+    )
+
+    for (const migration of migrations) {
+        const checksum = migrationChecksum(migration.file)
+        await client.query(
+            `update ${HISTORY_TABLE}
+             set checksum = $2,
+                 name = case
+                     when name like '%migration_history_app_version%'
+                         or name like '%(Supabase migration)%'
+                     then $3
+                     else name
+                 end
+             where version = $1`,
+            [migration.version, checksum, migration.name],
+        )
+    }
+
+    const checksumMigration = migrations.find(
+        (migration) => migration.version === '20261228000000',
+    )
+    if (checksumMigration) {
+        await client.query(
+            `alter table ${HISTORY_TABLE} drop column if exists app_version`,
+        )
+    }
+}
+
 /**
  * Read migration history for status displays.
  *
@@ -312,6 +343,7 @@ export async function applyMigrations(options = {}) {
 
         const appliedVersions = await readAppliedVersions(client)
         await syncSupabaseHistory(client, migrations)
+        await reconcileMigrationHistory(client, migrations)
         const pending = migrations.filter((migration) => !appliedVersions.has(migration.version))
         if (pending.length === 0) {
             log(`up to date (${migrations.length} migration${migrations.length === 1 ? '' : 's'})`)

@@ -43,6 +43,17 @@ test('migration history records SHA-256 checksums and includes a repository migr
     assert.match(migrationChecksum(migration.file), /^[a-f0-9]{64}$/)
 })
 
+test('migration checksums are identical for identical migration file bytes', () => {
+    const dir = tempDir({
+        '20260101000000_copy.sql': 'alter table public.patients add column if not exists test text;',
+    })
+    const source = path.join(dir, '20260101000000_copy.sql')
+    const copy = path.join(dir, '20260101000000_copy-copy.sql')
+    fs.copyFileSync(source, copy)
+
+    assert.equal(migrationChecksum(source), migrationChecksum(copy))
+})
+
 test('refuses two files that share a version', () => {
     const dir = tempDir({
         '20260101000000_a.sql': 'select 1;',
