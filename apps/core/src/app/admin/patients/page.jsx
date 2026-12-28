@@ -25,7 +25,7 @@ import { summarizeAnalysisDocuments } from '@/lib/patientAnalysisDisplay'
 import { DEFAULT_DOMAIN_MODE, getEffectiveDomainMode } from '@/lib/domainMode'
 import { readStoredDefaultDomain } from '@/lib/defaultDomainPreference'
 import { isDocsBackedPageEnabled } from '@/lib/domainFeatureFlags'
-import { getPrivateDomainFcaBuilderArtwork, hasPrivateDomainTrait } from '@/lib/domainExtension'
+import { DEFAULT_NDIS_AGENT_CARD_ARTWORK, getPrivateDomainFcaBuilderArtwork } from '@/lib/domainExtension'
 import { buildEquipmentQuoteRequest, resolveDomainLogoUrl } from '@/lib/equipmentQuoteRequest'
 import { DEFAULT_EXTERNAL_SOURCE, parsePatientCsv } from '@/lib/patients'
 import { groupEvidenceFactsByDomain, isStructuredSummaryStyle, normalizeStructuredEvidenceFacts, splitScribeSummaryText, summaryStyleShowsActionItems } from '@/lib/scribeSummaryDisplay'
@@ -1358,6 +1358,8 @@ function PatientModal({
         window.location.assign(targetUrl.toString())
     }
 
+    const fcaBuilderHeroVisible = workerVisibility.reporting !== false
+
     const patientAgentCards = useMemo(() => {
         const isActive = (agent) => isAgentActiveForPatient(agent, { isNdisFundedPatient, agents: overviewAgents, fcaSummaryExists })
         const visibleAgents = [
@@ -1434,25 +1436,22 @@ function PatientModal({
                 description: 'Summarize completed transcripts automatically after they settle for 5 minutes.',
             },
         ].filter((agent) => workerVisibility[agent.key] !== false)
-            // Domains that declare the fcaBuilderHero trait render the FCA Builder as the
-            // image-backed FCA Builder hero card (see fcaBuilderHeroVisible / fcaBuilderHeroCard)
-            // instead of a grid card, so drop the grid duplicate to avoid two cards driving
-            // the same `reporting` agent.
-            .filter((agent) => !(agent.key === 'reporting' && hasPrivateDomainTrait(activeDomain, 'fcaBuilderHero')))
+            // The FCA Builder renders as the image-backed hero card instead of a grid
+            // duplicate.
+            .filter((agent) => !(agent.key === 'reporting' && fcaBuilderHeroVisible))
         return sortPatientAgentCards(visibleAgents, { isActive, keepInPlace: keepAgentCardsInPlace })
-    }, [overviewAgents, workerVisibility, isNdisFundedPatient, fcaSummaryExists, activeDomain, keepAgentCardsInPlace])
+    }, [overviewAgents, workerVisibility, isNdisFundedPatient, fcaSummaryExists, activeDomain, keepAgentCardsInPlace, fcaBuilderHeroVisible])
     // Render active agents first, then the full-width HSR Writer card (the former
     // "HSR Writer v2" hero — now the canonical HSR Writer after the original duplicate
     // grid card was deprecated), then push the remaining inactive agents to the bottom
     // of the AI workers section. While the temporary placement override is active, every
     // card keeps its normal slot and there is no separate inactive run or heading.
     const hsrWriterDomainVisible = workerVisibility.hsrCreator !== false
-    // Domains that declare the fcaBuilderHero trait promote the FCA Builder to the
-    // full-width hero card (same layout as the HSR Writer hero below, with the domain's
-    // FCA artwork as its background) instead of a grid card — the grid card is filtered
-    // out of patientAgentCards above.
-    const fcaBuilderHeroVisible = hasPrivateDomainTrait(activeDomain, 'fcaBuilderHero') && workerVisibility.reporting !== false
-    const fcaBuilderArtwork = fcaBuilderHeroVisible ? getPrivateDomainFcaBuilderArtwork(activeDomain) : ''
+    // The FCA Builder uses the SoutheastOT-style hero layout. A private domain
+    // override wins; otherwise the shared NDIS FCA fallback is used.
+    const fcaBuilderArtwork = fcaBuilderHeroVisible
+        ? (getPrivateDomainFcaBuilderArtwork(activeDomain) || DEFAULT_NDIS_AGENT_CARD_ARTWORK)
+        : ''
     const activeAgentCards = patientAgentCards.filter((agent) => isAgentActive(agent))
     const inactiveAgentCards = patientAgentCards
         .filter((agent) => !isAgentActive(agent))
