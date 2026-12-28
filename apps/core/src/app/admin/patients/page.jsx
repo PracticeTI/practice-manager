@@ -1853,6 +1853,7 @@ function PatientModal({
                 sizes="(min-width: 768px) 50vw, 100vw"
                 className="object-cover object-top"
             />
+            <div className="absolute inset-x-0 top-0 z-20 h-1 bg-[#111827]" />
             <div className="absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-gray-900/70 to-transparent" />
 
             <div className="relative flex items-center justify-end gap-3 px-4 py-3">
@@ -1948,6 +1949,7 @@ function PatientModal({
                 sizes="(min-width: 768px) 50vw, 100vw"
                 className="object-cover object-top"
             />
+            <div className="absolute inset-x-0 top-0 z-20 h-1 bg-[#6a2875]" />
             <div className="absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-gray-900/70 to-transparent" />
 
             <div className="relative flex items-center justify-end gap-3 px-4 py-3">
