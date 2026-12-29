@@ -21,7 +21,7 @@ BEGIN
         SELECT
             version,
             version || ' (Supabase migration)',
-            coalesce(inserted_at, now()),
+            now(),
             null
         FROM supabase_migrations.schema_migrations
         ON CONFLICT (version) DO NOTHING;

@@ -40,6 +40,7 @@ test('migration history records SHA-256 checksums and includes a repository migr
     assert.match(sql, /ADD COLUMN IF NOT EXISTS checksum char\(64\)/i)
     assert.match(sql, /DROP COLUMN IF EXISTS app_version/i)
     assert.match(sql, /schema_migrations_status_policy/i)
+    assert.doesNotMatch(sql, /\binserted_at\b/i)
     assert.match(migrationChecksum(migration.file), /^[a-f0-9]{64}$/)
 })
 

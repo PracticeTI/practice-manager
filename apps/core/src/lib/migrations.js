@@ -106,7 +106,7 @@ async function syncSupabaseHistory(client, migrations) {
 
     try {
         const history = await client.query(`
-            select version, inserted_at
+            select version
             from supabase_migrations.schema_migrations
         `)
         for (const row of history.rows) {
@@ -114,7 +114,7 @@ async function syncSupabaseHistory(client, migrations) {
             const migration = migrations.find((entry) => entry.version === version)
             await client.query(
                 `insert into ${HISTORY_TABLE} (version, name, applied_at, checksum)
-                 values ($1, $2, coalesce($3::timestamptz, now()), $4)
+                 values ($1, $2, now(), $3)
                  on conflict (version) do update
                  set checksum = excluded.checksum,
                      name = case
@@ -125,7 +125,6 @@ async function syncSupabaseHistory(client, migrations) {
                 [
                     version,
                     migration?.name || `${version} (Supabase migration)`,
-                    row.inserted_at || null,
                     migration ? migrationChecksum(migration.file) : null,
                 ],
             )
@@ -240,7 +239,7 @@ export async function readMigrationStatus(options = {}) {
         if (remote.rows[0]?.present) {
             try {
                 const history = await client.query(`
-                    select version, inserted_at
+                    select version
                     from supabase_migrations.schema_migrations
                     order by version desc
                 `)
@@ -251,7 +250,7 @@ export async function readMigrationStatus(options = {}) {
                     appliedByVersion.set(version, {
                         version,
                         name: migration?.name || `${version} (Supabase migration)`,
-                        appliedAt: row.inserted_at ? new Date(row.inserted_at).toISOString() : null,
+                        appliedAt: null,
                         checksum: migration ? migrationChecksum(migration.file) : null,
                     })
                 }
