@@ -155,6 +155,9 @@ Set `APP_ENV` on Cloud Run, which has no environment concept of its own.
 - Do not edit the `version` field in `package.json`, hand-edit released entries in `CHANGELOG.md`,
   or commit to `release/next`. The release pull request regenerates all three on every push to
   `main`.
+- The root `package.json` is the version source of truth. `apps/core/package.json` and
+  `package-lock.json` must remain equal to it; `npm run predev` and `npm run prebuild` run
+  `scripts/verify-package-versions.mjs` before generating a build or `/code` snapshot.
 - Do not commit git tags with the `v<major>.<minor>.<patch>` shape by hand; semantic-release uses
   them to find the previous release, and whether `package.json` has been tagged is what decides
   which half of a release runs next.
