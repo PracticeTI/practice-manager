@@ -9,7 +9,7 @@ import AdminBanner from '@/admin-ui/components/AdminBanner'
 import AdminNotificationBell from '@/admin-ui/components/AdminNotificationBell'
 import AssistantLauncher from '@/admin-ui/components/AssistantLauncher'
 import PracticeSearchBox from '@/admin-ui/components/PracticeSearchBox'
-import { clearAdminSession, getCurrentUser, resolveAdminAuthToken } from '@/lib/clientAdminAuth'
+import { clearAdminSession, getCurrentUser, persistAdminSession, resolveAdminAuthToken } from '@/lib/clientAdminAuth'
 import { getAdminDomainMode } from '@/lib/adminActiveDomain'
 import { normalizePracticeType } from '@/lib/practiceTypes'
 import { getPracticeTypeBrandImage, shouldUsePracticeTypeBranding } from '@/lib/practiceTypeBranding'
@@ -161,8 +161,16 @@ export default function AdminHeader({ title, brandingDomainKey }) {
     router.push('/admin')
   }
 
-  const handleLogout = () => {
+  const handleLogout = async () => {
     clearAdminSession()
+    if (typeof window !== 'undefined' && window.practiceManager?.reloginAdmin) {
+      const result = await window.practiceManager.reloginAdmin()
+      if (result?.ok && result.token) {
+        persistAdminSession(result.token, result.username)
+        router.push('/admin')
+        return
+      }
+    }
     router.push('/login')
   }
 
