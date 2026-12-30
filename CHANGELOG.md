@@ -1,5 +1,46 @@
 # Changelog
 
+## 1.5.0 (2026-12-30)
+
+### Features
+
+* add decorative elements to PatientModal for improved visual hierarchy 1f70a25
+* add host route alias functionality for private domains 559de8d
+* add NDIS agent card artwork and update related components for improved visibility 8602be3
+* add new asset paths to .gitignore for allied health and funders resources a696567
+* add new image assets for allied health and funders to enhance visual elements 9f14273
+* add patient data import 3675111
+* add preview deployment promotion script and related tests 5261abd
+* add private overlay management API for superadmin controls e0d4472
+* add support for Markdown file previews and enhance file type detection 60f31f0
+* add walkthrough for creating patient records and uploading files a7f1724
+* enhance agent card styles with default artwork and helper visibility 63f7d8c
+* enhance form actions with patient linking functionality ef1ca2f
+* enhance goal handling in clinical profile and intake goals extraction 8c1e349
+* enhance migration history handling to update checksums on conflict 0177cd8
+* enhance migration status handling and add app version tracking 88d886e
+* enhance patient import functionality with new indexing and appointment restoration tests 44213d9
+* enhance solo backup functionality with new authentication and federated auth documentation 6526241
+* implement database migration worker and update related configurations 2bbc005
+* implement PDF preview functionality and enhance file preview capabilities 2ea1151
+* implement SHA-256 checksum tracking for migration history and remove app version tracking 2588c39
+* implement solo automatic backup functionality with record modification tracking 360d11c
+* implement version verification script and update related configurations 239346c
+* remove inserted_at references from migration history and related tests 23bdef3
+* simplify ToolsAdminPage by removing unused state and functions, and enhance card descriptions 1f8351d
+* update migration history to include checksum handling and enhance related tests 2005dce
+* update preview domain handling to support private hostnames and improve error handling 22c190f
+* update source-browser documentation to include snapshot version and ZIP archive links 53b224a
+
+### Bug Fixes
+
+* explain missing release metrics credentials 8db9cfb
+* preserve csv patient attachments ae7f058
+* remove unnecessary useMemo dependency failing lint be44fb2
+* replace useState with useCallback in admin dashboard 804db5f
+* serve release metrics API from public core d5d41ec
+* use Google JWT bearer grant type 12dab49
+
 ## 1.4.0 (2026-12-22)
 
 ### Features
