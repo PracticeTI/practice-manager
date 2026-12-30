@@ -96,7 +96,7 @@ test('creates a superadmin identity for a fresh desktop database', async () => {
     assert.ok(connection.state.calls.some((call) => call.text === 'COMMIT'))
 })
 
-test('is idempotent for an existing superadmin', async () => {
+test('is idempotent for an existing superadmin and restores its password credential', async () => {
     const connection = fakeConnection({
         accountsByEmail: [[ADMIN.email, {
             id: 'user-existing',
@@ -117,7 +117,10 @@ test('is idempotent for an existing superadmin', async () => {
     assert.equal(result.userId, 'user-existing')
     assert.equal(result.adminId, 7)
     assert.equal(connection.state.adminUsers.length, 0)
-    assert.ok(connection.state.calls.some((call) => call.text === 'ROLLBACK'))
+    assert.equal(connection.state.credentials.length, 1)
+    assert.equal(connection.state.credentials[0].user_id, 'user-existing')
+    assert.match(connection.state.credentials[0].password_hash, /^[0-9a-f]{32}:[0-9a-f]{128}$/)
+    assert.ok(connection.state.calls.some((call) => call.text === 'COMMIT'))
 })
 
 test('rejects an email already owned by another account', async () => {
