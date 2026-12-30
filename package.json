@@ -22,6 +22,7 @@
     "start:runtime": "npm run start --workspace @practice-manager/runtime",
     "lint": "npm run lint --workspaces --if-present",
     "test": "npm run test --workspaces --if-present",
+    "version:check": "node scripts/verify-package-versions.mjs",
     "jobs:once": "npm run jobs:once --workspace @practice-manager/jobs",
     "release": "semantic-release",
     "release:pr": "node scripts/semantic-release/release-pr.mjs"

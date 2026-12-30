@@ -19,6 +19,7 @@
  * @property {string} description - Shown in the admin domain picker.
  * @property {string[]} [hostnames] - Hosts that resolve to this domain (suffix matched).
  * @property {string[]} [hostLabels] - Hostname labels that hint at this domain (e.g. `dev.brand.example`).
+ * @property {string[]} [previewHostnames] - Hostnames that should receive this private domain's preview deployment.
  * @property {string} [canonicalOrigin] - Preferred origin for metadata/sitemap.
  * @property {string} [siteDescription] - Default meta description.
  * @property {string} [ogAsset] - Public path to the default Open Graph image.
@@ -89,6 +90,14 @@ export function getPrivateHostnameMap() {
     }
   }
   return map
+}
+
+/** Preview aliases contributed by private domain descriptors. */
+export function getPrivatePreviewHostnames() {
+  return [...new Set(DOMAINS
+    .flatMap((domain) => Array.isArray(domain.previewHostnames) ? domain.previewHostnames : [])
+    .map(normalize)
+    .filter(Boolean))]
 }
 
 /** Hostname-label hints contributed by the overlay (e.g. `brand` in `dev.brand.example`). */
@@ -327,6 +336,9 @@ export function getPrivateDomainBrandMark(mode) {
  * @param {string} mode
  * @returns {string}
  */
+export const DEFAULT_GENERAL_AGENT_CARD_ARTWORK = '/general-agent-card-bg.png'
+export const DEFAULT_NDIS_AGENT_CARD_ARTWORK = '/ndis-agent-bg.png'
+
 export function getPrivateDomainAgentCardArtwork(mode) {
   const normalizedMode = normalize(mode)
   if (!normalizedMode) return ''

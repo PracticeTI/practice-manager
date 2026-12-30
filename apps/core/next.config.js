@@ -4,8 +4,8 @@ import fs from 'fs'
 import path from 'path'
 import { fileURLToPath } from 'url'
 const require = createRequire(import.meta.url)
-// semantic-release keeps this version current on each release; see docs/developer-guide/versioning.md.
-const { version } = require('./package.json')
+// semantic-release keeps the root manifest current on each release; see docs/developer-guide/versioning.md.
+const { version } = require('../../package.json')
 // AGPL-3.0 section 13: network users must be offered the source of the version they interact with.
 // Operators of a modified copy point this at their own repository.
 const sourceUrl = process.env.NEXT_PUBLIC_SOURCE_URL || 'https://github.com/PracticeTI/practice-manager'

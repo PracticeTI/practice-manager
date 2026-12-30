@@ -142,6 +142,17 @@ test('every Tools shortcut carries the glyph and colours its Tools dashboard car
     }
 })
 
+test('destination card descriptions match the Admin dashboard shortcuts', () => {
+    const cards = buildAdminToolsCards({ recyclingEnabled: true })
+    const shortcutDescriptions = Object.fromEntries(
+        TOOLS_DASHBOARD_SHORTCUTS.map((item) => [item.key, item.secondary])
+    )
+
+    for (const card of cards.filter((item) => shortcutDescriptions[item.key])) {
+        assert.equal(card.description, shortcutDescriptions[card.key])
+    }
+})
+
 test('the moved cards are gone from the main dashboard and Tools replaced them', () => {
     for (const movedKey of ['content', 'funders', 'recycling', 'activities']) {
         assert.equal(DEFAULT_ADMIN_DASHBOARD_CARD_ORDER.includes(movedKey), false, `${movedKey} should have moved`)
@@ -173,12 +184,7 @@ test('the destination Tools cards keep their order and utility cards follow them
     assert.deepEqual(cards.map((card) => card.key), ['activities', 'content', 'funders', 'recycling', 'import-export', 'setup', 'update'])
 
     // Sorting must not depend on the order the caller loaded the data in.
-    const shuffled = buildAdminToolsCards({
-        recyclingEnabled: true,
-        recentAuditActivities: [{ id: 'a1' }],
-        recentRecyclingItems: [{ id: 'r1' }],
-        recentContentUpdates: [{ id: 'c1' }],
-    })
+    const shuffled = buildAdminToolsCards({ recyclingEnabled: true })
 
     assert.deepEqual(shuffled.map((card) => card.title), ['Activities', 'Content', 'Funders', 'Recycling', 'Import / Export', 'Setup', 'Update'])
 })
@@ -191,15 +197,13 @@ test('Recycling is the only Tools card gated by a domain flag', () => {
     assert.deepEqual(disabled, { content: true, funders: true, recycling: false, activities: true, 'import-export': true, setup: true, update: false })
 })
 
-test('Setup and Import / Export are compact utility cards in the second row', () => {
+test('Setup and Import / Export are utility cards', () => {
     const cards = buildAdminToolsCards({ recyclingEnabled: true })
     const setup = cards.find((card) => card.key === 'setup')
     const importExport = cards.find((card) => card.key === 'import-export')
 
-    assert.equal(setup.size, 'compact')
     assert.equal(setup.action, 'openSetup')
     assert.equal(setup.actionHref, null)
-    assert.equal(importExport.size, 'compact')
     assert.equal(importExport.actionHref, '/admin/tools/import-export')
     assert.equal(importExport.actionDisabled, false)
 })
@@ -215,7 +219,6 @@ test('the Update card is enabled only for the desktop shell', () => {
 
     assert.equal(cloud.enabled, false)
     assert.equal(desktop.enabled, true)
-    assert.equal(desktop.size, 'compact')
     assert.equal(desktop.action, 'openUpdate')
     assert.equal(desktop.actionLabel, 'Download')
     assert.match(desktop.description, /1\.3\.0/)
@@ -224,52 +227,12 @@ test('the Update card is enabled only for the desktop shell', () => {
     assert.ok(TOOL_CARD_ACCENTS.update)
 })
 
-test('the Tools cards carry the action link and a recent-items list', () => {
-    const cards = buildAdminToolsCards({ recentContentUpdates: [{ id: 'c1', title: 'Home page', timestamp: '2026-01-01T00:00:00Z' }] })
+test('the Tools cards carry their destination action without recent previews', () => {
+    const cards = buildAdminToolsCards()
     const content = cards.find((card) => card.key === 'content')
 
     assert.equal(content.actionLabel, 'Open')
     assert.equal(content.actionHref, '/admin/content')
-    assert.equal(content.items[0].primary, 'Home page')
-    assert.equal(content.items[0].href, '/admin/content')
-})
-
-test('recycling rows deep-link to the item when the API supplies an href', () => {
-    const [recycling] = buildAdminToolsCards({
-        recyclingEnabled: true,
-        recentRecyclingItems: [
-            { id: 'r1', title: 'Quote 1', itemLabel: 'Quote' },
-            { id: 'r2', title: 'Case 2', itemType: 'case', href: '/admin/cases?case=c2', subtitle: 'Archived' },
-        ],
-        formatRelativeTime: () => '2 hours ago',
-    }).filter((card) => card.key === 'recycling')
-
-    assert.equal(recycling.items[0].href, '/admin/recycling?item=r1')
-    assert.equal(recycling.items[0].secondary, 'Quote')
-    assert.equal(recycling.items[1].href, '/admin/cases?case=c2')
-    assert.equal(recycling.items[1].secondary, 'case • Archived')
-})
-
-test('activity rows fall back to the entity deep link and describe the change', () => {
-    const activities = buildAdminToolsCards({
-        recentAuditActivities: [
-            { id: 'a1', action: 'update', entity_type: 'note', entity_id: 'n1', actor_name: 'Sam', created_at: '2026-01-01T00:00:00Z' },
-            { id: 'a2', action: 'delete', entity_type: 'note', entity_label: 'Care plan', deep_link: '/admin/notes?note=n9' },
-        ],
-        formatRelativeTime: () => '3 days ago',
-    }).find((card) => card.key === 'activities')
-
-    assert.equal(activities.items[0].primary, 'Note')
-    assert.equal(activities.items[0].secondary, 'Updated • by Sam • 3 days ago')
-    assert.equal(activities.items[1].primary, 'Care plan')
-    assert.equal(activities.items[1].href, '/admin/notes?note=n9')
-    assert.equal(activities.items[1].secondary, 'Deleted • 3 days ago')
-})
-
-test('an unreadable activity row still renders an Activities item', () => {
-    const activities = buildAdminToolsCards({ recentAuditActivities: [{}] })
-        .find((card) => card.key === 'activities')
-
-    assert.equal(activities.items[0].primary, 'Activity recorded')
-    assert.equal(activities.items[0].href, '/admin/activities')
+    assert.equal(content.recentLabel, undefined)
+    assert.equal(content.items, undefined)
 })

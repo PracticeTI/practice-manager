@@ -68,6 +68,7 @@ export const ASSESSMENT_AGENT_DEFINITIONS = {
 export const  AGENT_CARD_STYLES = {
     general: {
         badge: 'General',
+        hideBadge: true,
         card: 'border-[var(--domain-color-2)] text-[var(--domain-color-3)] shadow-[inset_0_4px_0_var(--domain-color-1)]',
         background: 'bg-[color:rgb(var(--domain-color-1-rgb)/0.12)]',
         title: 'text-[var(--domain-color-3)]',
@@ -81,9 +82,11 @@ export const  AGENT_CARD_STYLES = {
             active: 'bg-white text-[var(--domain-color-3)]',
             failed: 'bg-red-100 text-red-700',
         },
+        helper: true,
     },
     platformGeneral: {
         badge: 'General',
+        hideBadge: true,
         card: 'border-blue-300 text-slate-800 shadow-[inset_0_4px_0_#2563eb]',
         background: 'bg-blue-50',
         title: 'text-slate-950',
@@ -97,6 +100,7 @@ export const  AGENT_CARD_STYLES = {
             active: 'bg-white text-slate-800',
             failed: 'bg-red-100 text-red-700',
         },
+        helper: true,
     },
     ndis: {
         badge: 'NDIS',

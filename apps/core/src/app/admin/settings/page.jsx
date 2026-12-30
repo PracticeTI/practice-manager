@@ -209,12 +209,75 @@ export default function BackendPage() {
     loadSimulateAdmins()
     return () => { cancelled = true }
   }, [isSuperAdmin])
+
+  useEffect(() => {
+    if (!isSuperAdmin || !isDevToolingEnabled()) return undefined
+
+    let cancelled = false
+
+    async function loadOverlayStatus() {
+      try {
+        const token = await getOrCreateAdminTokenForLocalhost()
+        if (!token) return
+
+        const response = await fetch('/api/settings/private-overlay', {
+          headers: { Authorization: `Bearer ${token}` },
+          cache: 'no-store',
+        })
+        const data = await response.json().catch(() => ({}))
+        if (!cancelled && response.ok) setOverlayStatus(data)
+      } catch {
+        if (!cancelled) setOverlayStatus(null)
+      }
+    }
+
+    loadOverlayStatus()
+    return () => { cancelled = true }
+  }, [isSuperAdmin])
+
+  const runOverlayAction = async (action) => {
+    if (overlayActionRunning) return
+
+    setOverlayActionRunning(true)
+    setOverlayActionError('')
+    setShowOverlayMenu(false)
+
+    try {
+      const token = await getOrCreateAdminTokenForLocalhost()
+      if (!token) throw new Error('Missing admin session token')
+
+      const response = await fetch('/api/settings/private-overlay', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ action }),
+      })
+      const data = await response.json().catch(() => ({}))
+      if (!response.ok) {
+        throw new Error(data?.error || `Failed to ${action} the private overlay`)
+      }
+
+      setOverlayStatus(data)
+      window.location.reload()
+    } catch (error) {
+      setOverlayActionError(error?.message || `Failed to ${action} the private overlay`)
+    } finally {
+      setOverlayActionRunning(false)
+    }
+  }
+
   const [adminToolsMenuEnabled, setAdminToolsMenuEnabled] = useState(false)
   const [showFunderLinksModal, setShowFunderLinksModal] = useState(false)
   const [funderLinkCheckRunning, setFunderLinkCheckRunning] = useState(false)
   const [funderLinkCheckApply, setFunderLinkCheckApply] = useState(false)
   const [funderLinkCheckResult, setFunderLinkCheckResult] = useState(null)
   const [funderLinkCheckError, setFunderLinkCheckError] = useState('')
+  const [showOverlayMenu, setShowOverlayMenu] = useState(false)
+  const [overlayStatus, setOverlayStatus] = useState(null)
+  const [overlayActionRunning, setOverlayActionRunning] = useState(false)
+  const [overlayActionError, setOverlayActionError] = useState('')
   const [authLabel, setAuthLabel] = useState('Signed in via Admin credentials as')
   const [recentActivity, setRecentActivity] = useState([])
   const [recentActivityLoading, setRecentActivityLoading] = useState(false)
@@ -1682,7 +1745,52 @@ export default function BackendPage() {
                       >
                         Funder links
                       </button>
+                      {isDevToolingEnabled() && (
+                        <div className="relative">
+                          <button
+                            onClick={() => setShowOverlayMenu((open) => !open)}
+                            className="text-xs px-2 py-1 admin-btn"
+                            title={overlayStatus?.mounted
+                              ? `Private overlay mounted (${overlayStatus.fileCount || 0} files)`
+                              : 'Control the private overlay'}
+                            aria-haspopup="menu"
+                            aria-expanded={showOverlayMenu}
+                            disabled={overlayActionRunning}
+                          >
+                            Overlay
+                          </button>
+                          {showOverlayMenu && (
+                            <div
+                              className="absolute left-0 top-full z-30 mt-1 w-36 overflow-hidden rounded-md border border-gray-200 bg-white py-1 shadow-lg"
+                              role="menu"
+                              aria-label="Private overlay actions"
+                            >
+                              <button
+                                type="button"
+                                onClick={() => runOverlayAction('remount')}
+                                className="block w-full px-3 py-2 text-left text-xs text-gray-700 hover:bg-gray-50"
+                                role="menuitem"
+                              >
+                                Remount
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => runOverlayAction('unmount')}
+                                className="block w-full px-3 py-2 text-left text-xs text-gray-700 hover:bg-gray-50"
+                                role="menuitem"
+                              >
+                                Unmount
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      )}
                     </div>
+                    {overlayActionError && (
+                      <p className="mt-3 text-xs text-red-600" role="alert">
+                        {overlayActionError}
+                      </p>
+                    )}
                   </div>
                 )}
               </div>

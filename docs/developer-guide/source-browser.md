@@ -3,7 +3,9 @@
 `/code` is a read-only, GitHub-style browser for the public source tree. It is
 served by the core app at `/code` and `/code/<path>` with a file tree, file
 finder, syntax highlighting, line numbers and copy-to-clipboard — no fork,
-star, download or other sharing controls.
+star or other sharing controls. The page header shows the snapshot version and
+links to the latest published source ZIP archive (`Practice-Manager-source.zip`
+from the release bucket).
 
 Loading `/code` defaults to `README.md`, rendered in the viewing pane. Markdown
 files (`.md` / `.mdx`) open in a rendered Preview by default and show a

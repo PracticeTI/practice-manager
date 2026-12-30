@@ -8,10 +8,10 @@
     "node": ">=26"
   },
   "scripts": {
-    "predev": "node scripts/check-node-version.mjs && node --env-file-if-exists=.env.local scripts/sync-private-overlay.mjs && node scripts/generate-code-snapshot.mjs",
+    "predev": "node scripts/check-node-version.mjs && node ../../scripts/verify-package-versions.mjs && node --env-file-if-exists=.env.local scripts/sync-private-overlay.mjs && node scripts/generate-code-snapshot.mjs",
     "dev": "npm run dev:free-port && next dev -p 3000",
     "dev:free-port": "node scripts/free-port.mjs 3000",
-    "prebuild": "node scripts/check-node-version.mjs && node --env-file-if-exists=.env.local scripts/sync-private-overlay.mjs && node scripts/generate-code-snapshot.mjs",
+    "prebuild": "node scripts/check-node-version.mjs && node ../../scripts/verify-package-versions.mjs && node --env-file-if-exists=.env.local scripts/sync-private-overlay.mjs && node scripts/generate-code-snapshot.mjs",
     "build": "next build --webpack",
     "postbuild": "node -e \"const fs=require('fs');fs.mkdirSync('.next',{recursive:true});fs.closeSync(fs.openSync('.next/lock','a'));\"",
     "start": "next start",

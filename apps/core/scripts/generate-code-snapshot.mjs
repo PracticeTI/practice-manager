@@ -14,6 +14,7 @@ import fsp from 'node:fs/promises'
 import path from 'node:path'
 import { execFileSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
+import { verifyPackageVersions } from '../../../scripts/verify-package-versions.mjs'
 
 const coreRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const repoRoot = path.resolve(coreRoot, '..', '..')
@@ -47,6 +48,7 @@ function gitOutput(args) {
 }
 
 async function main() {
+  const version = verifyPackageVersions(repoRoot)
   const codeSnapshotModule = path.join(coreRoot, 'src/lib/codeSnapshot.js')
   if (!fs.existsSync(codeSnapshotModule)) {
     process.stdout.write('[code-snapshot] skipped: source browser is private and no overlay is mounted\n')
@@ -64,7 +66,6 @@ async function main() {
   const snapshotDir = path.join(coreRoot, CODE_SNAPSHOT_DIRNAME)
   const tempDir = path.join(coreRoot, `${CODE_SNAPSHOT_DIRNAME}.tmp-${process.pid}`)
 
-  const corePackage = readJson(path.join(coreRoot, 'package.json')) || {}
   const rootPackage = readJson(path.join(repoRoot, 'package.json')) || {}
   const entries = collectSnapshotFiles({ repoRoot, coreRoot })
   const files = entries.filter((entry) => !isImageAssetPath(entry.path))
@@ -76,8 +77,8 @@ async function main() {
     || gitOutput(['rev-parse', '--abbrev-ref', 'HEAD'])
 
   const manifest = {
-    name: rootPackage.name || corePackage.name || 'practice-manager',
-    version: corePackage.version || '',
+    name: rootPackage.name || 'practice-manager',
+    version,
     commit,
     ref,
     generatedAt: new Date().toISOString(),

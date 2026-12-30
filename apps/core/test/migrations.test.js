@@ -4,7 +4,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 
-import { listMigrations, migrationDirectoryCandidates, resolveMigrationsDir } from '../src/lib/migrations.js'
+import { listMigrations, migrationDirectoryCandidates, resolveMigrationsDir, migrationChecksum } from '../src/lib/migrations.js'
 
 function tempDir(files = {}) {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pm-migrations-'))
@@ -28,6 +28,31 @@ test('lists versioned SQL files in order and ignores everything else', () => {
         listMigrations(dir).map((migration) => migration.name),
         ['20260101000000_first.sql', '20260201000000_middle.sql', '20260301000000_second.sql']
     )
+})
+
+test('migration history records SHA-256 checksums and includes a repository migration for it', () => {
+    const repoRoot = path.resolve(import.meta.dirname, '..', '..', '..')
+    const migrations = listMigrations(path.join(repoRoot, 'packages', 'db', 'supabase', 'migrations'))
+    const migration = migrations.find((entry) => entry.name.includes('migration_history_checksum'))
+    assert.ok(migration, 'checksum migration exists')
+
+    const sql = fs.readFileSync(migration.file, 'utf8')
+    assert.match(sql, /ADD COLUMN IF NOT EXISTS checksum char\(64\)/i)
+    assert.match(sql, /DROP COLUMN IF EXISTS app_version/i)
+    assert.match(sql, /schema_migrations_status_policy/i)
+    assert.doesNotMatch(sql, /\binserted_at\b/i)
+    assert.match(migrationChecksum(migration.file), /^[a-f0-9]{64}$/)
+})
+
+test('migration checksums are identical for identical migration file bytes', () => {
+    const dir = tempDir({
+        '20260101000000_copy.sql': 'alter table public.patients add column if not exists test text;',
+    })
+    const source = path.join(dir, '20260101000000_copy.sql')
+    const copy = path.join(dir, '20260101000000_copy-copy.sql')
+    fs.copyFileSync(source, copy)
+
+    assert.equal(migrationChecksum(source), migrationChecksum(copy))
 })
 
 test('refuses two files that share a version', () => {

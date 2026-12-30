@@ -33,4 +33,4 @@ if [ "$PM_ONESHOT_INSTALL" = "1" ]; then
   npm ci --workspace @practice-manager/jobs --omit=dev >/dev/null || exit 1
 fi
 
-exec npm run jobs:once
+exec npm run jobs:once -- "$@"

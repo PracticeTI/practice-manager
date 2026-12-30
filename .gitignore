@@ -55,6 +55,15 @@ apps/core/docs/licensing-trademark.md
 apps/core/public/*
 !apps/core/public/.gitkeep
 !apps/core/public/branding/
+!apps/core/public/general-agent-card-bg.png
+!apps/core/public/ndis-agent-bg.png
+!apps/core/public/funders/
+!apps/core/public/funders/helpers/
+!apps/core/public/funders/helpers/NDIS.png
+!apps/core/public/funders/helpers/TAC.png
+!apps/core/public/allied-health/
+!apps/core/public/allied-health/OT/
+!apps/core/public/allied-health/OT/OTF10-Preview.png
 apps/core/content/templates/allied-health/domains/*/
 # TAC assessment instruments: third-party content the AGPL grant cannot cover (docs/licensing.md).
 apps/core/content/templates/allied-health/OT/

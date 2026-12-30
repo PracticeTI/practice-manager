@@ -18,6 +18,9 @@ COPY scripts/install-git-hooks.mjs scripts/install-git-hooks.mjs
 RUN npm ci --omit=dev --workspace @practice-manager/jobs
 
 COPY packages/jobs ./packages/jobs
+COPY apps/core/src/lib/migrations.js apps/core/src/lib/migrations.js
+COPY apps/core/src/lib/pgClientConfig.js apps/core/src/lib/pgClientConfig.js
+COPY packages/db/supabase/migrations packages/db/supabase/migrations
 COPY deploy/docker/oneshot-run.sh deploy/docker/oneshot-run.sh
 
 CMD ["sh", "deploy/docker/oneshot-run.sh"]
