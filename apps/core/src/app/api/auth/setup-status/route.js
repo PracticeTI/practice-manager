@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server'
 import { resolveDeploymentRuntime } from '@/lib/deploymentRuntime'
 import { isPreviewBypassEnabled, resolvePreviewBypassDomain } from '@/lib/adminBypassTokens'
 import { hasSuperadminAccount } from '@/lib/superadmin'
+import { isSoloEdition } from '@/lib/edition'
 
 export async function GET() {
   try {
@@ -27,6 +28,7 @@ export async function GET() {
       previewAdminBypassEnabled,
       previewAdminDomain,
       previewAdminUsername,
+      soloEdition: isSoloEdition(),
       runtime: resolveDeploymentRuntime(),
     })
   } catch (error) {
