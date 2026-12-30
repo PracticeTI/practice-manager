@@ -1440,7 +1440,7 @@ function PatientModal({
             // duplicate.
             .filter((agent) => !(agent.key === 'reporting' && fcaBuilderHeroVisible))
         return sortPatientAgentCards(visibleAgents, { isActive, keepInPlace: keepAgentCardsInPlace })
-    }, [overviewAgents, workerVisibility, isNdisFundedPatient, fcaSummaryExists, activeDomain, keepAgentCardsInPlace, fcaBuilderHeroVisible])
+    }, [overviewAgents, workerVisibility, isNdisFundedPatient, fcaSummaryExists, keepAgentCardsInPlace, fcaBuilderHeroVisible])
     // Render active agents first, then the full-width HSR Writer card (the former
     // "HSR Writer v2" hero — now the canonical HSR Writer after the original duplicate
     // grid card was deprecated), then push the remaining inactive agents to the bottom
