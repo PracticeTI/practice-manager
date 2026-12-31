@@ -3090,8 +3090,8 @@ export default function AdminDashboard() {
       key: 'tools',
       // The Tools dashboard collects the Content, Funders, Recycling and Activities
       // cards on their own page (/admin/tools). The items below are the fixed
-      // destinations those cards open, shared with the mini card's icon menu, rather
-      // than recent records.
+      // destinations those cards open, shared with the mini card's shortcut menu,
+      // rather than recent records.
       enabled: toolsPageEnabled,
       title: 'Tools',
       icon: Wrench,
@@ -3407,7 +3407,7 @@ export default function AdminDashboard() {
       : 'lg:min-h-0 lg:aspect-[4/3]'
     // The Tools card is a fixed directory of destination pages rather than recent
     // records, so its compact and mini layouts list those shortcuts directly: the
-    // compact card shows all of them and the mini card opens them from its icon.
+    // compact card shows all of them and the mini card exposes them from its arrow.
     const isToolsShortcutCard = Boolean(card.isToolsCard)
     // Data cards preview one record in the compact style; the Tools card keeps its
     // whole shortcut list there so every destination stays one click away, and a card
@@ -3473,20 +3473,40 @@ export default function AdminDashboard() {
 
     // Mini cards keep only the title + icon + open arrow, so the arrow is
     // rendered standalone instead of the wide labelled button.
-    const renderCardActionButton = (variant) => (
-      <button
-        type="button"
-        onClick={openCardAction}
-        className={`inline-flex items-center justify-center ${variant === 'featured' ? 'text-xs font-medium text-gray-600 hover:text-gray-900' : variant === 'mini' ? 'h-7 w-7 shrink-0 rounded-md text-gray-500 hover:bg-gray-100 hover:text-gray-900' : 'h-7 w-7 rounded-md border border-gray-200 text-gray-600 hover:border-gray-300 hover:text-gray-900'}`}
-        title={`${card.actionLabel} ${card.title}`}
-        aria-label={`${card.actionLabel} ${card.title}`}
-      >
-        {variant === 'featured' && <span>{card.actionLabel}</span>}
-        <svg className={`${variant === 'featured' ? 'ml-1 h-4 w-4' : 'h-4 w-4'}`} fill="none" stroke="currentColor" viewBox="0 0 24 24">
-          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />
-        </svg>
-      </button>
-    )
+    const renderCardActionButton = (variant) => {
+      if (variant === 'mini' && isToolsShortcutCard) {
+        return (
+          <button
+            type="button"
+            onClick={(event) => toggleToolsShortcutMenu(card.key, event.currentTarget)}
+            aria-haspopup="menu"
+            aria-expanded={toolsShortcutMenuCardKey === card.key}
+            className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-gray-500 hover:bg-gray-100 hover:text-gray-900"
+            title={`${card.title} shortcuts`}
+            aria-label={`${card.title} shortcuts`}
+          >
+            <svg className="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />
+            </svg>
+          </button>
+        )
+      }
+
+      return (
+        <button
+          type="button"
+          onClick={openCardAction}
+          className={`inline-flex items-center justify-center ${variant === 'featured' ? 'text-xs font-medium text-gray-600 hover:text-gray-900' : variant === 'mini' ? 'h-7 w-7 shrink-0 rounded-md text-gray-500 hover:bg-gray-100 hover:text-gray-900' : 'h-7 w-7 rounded-md border border-gray-200 text-gray-600 hover:border-gray-300 hover:text-gray-900'}`}
+          title={`${card.actionLabel} ${card.title}`}
+          aria-label={`${card.actionLabel} ${card.title}`}
+        >
+          {variant === 'featured' && <span>{card.actionLabel}</span>}
+          <svg className={`${variant === 'featured' ? 'ml-1 h-4 w-4' : 'h-4 w-4'}`} fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />
+          </svg>
+        </button>
+      )
+    }
 
     return (
       <div
@@ -3553,24 +3573,28 @@ export default function AdminDashboard() {
               ref={isToolsShortcutCard ? toolsShortcutMenuRef : undefined}
               className={`relative flex w-full flex-col items-center justify-center gap-2 text-center ${layoutEditing ? 'pointer-events-none select-none' : ''}`}
             >
-              {isToolsShortcutCard && card.icon ? (
-                // The mini card is too small for the shortcut list, so the icon doubles
-                // as the trigger for a menu of the same destinations.
+              {card.icon && (
                 <button
                   type="button"
-                  onClick={(event) => toggleToolsShortcutMenu(card.key, event.currentTarget)}
-                  aria-haspopup="menu"
-                  aria-expanded={toolsShortcutMenuCardKey === card.key}
-                  title={`${card.title} shortcuts`}
-                  aria-label={`${card.title} shortcuts`}
+                  onClick={openCardAction}
+                  title={`${card.actionLabel} ${card.title}`}
+                  aria-label={`${card.actionLabel} ${card.title}`}
                   className="inline-flex h-8 w-8 items-center justify-center rounded-md text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-900"
                 >
                   <card.icon className="h-6 w-6 shrink-0" strokeWidth={1.8} aria-hidden="true" />
                 </button>
-              ) : (
-                card.icon && <card.icon className="h-6 w-6 shrink-0 text-slate-500" strokeWidth={1.8} aria-hidden="true" />
               )}
-              <h3 className="line-clamp-2 text-sm font-semibold leading-tight text-gray-900">{card.title}</h3>
+              <h3 className="line-clamp-2 text-sm font-semibold leading-tight text-gray-900">
+                <button
+                  type="button"
+                  onClick={openCardAction}
+                  className="rounded text-inherit hover:text-slate-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900"
+                  title={`${card.actionLabel} ${card.title}`}
+                  aria-label={`${card.actionLabel} ${card.title}`}
+                >
+                  {card.title}
+                </button>
+              </h3>
               {isToolsShortcutCard && toolsShortcutMenuCardKey === card.key && (
                 <div
                   role="menu"
@@ -3605,8 +3629,16 @@ export default function AdminDashboard() {
           <div className={`flex items-start justify-between gap-3 ${layoutEditing ? 'pointer-events-none select-none' : ''}`}>
             <div>
               <h3 className="mt-1 flex items-center gap-2 text-lg font-bold text-gray-900">
-                {card.icon && <card.icon className="h-5 w-5 shrink-0 text-slate-500" strokeWidth={1.8} aria-hidden="true" />}
-                <span>{card.title}</span>
+                <button
+                  type="button"
+                  onClick={openCardAction}
+                  className="flex min-w-0 items-center gap-2 rounded text-left text-inherit hover:text-slate-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900"
+                  title={`${card.actionLabel} ${card.title}`}
+                  aria-label={`${card.actionLabel} ${card.title}`}
+                >
+                  {card.icon && <card.icon className="h-5 w-5 shrink-0 text-slate-500" strokeWidth={1.8} aria-hidden="true" />}
+                  <span>{card.title}</span>
+                </button>
               </h3>
               {!isCompactCard && (
                 <p className="text-sm text-gray-600 mt-2">{card.description}</p>
