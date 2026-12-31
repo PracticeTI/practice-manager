@@ -90,9 +90,10 @@ to `main`. semantic-release runs in dry-run mode, so this half computes the rele
 or publishing anything:
 
 1. Computes the next version and generates release notes from the commits since the last tag.
-2. Writes the version into `package.json` and `apps/core/package.json`, refreshes the lockfile, and
-   prepends the notes to CHANGELOG.md — the writes
-   `@semantic-release/changelog` and `@semantic-release/npm` used to make during the release itself.
+2. Writes the version into `package.json`, `apps/core/package.json` and
+   `apps/desktop/package.json`, refreshes the lockfile, and prepends the notes to CHANGELOG.md —
+   the writes `@semantic-release/changelog` and `@semantic-release/npm` used to make during the
+   release itself.
 3. Commits them as `chore(release): <version>` on `release/next` and opens or updates a pull request
    into `main`.
 
@@ -155,9 +156,11 @@ Set `APP_ENV` on Cloud Run, which has no environment concept of its own.
 - Do not edit the `version` field in `package.json`, hand-edit released entries in `CHANGELOG.md`,
   or commit to `release/next`. The release pull request regenerates all three on every push to
   `main`.
-- The root `package.json` is the version source of truth. `apps/core/package.json` and
-  `package-lock.json` must remain equal to it; `npm run predev` and `npm run prebuild` run
-  `scripts/verify-package-versions.mjs` before generating a build or `/code` snapshot.
+- The root `package.json` is the version source of truth. `apps/core/package.json`,
+  `apps/desktop/package.json` and `package-lock.json` must remain equal to it;
+  `npm run predev` and `npm run prebuild` run `scripts/verify-package-versions.mjs` before
+  generating a build or `/code` snapshot. The desktop manifest is what names the installers and
+  versions the desktop updater, so a stale value there ships and advertises the wrong release.
 - Do not commit git tags with the `v<major>.<minor>.<patch>` shape by hand; semantic-release uses
   them to find the previous release, and whether `package.json` has been tagged is what decides
   which half of a release runs next.

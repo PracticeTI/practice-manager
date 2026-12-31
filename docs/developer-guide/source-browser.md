@@ -4,8 +4,14 @@
 served by the core app at `/code` and `/code/<path>` with a file tree, file
 finder, syntax highlighting, line numbers and copy-to-clipboard — no fork,
 star or other sharing controls. The page header shows the snapshot version and
-links to the latest published source ZIP archive (`Practice-Manager-source.zip`
-from the release bucket).
+a Download menu that embeds the `/downloads` page in a dropdown frame.
+`/downloads?embed=1` renders the same release list in the source browser's
+compact palette without the documentation header, navigation rail or footer, so
+the source, macOS and Windows downloads always match the published release
+listings shown on that page. A subtle GitHub favicon (served from Google's
+favicon cache) beside it links to
+[the repository](https://github.com/PracticeTI/practice-manager) with the
+tooltip “View on Github”.
 
 Loading `/code` defaults to `README.md`, rendered in the viewing pane. Markdown
 files (`.md` / `.mdx`) open in a rendered Preview by default and show a
