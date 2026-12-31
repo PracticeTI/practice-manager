@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react'
 import { getAdminAuthHeaders } from '@/lib/clientAdminAuth'
+import { shortestUniquePrefix } from '@/lib/migrationPatch'
 
 export default function InfoSummary({ activeDatabaseString }) {
   const [migrationStatus, setMigrationStatus] = useState(null)
@@ -41,7 +42,11 @@ export default function InfoSummary({ activeDatabaseString }) {
 
   const applied = Array.isArray(migrationStatus?.applied) ? migrationStatus.applied : []
   const latestChecksum = applied[0]?.checksum || applied[0]?.expectedChecksum || ''
-  const latestChecksumSuffix = latestChecksum ? latestChecksum.slice(-4) : ''
+  const otherChecksums = applied
+    .slice(1)
+    .flatMap((migration) => [migration.checksum, migration.expectedChecksum])
+    .filter(Boolean)
+  const latestPatchPrefix = latestChecksum ? shortestUniquePrefix(latestChecksum, otherChecksums) : ''
 
   return (
     <div className="bg-white rounded-lg shadow p-6 h-full flex flex-col">
@@ -67,14 +72,14 @@ export default function InfoSummary({ activeDatabaseString }) {
             <div className="mt-2 text-xs text-gray-500">Loading migration history...</div>
           ) : migrationStatus.unsupported ? (
             <div className="mt-2 text-xs text-gray-500">{migrationStatus.unsupported}</div>
-          ) : !latestChecksumSuffix ? (
+          ) : !latestPatchPrefix ? (
             <div className="mt-2 font-mono text-xs text-gray-500">Unavailable</div>
           ) : (
             <div
               className="mt-1 font-mono text-xs text-gray-900"
               title={`SHA-256 ${latestChecksum}`}
             >
-              {latestChecksumSuffix}
+              {latestPatchPrefix}
             </div>
           )}
         </div>
