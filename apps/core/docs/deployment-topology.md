@@ -118,7 +118,9 @@ interval must stay below the check's two-hour window.
 [`ignoreCommand`](../vercel.json) runs
 [`scripts/check-docs-only-change.mjs`](../scripts/check-docs-only-change.mjs) before Vercel
 installs anything. The script exits 0 — Vercel skips the build — only when every changed path is
-documentation: markdown anywhere, or the repository-level `docs/` tree. It diffs from the
+documentation: markdown anywhere, or the repository-level `docs/` tree. The exceptions are
+`docs/user-guide/` and `docs/images/`: the documentation site serves them from the build, so a
+change there has to deploy. It diffs from the
 repository root rather than from `apps/core`, because the app bundles `packages/` at build time
 and a change there has to rebuild. Every failure path (no checkout, a shallow clone without the
 parent commit, a git error) exits 1, so the rule can waste a build but never hide one.

@@ -41,6 +41,10 @@ jobs:
       - name: Preview deployment helpers
         run: node --test apps/core/test/vercelPreviewPromotion.test.js
 
+      # Contributors edit docs/user-guide/ directly; catch broken links, images and front matter.
+      - name: User guide content
+        run: node --test apps/core/test/userGuideContent.test.js apps/core/test/vercelIgnoreBuild.test.js
+
       # Same check as the Lint job in release.yml: `npm run lint` exits non-zero on errors, so a
       # lint regression fails the pull request. Warnings do not fail the build.
       - name: Lint

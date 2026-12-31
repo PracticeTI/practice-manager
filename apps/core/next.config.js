@@ -108,6 +108,14 @@ const nextConfig = {
     // /code reads the build-time source snapshot from ./.code-snapshot at runtime.
     '/code/\\[\\[\\.\\.\\.path\\]\\]': ['./.code-snapshot/**/*'],
     '/code-assets/\\[\\.\\.\\.path\\]': ['./.code-snapshot/**/*'],
+    // The documentation site reads its pages from the repository's docs/. Every route that
+    // draws its menu needs the whole tree: a partial docs/ would hide the Technical pages.
+    '/practice-manager': ['../../docs/**/*'],
+    '/guide/\\[\\[\\.\\.\\.slug\\]\\]': ['../../docs/**/*'],
+    '/product/\\[\\[\\.\\.\\.slug\\]\\]': ['../../docs/**/*'],
+    '/technical/\\[\\[\\.\\.\\.slug\\]\\]': ['../../docs/**/*'],
+    '/downloads': ['../../docs/**/*'],
+    '/guide-assets/\\[\\.\\.\\.path\\]': ['../../docs/images/**/*'],
   },
   async headers() {
     return [
