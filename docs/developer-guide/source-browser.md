@@ -21,12 +21,12 @@ excluded from the Docker build context), so the page reads a snapshot generated
 at build time:
 
 1. `predev` and `prebuild` run
-   [`apps/core/scripts/generate-code-snapshot.mjs`](../../apps/core/scripts/generate-code-snapshot.mjs).
+   `apps/core/scripts/generate-code-snapshot.mjs`.
 2. The script writes `apps/core/.code-snapshot/manifest.json` and copies the
    allowed source files under `apps/core/.code-snapshot/files/`. The directory
    is gitignored; run `npm run code:snapshot --workspace @practice-manager/core`
    to regenerate it by hand.
-3. [`apps/core/next.config.js`](../../apps/core/next.config.js) adds the
+3. `apps/core/next.config.js` adds the
    snapshot to the trace for both `/code` and `/code-assets`
    (`outputFileTracingIncludes`), so it is present in Vercel serverless
    functions and the standalone Docker output.
@@ -41,7 +41,7 @@ at build time:
 
 ## What is included
 
-[`apps/core/src/lib/codeSnapshot.js`](../../apps/core/src/lib/codeSnapshot.js)
+`apps/core/src/lib/codeSnapshot.js`
 owns the allowlist. Text/code files from the public source roots are included
 (max 512 KB per file), plus raster markdown images (PNG/JPEG/GIF/WebP, max 2 MB,
 SVG excluded). At the repository root only `README.md`, `LICENSE` and

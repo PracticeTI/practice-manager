@@ -8,9 +8,9 @@ practitioner deciding whether to trust us with patient records, a contributor de
 their work can be given away, and an operator deciding what they are allowed to do with the
 software.
 
-It is not legal advice. The licence text in [LICENSE](../LICENSE) is authoritative. The promises
+It is not legal advice. The licence text in LICENSE is authoritative. The promises
 that sit alongside the licence — what is free, what is paid, and how the project is funded — are in
-[product-commitments.md](product-commitments.md). Decisions, with the date each was taken, and
+product-commitments.md. Decisions, with the date each was taken, and
 outstanding work are maintained in the private project records.
 
 ## 1. Scope — what the licence covers
@@ -21,9 +21,9 @@ each differently. Two distinctions do the work: **tracked by git or not**, and *
 ### Already outside this repository
 
 Customer-specific material is not part of the public tree at all. It lives in the private
-overlay, is copied into place by [`scripts/sync-private-overlay.mjs`](../apps/core/scripts/sync-private-overlay.mjs),
+overlay, is copied into place by `scripts/sync-private-overlay.mjs`,
 and is excluded by the checkout's ignore rules: the submodule mount and generated bridges by
-[`.gitignore`](../.gitignore), the copied destinations by the local `.git/info/exclude` the sync
+`.gitignore`, the copied destinations by the local `.git/info/exclude` the sync
 maintains (so the public `.gitignore` names no private domain):
 
 | Path | Content |
@@ -68,7 +68,7 @@ a `NOTICE` file, before it ships. Adding the licence does not make those assets 
 
 The application source is licensed under the **GNU Affero General Public License, version 3, only**
 (AGPL-3.0-only), with no additional restrictions. The verbatim licence text is in
-[LICENSE](../LICENSE), and both workspace manifests declare `"license": "AGPL-3.0-only"`.
+LICENSE, and both workspace manifests declare `"license": "AGPL-3.0-only"`.
 
 AGPL-3.0 is approved by the Open Source Initiative, so describing the project as "open source"
 is accurate in the ordinary, defensible sense — it is the licence used by projects such as
@@ -133,7 +133,7 @@ a separate repository and process, communicating over documented APIs.
 This is both a licensing boundary — separate processes communicating over documented APIs are
 generally treated as separate works — and a product promise: a Solo install that quietly degrades
 without a paid control plane would break the free-tier commitment in
-[product-commitments.md](product-commitments.md) regardless of what the licence permits.
+product-commitments.md regardless of what the licence permits.
 
 ## 3. Trademark and naming
 

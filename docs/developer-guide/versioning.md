@@ -1,11 +1,11 @@
 # Versioning & Releases
 
-This repository uses [semantic-release](https://semantic-release.org/) to derive versions
+This repository uses semantic-release to derive versions
 automatically from commit messages. Nobody edits the version by hand.
 
 ## How a version is chosen
 
-`release.config.mjs` reads [Conventional Commits](https://www.conventionalcommits.org/) landed on
+`release.config.mjs` reads Conventional Commits landed on
 the `main` branch since the last release and picks the next version from them:
 
 | Commit | Version effect | Example |
@@ -39,7 +39,7 @@ flip the overlay variables — `preview` would build with the Production values 
 as a preview. `main` keeps a ruleset that refuses its deletion; the default branch is the only branch
 GitHub protects that way on its own.
 
-Releases were cut on `preview` until [#35](https://github.com/PracticeTI/practice-manager/issues/35).
+Releases were cut on `preview` until #35.
 That published a stable version ahead of the sign-off gate, so "released" could mean "not deployed",
 and a revert before promotion burned a version. New tags land on `main`; `v1.2.0` was the last one
 cut on `preview` and arrives on `main` with the first promotion after the switch, without being
@@ -52,11 +52,11 @@ the promotion request merges.
 
 `main` only takes pull requests and requires the `Lint` and `Private overlay` checks, so
 semantic-release cannot push its release commit there. `@semantic-release/git` used to try, and the
-push was rejected with `GH006: Protected branch update failed` ([#50](https://github.com/PracticeTI/practice-manager/issues/50)).
+push was rejected with `GH006: Protected branch update failed` (#50).
 A release is therefore two pushes to `main`, and the repository itself records which half comes next:
 
 1. **A promotion merges.** The `Release PR` job asks semantic-release, in dry-run mode, for the next
-   version and its release notes, writes them into the manifests and [CHANGELOG.md](../../CHANGELOG.md),
+   version and its release notes, writes them into the manifests and CHANGELOG.md,
    and opens — or refreshes — `release/next` as a pull request into `main`.
 2. **That pull request merges.** `main` now carries a `package.json` version with no matching
    `v<version>` tag. That mismatch is what the `Publish` job waits for: it tags the merge commit and
@@ -76,22 +76,22 @@ need to bypass `main`'s protection, because nothing is pushed to `main` any more
 ## What happens on a release
 
 A release-worthy commit reaching `main` runs
-[.github/workflows/release.yml](../../.github/workflows/release.yml), which has four jobs:
+.github/workflows/release.yml, which has four jobs:
 
 **`Lint`** runs `npm run lint` (`eslint .`). It exits non-zero on any lint *error*, and both release
 jobs are gated on it with `needs: lint`, so a lint regression fails the workflow instead of shipping
 inside a published release. Lint warnings do not fail the build. The same check also runs on pull
-requests via [.github/workflows/ci.yml](../../.github/workflows/ci.yml), and on every push to
+requests via .github/workflows/ci.yml, and on every push to
 `preview` — together with the private-overlay guard, because the `preview` ruleset gates merges, not
 direct pushes, so a push there would otherwise never be scanned.
 
-**`Release PR`** runs [release-pr.mjs](../../scripts/semantic-release/release-pr.mjs) on every push
+**`Release PR`** runs release-pr.mjs on every push
 to `main`. semantic-release runs in dry-run mode, so this half computes the release without tagging
 or publishing anything:
 
 1. Computes the next version and generates release notes from the commits since the last tag.
 2. Writes the version into `package.json` and `apps/core/package.json`, refreshes the lockfile, and
-   prepends the notes to [CHANGELOG.md](../../CHANGELOG.md) — the writes
+   prepends the notes to CHANGELOG.md — the writes
    `@semantic-release/changelog` and `@semantic-release/npm` used to make during the release itself.
 3. Commits them as `chore(release): <version>` on `release/next` and opens or updates a pull request
    into `main`.
@@ -120,7 +120,7 @@ because the version on `main` already has its tag.
 
 ## App version in the UI
 
-[next.config.js](../../apps/core/next.config.js) exposes `NEXT_PUBLIC_APP_VERSION` from the `package.json`
+next.config.js exposes `NEXT_PUBLIC_APP_VERSION` from the `package.json`
 version, which the release pull request keeps current, and the admin/public footers render it as
 `v<version> · <build time>`. Between releases the version stays constant, which is expected: the
 version identifies the release, and the build timestamp identifies the individual deployment.
@@ -136,11 +136,11 @@ build identity, resolved provider-neutrally so the fields keep working when the 
 | `NEXT_PUBLIC_BUILD_ID` | `BUILD_ID` (Cloud Build) → `GITHUB_RUN_NUMBER` |
 
 Each entry is skipped when empty, so the first value the builder actually supplies wins. The git
-fallback covers local builds only: an image that excludes `.git` (see [`.dockerignore`](../../.dockerignore))
+fallback covers local builds only: an image that excludes `.git` (see `.dockerignore`)
 has to set `BUILD_COMMIT_SHA` in the build environment instead.
 
 The runtime half — deployment environment, service and revision — cannot be inlined at build time,
-so [the setup-status route](../../apps/core/src/app/api/auth/setup-status/route.js) reports it in a `runtime`
+so the setup-status route reports it in a `runtime`
 block: `APP_ENV`/`VERCEL_ENV`/`NODE_ENV` for the environment label, `K_SERVICE`/`VERCEL_URL` for
 the service, and `K_REVISION`/`VERCEL_DEPLOYMENT_ID` for the revision (Cloud Run's revision plays
 the role Vercel's deployment id does). The admin header renders both halves for superadmins as a
@@ -211,7 +211,7 @@ commit message.
 Releases are gated on `npm run lint`: the `Lint` job runs it, and both `Release PR` and `Publish`
 declare `needs: lint`. They are **not** gated on `npm test` — CI runs only the two privacy suites.
 What ships is what the release pull request carries, so the natural place for anything heavier is
-[.github/workflows/ci.yml](../../.github/workflows/ci.yml), which already reports the checks `main`
+.github/workflows/ci.yml, which already reports the checks `main`
 requires: a regression there keeps the request from merging. A gate that must also hold at tag time
 is another job that `publish` declares `needs:`, following the
-[upstream recipe](https://semantic-release.org/recipes/ci-configurations/github-actions/).
+upstream recipe.
