@@ -474,6 +474,12 @@ export default function AdminDocsPage() {
                 if (PATIENT_DOCUMENT_TYPE_BY_KEY[requestedType]) {
                     setActiveTypeKey(requestedType)
                 }
+                if (typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('create') === '1') {
+                    setCreateTypeKey(MANUAL_DOCUMENT_TYPES[0]?.key || DOCUMENT_TYPES[0].key)
+                    setCreatePatientQuery('')
+                    setCreatePatientsLoading(true)
+                    setCreateOpen(true)
+                }
 
                 setActiveDomain(effectiveDomain)
                 setAdminToken(token)

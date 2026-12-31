@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import Image from 'next/image'
-import { Accessibility, BarChart3, BookOpen, Brain, Briefcase, CalendarClock, Check, ChevronLeft, ChevronRight, ClipboardList, Contact, CreditCard, Files, FileText, GripVertical, LayoutGrid, ListTodo, Mail, MessageSquare, MessageSquarePlus, NotebookPen, PackageSearch, Pencil, RotateCcw, Stethoscope, UsersRound, Wrench, X } from 'lucide-react'
+import { Accessibility, BarChart3, BookOpen, Brain, Briefcase, CalendarClock, Check, ChevronLeft, ChevronRight, ClipboardList, Contact, CreditCard, Files, FileText, GripVertical, LayoutGrid, ListTodo, Mail, MessageSquare, MessageSquarePlus, NotebookPen, PackageSearch, Pencil, Plus, RotateCcw, Stethoscope, UsersRound, Wrench, X } from 'lucide-react'
 import DatabaseSetupModal from '@/admin-ui/components/DatabaseSetupModal'
 import AdminHeader from '@/admin-ui/components/AdminHeader'
 import { TOOL_CARD_ACCENTS, TOOL_CARD_ICONS } from '@/admin-ui/components/toolCardTheme'
@@ -2765,12 +2765,12 @@ export default function AdminDashboard() {
       enabled: docsCardEnabled,
       title: 'Docs',
       icon: BookOpen,
-      description: 'All patient documents in one place.',
+      description: 'All patient documents.',
       actionLabel: 'Open',
       actionHref: '/admin/docs',
       recentLabel: 'GO TO',
       isDocsCard: true,
-      compactItemCount: 7,
+      compactItemCount: 8,
       items: [
         {
           key: 'all',
@@ -2794,6 +2794,13 @@ export default function AdminDashboard() {
             badge: null,
           }
         }),
+        {
+          key: 'new',
+          href: '/admin/docs?create=1',
+          primary: 'Add',
+          icon: Plus,
+          badge: null,
+        },
       ],
     },
     {
@@ -3623,20 +3630,33 @@ export default function AdminDashboard() {
             {(() => {
               const allItem = cardItems.find((item) => item.key === 'all')
               const typeItems = cardItems.filter((item) => item.key !== 'all')
+              const newItem = typeItems.find((item) => item.key === 'new')
+              const regularTypeItems = typeItems.filter((item) => item.key !== 'new')
+              const casesItem = regularTypeItems.find((item) => item.key === 'cases')
+              const leftColumnItems = [
+                ...(allItem ? [allItem] : []),
+                ...regularTypeItems.filter((item) => item.key !== 'cases' && item.key !== 'forms' && item.key !== 'summaries'),
+              ]
+              const rightColumnItems = [
+                ...(casesItem ? [casesItem] : []),
+                ...regularTypeItems.filter((item) => item.key === 'forms' || item.key === 'summaries'),
+                ...(newItem ? [newItem] : []),
+              ]
               const renderShortcut = (item) => {
                 const ItemIcon = item.icon
                 const accent = PATIENT_DOCUMENT_TYPE_ACCENTS[item.key]
                 const accentClass = accent?.band || (item.key === 'all' ? 'bg-slate-600' : 'bg-slate-500')
+                const isTopRowItem = item.key === 'all' || item.key === 'cases'
                 return (
                   <a
                     key={item.key}
                     href={item.href}
                     title={`Go to ${item.primary}`}
-                    className={`flex min-w-0 items-center gap-2 rounded-md border border-gray-200 bg-gradient-to-r px-2 py-1 text-xs font-medium text-gray-900 hover:border-gray-300 ${accent?.band ? 'from-white' : 'from-slate-50'} to-white`}
+                    className={`flex min-w-0 items-center gap-2 rounded-md border border-gray-200 bg-gradient-to-r px-2 font-medium text-gray-900 hover:border-gray-300 ${isTopRowItem ? 'py-1.5 text-[15px]' : 'py-1 text-[14px]'} ${accent?.band ? 'from-white' : 'from-slate-50'} to-white`}
                   >
                     {ItemIcon && (
-                      <span className={`inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-md text-white ${accentClass}`}>
-                        <ItemIcon className="h-3 w-3" strokeWidth={2} aria-hidden="true" />
+                      <span className={`inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-md text-white ${accentClass}`}>
+                        <ItemIcon className="h-4 w-4" strokeWidth={2} aria-hidden="true" />
                       </span>
                     )}
                     <span className="truncate">{item.primary}</span>
@@ -3645,10 +3665,14 @@ export default function AdminDashboard() {
               }
 
               return (
-                <div className="mt-1.5 space-y-1">
-                  {allItem && renderShortcut(allItem)}
-                  <div className="grid grid-cols-2 content-start gap-1">
-                    {typeItems.map(renderShortcut)}
+                <div className="mt-4 space-y-1.5">
+                  <div className="grid grid-cols-2 content-start gap-x-1 gap-y-1.5">
+                    <div className="space-y-1.5">
+                      {leftColumnItems.map(renderShortcut)}
+                    </div>
+                    <div className="space-y-1.5">
+                      {rightColumnItems.map(renderShortcut)}
+                    </div>
                   </div>
                 </div>
               )
