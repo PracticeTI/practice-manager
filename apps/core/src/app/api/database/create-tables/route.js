@@ -1,6 +1,10 @@
 import { NextResponse } from 'next/server'
+import { configuredMigrationConnection, formatMigrationError } from '@/lib/migrationConnection'
 import { requireOperatorAuth } from '@/lib/operatorRouteAuth'
 import { applyMigrations } from '@/lib/migrations'
+
+export const runtime = 'nodejs'
+export const maxDuration = 60
 
 /**
  * Create database tables
@@ -19,7 +23,15 @@ export async function POST(request) {
       )
     }
 
-    const result = await applyMigrations()
+    const configured = configuredMigrationConnection()
+    if (!configured) {
+      return NextResponse.json(
+        { success: false, error: 'No PostgreSQL connection is configured for migrations.' },
+        { status: 400 }
+      )
+    }
+
+    const result = await applyMigrations({ connectionString: configured.connectionString })
 
     return NextResponse.json({
       success: true,
@@ -31,7 +43,7 @@ export async function POST(request) {
   } catch (error) {
     console.error('Error creating tables:', error)
     return NextResponse.json(
-      { success: false, error: error.message },
+      { success: false, error: formatMigrationError(error) },
       { status: 500 }
     )
   }
