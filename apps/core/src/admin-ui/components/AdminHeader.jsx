@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import Link from 'next/link'
 import Image from 'next/image'
-import { ExternalLink, LogOut, User } from 'lucide-react'
+import { BookOpen, ExternalLink, LogOut, User } from 'lucide-react'
 import AdminBanner from '@/admin-ui/components/AdminBanner'
 import AdminNotificationBell from '@/admin-ui/components/AdminNotificationBell'
 import AssistantLauncher from '@/admin-ui/components/AssistantLauncher'
@@ -287,6 +287,17 @@ export default function AdminHeader({ title, brandingDomainKey }) {
                       Your profile
                     </Link>
                   )}
+                  <a
+                    href="https://practice-manager.app"
+                    role="menuitem"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    onClick={() => setShowAccountMenu(false)}
+                    className="flex w-full items-center gap-2 px-3 py-2 text-sm text-gray-700 transition-colors hover:bg-gray-50"
+                  >
+                    <BookOpen className="h-4 w-4 text-gray-400" aria-hidden="true" />
+                    User guide
+                  </a>
                   {!isSoloEdition && (
                     <Link
                       href="/"
