@@ -144,10 +144,10 @@ const ADMIN_DASHBOARD_LAYOUT_ENDPOINT = '/api/admin/dashboard-layout'
 // smaller mini card style automatically.
 const COMPACT_ROW_CAPACITY = 5
 
-// Roughly the height of the mini card's shortcut menu (four destinations plus
+// Roughly the height of the mini card's shortcut menu (five destinations plus
 // padding). The menu flips above the icon when the card sits too close to the
 // bottom of the window to show it below.
-const TOOLS_SHORTCUT_MENU_MIN_HEIGHT = 152
+const TOOLS_SHORTCUT_MENU_MIN_HEIGHT = 190
 
 const PATIENT_FUNDER_BADGES = {
   NDIS: 'border-[#6a2875] bg-[#6a2875] text-white',
@@ -3702,7 +3702,7 @@ export default function AdminDashboard() {
                     key={item.key}
                     href={item.href}
                     title={item.secondary}
-                    className={`block truncate rounded-md border border-gray-200 bg-gradient-to-r px-2 py-2 text-sm font-medium text-gray-900 hover:border-gray-300 ${accent.band} to-white`}
+                    className={`block rounded-md border border-gray-200 bg-gradient-to-r px-2 py-2 text-sm font-medium text-gray-900 hover:border-gray-300 ${item.key === 'import-export' ? 'col-span-2' : 'truncate'} ${accent.band} to-white`}
                   >
                     {item.primary}
                   </a>
@@ -3794,7 +3794,7 @@ export default function AdminDashboard() {
                     <a
                       key={item.key}
                       href={item.href}
-                      className={`block rounded-md border border-gray-200 bg-gradient-to-r px-3 py-4 text-sm text-gray-700 hover:border-gray-300 ${accent.band} to-white`}
+                      className={`block rounded-md border border-gray-200 bg-gradient-to-r px-3 py-4 text-sm text-gray-700 hover:border-gray-300 ${item.key === 'import-export' ? 'col-span-2' : ''} ${accent.band} to-white`}
                     >
                       <span className="flex min-w-0 items-center gap-2">
                         <span className="min-w-0 flex-1 font-medium text-gray-900">{item.primary}</span>

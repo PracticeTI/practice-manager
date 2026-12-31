@@ -15,7 +15,7 @@
  */
 
 /**
- * The four destinations the Tools page collects, as the Admin dashboard's Tools
+ * The destinations the Tools page collects, as the Admin dashboard's Tools
  * card presents them.
  *
  * The card shortcuts straight to these end pages rather than to `/admin/tools`.
@@ -25,6 +25,7 @@ export const TOOLS_DASHBOARD_SHORTCUTS = [
     { key: 'funders', href: '/admin/funders', primary: 'Funders', secondary: 'Funding bodies and their documentation' },
     { key: 'recycling', href: '/admin/recycling', primary: 'Recycling', secondary: 'Review items pending delete' },
     { key: 'activities', href: '/admin/activities', primary: 'Activities', secondary: 'Who changed what, and when' },
+    { key: 'import-export', href: '/admin/tools/import-export', primary: 'Import / Export', secondary: 'Move practice data in and out' },
 ]
 
 /**
