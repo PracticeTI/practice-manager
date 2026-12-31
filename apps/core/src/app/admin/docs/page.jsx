@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import { ArrowUpRight, ChevronDown, LayoutGrid, RefreshCw } from 'lucide-react'
+import { ArrowUpRight, ChevronDown, LayoutGrid, Plus, RefreshCw } from 'lucide-react'
 import AdminHeader from '@/admin-ui/components/AdminHeader'
 import { PATIENT_DOCUMENT_TYPE_ICONS } from '@/admin-ui/components/patientDocumentTheme'
 import { getCurrentUser, getOrCreateAdminTokenForLocalhost } from '@/lib/clientAdminAuth'
@@ -33,7 +33,7 @@ import {
 } from '@/lib/patientServiceAgreementDisplay'
 import { describeSummaryStyleLabel } from '@/lib/scribeSummaryDisplay'
 import { countFormAnswers, formatFormDateTime } from '@/lib/formDisplay'
-import { PATIENT_DOCUMENT_TYPE_BY_KEY } from '@/lib/patientDocumentTypes'
+import { PATIENT_DOCUMENT_CREATE_TARGET_BY_KEY, PATIENT_DOCUMENT_TYPE_BY_KEY } from '@/lib/patientDocumentTypes'
 import { readStoredDefaultDomain } from '@/lib/defaultDomainPreference'
 
 
@@ -284,6 +284,8 @@ const DOCUMENT_TYPES = [
     },
 ]
 
+const MANUAL_DOCUMENT_TYPES = DOCUMENT_TYPES.filter((type) => PATIENT_DOCUMENT_CREATE_TARGET_BY_KEY[type.key])
+
 /**
  * One document type on the All tab: its latest records, with the rest behind an expand
  * toggle so a busy type cannot push the others off the page. Mirrors the single-type
@@ -375,6 +377,11 @@ export default function AdminDocsPage() {
     const [refreshing, setRefreshing] = useState(false)
     // Which All-tab modules are expanded past the preview cap, keyed by document type.
     const [expandedTypes, setExpandedTypes] = useState({})
+    const [createOpen, setCreateOpen] = useState(false)
+    const [createTypeKey, setCreateTypeKey] = useState(DOCUMENT_TYPES[0].key)
+    const [createPatientQuery, setCreatePatientQuery] = useState('')
+    const [createPatients, setCreatePatients] = useState([])
+    const [createPatientsLoading, setCreatePatientsLoading] = useState(false)
 
     // Expiry and utilisation are relative to the day the page was opened.
     const [now] = useState(() => new Date())
@@ -536,6 +543,64 @@ export default function AdminDocsPage() {
         setExpandedTypes((previous) => ({ ...previous, [key]: !previous[key] }))
     }, [])
 
+    useEffect(() => {
+        if (!createOpen || !adminToken || !activeDomain) return
+
+        let cancelled = false
+        fetch(`/api/database/patients?domain=${encodeURIComponent(activeDomain)}&limit=200`, {
+            headers: { Authorization: `Bearer ${adminToken}` },
+            cache: 'no-store',
+        })
+            .then(async (response) => {
+                const data = await response.json().catch(() => ({}))
+                if (!response.ok) throw new Error(data?.error || 'Failed to load patients')
+                if (!cancelled) setCreatePatients(Array.isArray(data?.data) ? data.data : [])
+            })
+            .catch(() => {
+                if (!cancelled) setCreatePatients([])
+            })
+            .finally(() => {
+                if (!cancelled) setCreatePatientsLoading(false)
+            })
+
+        return () => {
+            cancelled = true
+        }
+    }, [createOpen, adminToken, activeDomain])
+
+    const openCreate = useCallback((typeKey) => {
+        const key = PATIENT_DOCUMENT_CREATE_TARGET_BY_KEY[typeKey]
+            ? typeKey
+            : (isAllTypes ? MANUAL_DOCUMENT_TYPES[0].key : activeTypeKey)
+        if (!PATIENT_DOCUMENT_CREATE_TARGET_BY_KEY[key]?.create) return
+        setCreateTypeKey(key)
+        setCreatePatientQuery('')
+        setCreatePatientsLoading(true)
+        setCreateOpen(true)
+    }, [activeTypeKey, isAllTypes])
+
+    const filteredCreatePatients = useMemo(() => {
+        const query = String(createPatientQuery || '').trim().toLowerCase()
+        if (!query) return createPatients
+        return createPatients.filter((patient) => {
+            const name = String(patient?.patient_name || patient?.name || '').toLowerCase()
+            return name.includes(query)
+        })
+    }, [createPatients, createPatientQuery])
+
+    const createForPatient = useCallback((patientId) => {
+        const target = PATIENT_DOCUMENT_CREATE_TARGET_BY_KEY[createTypeKey]
+        if (!target) return
+
+        const url = new URL('/admin/patients', window.location.origin)
+        url.searchParams.set('patientId', String(patientId))
+        url.searchParams.set('tab', target.tab)
+        url.searchParams.set('popout', '1')
+        if (target.create) url.searchParams.set('create', '1')
+        setCreateOpen(false)
+        router.push(`${url.pathname}${url.search}`)
+    }, [createTypeKey, router])
+
     const columns = useMemo(() => (activeType ? activeType.columns(now) : []), [activeType, now])
     const totalRecords = useMemo(
         () => DOCUMENT_TYPES.reduce((sum, type) => sum + (rowsByType[type.key]?.length || 0), 0),
@@ -574,13 +639,16 @@ export default function AdminDocsPage() {
                                 <RefreshCw className={`h-4 w-4 ${refreshing ? 'animate-spin' : ''}`} aria-hidden="true" />
                                 {refreshing ? 'Refreshing...' : 'Refresh'}
                             </button>
-                            <button
-                                type="button"
-                                onClick={() => router.push('/admin')}
-                                className="rounded-md border border-gray-300 bg-white px-3 py-2 text-sm hover:bg-gray-50"
-                            >
-                                Back to Admin
-                            </button>
+                            {documentsEnabled && (isAllTypes || PATIENT_DOCUMENT_CREATE_TARGET_BY_KEY[activeTypeKey]) && (
+                                <button
+                                    type="button"
+                                    onClick={() => openCreate(isAllTypes ? DOCUMENT_TYPES[0].key : activeTypeKey)}
+                                    className="inline-flex items-center gap-1.5 rounded-md bg-gray-900 px-3 py-2 text-sm font-medium text-white hover:bg-gray-800"
+                                >
+                                    <Plus className="h-4 w-4" aria-hidden="true" />
+                                    Create new
+                                </button>
+                            )}
                         </div>
                     </div>
 
@@ -645,7 +713,7 @@ export default function AdminDocsPage() {
                                         {visibleTotal} record{visibleTotal === 1 ? '' : 's'}
                                         {searchQuery ? ` of ${totalRecords}` : ''}
                                     </p>
-                                    {DOCUMENT_TYPES.map((type) => (
+                                    {MANUAL_DOCUMENT_TYPES.map((type) => (
                                         <DocumentTypeModule
                                             key={type.key}
                                             type={type}
@@ -707,6 +775,77 @@ export default function AdminDocsPage() {
                     <p className="text-center text-sm text-gray-500">
                         Nothing recorded across any document type yet.
                     </p>
+                )}
+
+                {createOpen && (
+                    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 p-4" role="dialog" aria-modal="true" aria-labelledby="create-document-title">
+                        <div className="w-full max-w-lg rounded-lg border border-gray-200 bg-white shadow-xl">
+                            <div className="border-b border-gray-200 px-5 py-4">
+                                <h2 id="create-document-title" className="text-lg font-semibold text-gray-900">
+                                    {isAllTypes ? 'Create patient document' : `Create ${activeType.singular.toLowerCase()}`}
+                                </h2>
+                            </div>
+                            <div className="space-y-4 px-5 py-4">
+                                {isAllTypes && (
+                                    <label className="block text-sm font-medium text-gray-700">
+                                        Document type
+                                        <select
+                                            value={createTypeKey}
+                                            onChange={(event) => setCreateTypeKey(event.target.value)}
+                                            className="mt-1 w-full rounded-md border border-gray-300 bg-white px-3 py-2"
+                                        >
+                                            {MANUAL_DOCUMENT_TYPES.map((type) => (
+                                                <option key={type.key} value={type.key}>
+                                                    {PATIENT_DOCUMENT_CREATE_TARGET_BY_KEY[type.key].actionLabel}
+                                                </option>
+                                            ))}
+                                        </select>
+                                    </label>
+                                )}
+                                <label className="block text-sm font-medium text-gray-700">
+                                    Patient
+                                    <input
+                                        type="search"
+                                        value={createPatientQuery}
+                                        onChange={(event) => setCreatePatientQuery(event.target.value)}
+                                        placeholder="Search patients"
+                                        className="mt-1 w-full rounded-md border border-gray-300 px-3 py-2"
+                                    />
+                                </label>
+                                <div className="max-h-72 overflow-y-auto rounded-md border border-gray-200">
+                                    {createPatientsLoading ? (
+                                        <p className="px-3 py-4 text-center text-sm text-gray-500">Loading patients...</p>
+                                    ) : filteredCreatePatients.length === 0 ? (
+                                        <p className="px-3 py-4 text-center text-sm text-gray-500">No patients found.</p>
+                                    ) : (
+                                        filteredCreatePatients.map((patient) => {
+                                            const patientId = String(patient?.id || '')
+                                            const patientName = String(patient?.patient_name || patient?.name || `Patient #${patientId}`)
+                                            return (
+                                                <button
+                                                    key={patientId}
+                                                    type="button"
+                                                    onClick={() => createForPatient(patientId)}
+                                                    className="block w-full border-b border-gray-100 px-3 py-2 text-left text-sm text-gray-800 last:border-b-0 hover:bg-gray-50"
+                                                >
+                                                    {patientName}
+                                                </button>
+                                            )
+                                        })
+                                    )}
+                                </div>
+                            </div>
+                            <div className="flex justify-end border-t border-gray-200 px-5 py-3">
+                                <button
+                                    type="button"
+                                    onClick={() => setCreateOpen(false)}
+                                    className="rounded-md border border-gray-300 px-3 py-2 text-sm hover:bg-gray-50"
+                                >
+                                    Cancel
+                                </button>
+                            </div>
+                        </div>
+                    </div>
                 )}
             </main>
         </div>
