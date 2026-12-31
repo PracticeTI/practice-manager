@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import Image from 'next/image'
-import { Accessibility, BarChart3, BookOpen, Brain, Briefcase, CalendarClock, Check, ChevronLeft, ChevronRight, ClipboardList, Contact, CreditCard, Files, FileText, GripVertical, ListTodo, Mail, MessageSquare, MessageSquarePlus, NotebookPen, PackageSearch, Pencil, RotateCcw, Stethoscope, UsersRound, Wrench, X } from 'lucide-react'
+import { Accessibility, BarChart3, BookOpen, Brain, Briefcase, CalendarClock, Check, ChevronLeft, ChevronRight, ClipboardList, Contact, CreditCard, Files, FileText, GripVertical, LayoutGrid, ListTodo, Mail, MessageSquare, MessageSquarePlus, NotebookPen, PackageSearch, Pencil, RotateCcw, Stethoscope, UsersRound, Wrench, X } from 'lucide-react'
 import DatabaseSetupModal from '@/admin-ui/components/DatabaseSetupModal'
 import AdminHeader from '@/admin-ui/components/AdminHeader'
 import { TOOL_CARD_ACCENTS, TOOL_CARD_ICONS } from '@/admin-ui/components/toolCardTheme'
@@ -56,20 +56,10 @@ import { describeFormSummary } from '@/lib/formDisplay'
 import { describeNoteSummary } from '@/lib/noteDisplay'
 import { contactDisplayName } from '@/lib/contactDisplay'
 import {
-  PATIENT_DOCUMENT_TYPES,
   PATIENT_DOCUMENT_TYPE_BY_KEY,
   buildPatientDocumentsHref,
-  selectRecentDocuments,
 } from '@/lib/patientDocumentTypes'
 import { buildPatientFilesHref, describeFileOwner, formatFileSize } from '@/lib/fileDisplay'
-
-// The Docs card shows the newest document of each patient document type — up to two
-// rows, so one busy type (typically quotes) cannot fill the card. Each type is read with
-// a small window rather than its full page list: enough rows to find the newest, without
-// pulling the whole document index onto the dashboard. Rows deep-link into the matching
-// sub-tab on the Docs page, which the shared registry also describes.
-const DOCS_CARD_SOURCE_LIMIT = 20
-const DOCS_CARD_ITEM_LIMIT = 2
 
 // A Contacts card row is just a name, so the card previews more of them than the
 // other data cards: the large card shows all six, the medium card shows four.
@@ -367,56 +357,6 @@ function ReportTypeTile({ item }) {
   )
 }
 
-/**
- * One patient document on the Docs card, drawn as a portrait page rather than a text
- * row: a solid band in the document type's colour wearing its glyph, and beneath it the
- * patient name with the document type printed at the foot of the page. The vertical
- * shape is what makes the card read as a couple of documents at a glance instead of two
- * form fields.
- *
- * The type sits in its own coloured label rather than beside the name, because the
- * medium card is only ~220px tall and narrow — stacking them keeps both legible where a
- * single line would truncate the name to a few characters. The label wraps rather than
- * truncating too: the compact tile gives it ~73px, which the longest type name
- * ("Service agreement") needs two lines to fit, and `line-clamp-2` caps it there.
- *
- * `detailed` adds faint rules under the name for the larger card, where there is room
- * for them; they stand in for the page's body text and stop the tall page looking empty.
- */
-function DocumentTypeTile({ item, detailed = false }) {
-  const DocIcon = item.icon
-
-  return (
-    <a
-      href={item.href}
-      title={`${item.primary} — ${item.secondary}`}
-      className="group flex aspect-[5/7] flex-col overflow-hidden rounded-lg border border-slate-200 bg-white shadow-[0_8px_16px_-12px_rgba(15,23,42,0.6)] transition-colors hover:border-slate-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-slate-900"
-    >
-      <span className={`flex h-8 shrink-0 items-center justify-center ${item.bandClassName || 'bg-slate-600'}`}>
-        {DocIcon && <DocIcon className="h-4 w-4 text-white" strokeWidth={2} aria-hidden="true" />}
-      </span>
-      <span className="flex min-w-0 flex-1 flex-col gap-1 p-2">
-        <span className="line-clamp-2 text-xs font-semibold leading-tight text-gray-900">{item.primary}</span>
-        {detailed && (
-          // Faint rules standing in for the page's body text. Any that do not fit the
-          // page are clipped, so the document reads as full whatever width it is given.
-          <span className="mt-1.5 flex min-h-0 flex-1 flex-col gap-1.5 overflow-hidden" aria-hidden="true">
-            {[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11].map((line) => (
-              <span
-                key={line}
-                className={`h-0.5 shrink-0 rounded-full bg-slate-200/80 ${line % 5 === 4 ? 'w-2/3' : line % 3 === 2 ? 'w-11/12' : 'w-full'}`}
-              />
-            ))}
-          </span>
-        )}
-        <span className={`mt-auto line-clamp-2 break-words text-[10px] font-semibold uppercase leading-tight tracking-wide ${item.labelClassName || 'text-gray-500'}`}>
-          {item.secondary}
-        </span>
-      </span>
-    </a>
-  )
-}
-
 export default function AdminDashboard() {
   const [isAuthenticated, setIsAuthenticated] = useState(false)
   const [loading, setLoading] = useState(true)
@@ -444,7 +384,6 @@ export default function AdminDashboard() {
   const [recentForms, setRecentForms] = useState([])
   const [recentNotes, setRecentNotes] = useState([])
   const [recentContacts, setRecentContacts] = useState([])
-  const [recentDocuments, setRecentDocuments] = useState([])
   const [recentSourcingItems, setRecentSourcingItems] = useState([])
   const [recentTaskItems, setRecentTaskItems] = useState([])
   const [recentFiles, setRecentFiles] = useState([])
@@ -647,7 +586,6 @@ export default function AdminDashboard() {
     setRecentForms(Array.isArray(payload.recentForms) ? payload.recentForms : [])
     setRecentNotes(Array.isArray(payload.recentNotes) ? payload.recentNotes : [])
     setRecentContacts(Array.isArray(payload.recentContacts) ? payload.recentContacts : [])
-    setRecentDocuments(Array.isArray(payload.recentDocuments) ? payload.recentDocuments : [])
     setRecentSourcingItems(Array.isArray(payload.recentSourcingItems) ? payload.recentSourcingItems : [])
     setRecentTaskItems(Array.isArray(payload.recentTaskItems) ? payload.recentTaskItems : [])
     setRecentFiles(Array.isArray(payload.recentFiles) ? payload.recentFiles : [])
@@ -1450,7 +1388,6 @@ export default function AdminDashboard() {
       let nextRecentForms = []
       let nextRecentNotes = []
       let nextRecentContacts = []
-      let nextRecentDocuments = []
       let nextRecentSourcingItems = []
       let nextRecentTaskItems = []
       let nextRecentFiles = []
@@ -1626,33 +1563,6 @@ export default function AdminDashboard() {
         }
       } else {
         setRecentNotes([])
-      }
-
-      // The Docs card shows the newest document of each type, so it reads a small window
-      // of every type's list at once. A type whose table is missing (a domain mid-import)
-      // simply contributes no row instead of failing the whole card.
-      if (docsEnabledOverride) {
-        const documentsByType = {}
-        await Promise.all(PATIENT_DOCUMENT_TYPES.map(async (type) => {
-          const documentsResponse = await fetch(type.endpoint(recentUpdatesDomainKey, DOCS_CARD_SOURCE_LIMIT), {
-            mode: 'cors',
-            cache: 'no-cache',
-            headers: token
-              ? { Authorization: `Bearer ${token}` }
-              : undefined,
-          }).catch(() => null)
-
-          if (!documentsResponse?.ok) return
-
-          const documentsData = await documentsResponse.json().catch(() => ({}))
-          documentsByType[type.key] = Array.isArray(documentsData?.data) ? documentsData.data : []
-        }))
-
-        nextRecentDocuments = selectRecentDocuments(documentsByType, DOCS_CARD_ITEM_LIMIT)
-          .map(({ type, row }) => ({ typeKey: type.key, row }))
-        setRecentDocuments(nextRecentDocuments)
-      } else {
-        setRecentDocuments([])
       }
 
       // The Contacts card is a domain directory rather than a per-domain
@@ -1898,7 +1808,6 @@ export default function AdminDashboard() {
         recentForms: nextRecentForms,
         recentNotes: nextRecentNotes,
         recentContacts: nextRecentContacts,
-        recentDocuments: nextRecentDocuments,
         recentSourcingItems: nextRecentSourcingItems,
         recentTaskItems: nextRecentTaskItems,
         recentFiles: nextRecentFiles,
@@ -1940,7 +1849,6 @@ export default function AdminDashboard() {
         recentForms: [],
         recentNotes: [],
         recentContacts: [],
-        recentDocuments: [],
         recentSourcingItems: [],
         recentTaskItems: [],
         recentFiles: [],
@@ -2034,7 +1942,6 @@ export default function AdminDashboard() {
       recentForms: activityResult?.recentForms || [],
       recentNotes: activityResult?.recentNotes || [],
       recentContacts: activityResult?.recentContacts || [],
-      recentDocuments: activityResult?.recentDocuments || [],
       recentSourcingItems: activityResult?.recentSourcingItems || [],
       recentTaskItems: activityResult?.recentTaskItems || [],
       recentFiles: activityResult?.recentFiles || [],
@@ -2858,38 +2765,36 @@ export default function AdminDashboard() {
       enabled: docsCardEnabled,
       title: 'Docs',
       icon: BookOpen,
-      description: 'Every quote, case, service agreement, form, analysis and summary in one place.',
+      description: 'All patient documents in one place.',
       actionLabel: 'Open',
       actionHref: '/admin/docs',
-      recentLabel: 'RECENT DOCUMENTS',
-      emptyLabel: 'No patient documents in this domain yet.',
-      // The Docs card draws each preview as a portrait document page (see
-      // `DocumentTypeTile`), so a row only needs the patient name, the document type and
-      // the type's colour.
+      recentLabel: 'GO TO',
       isDocsCard: true,
-      // It previews two documents in both larger styles, so the medium card is not
-      // narrowed to the single row the other data cards show.
-      compactItemCount: DOCS_CARD_ITEM_LIMIT,
-      // Newest document of each type, at most one per type (the selector caps the list),
-      // so the card previews what just changed without one type crowding out the rest.
-      items: recentDocuments.map(({ typeKey, row }) => {
-        const type = PATIENT_DOCUMENT_TYPE_BY_KEY[typeKey]
-        const typeLabel = type?.singular || type?.label || 'Document'
-        const identifier = String(type?.identifier?.(row) || '').trim()
-        const patientName = String(row?.patient_name || row?.patientName || row?.linked_patient_name || '').trim()
-        const accent = PATIENT_DOCUMENT_TYPE_ACCENTS[typeKey]
-
-        return {
-          key: `${typeKey}:${row?.id ?? identifier}`,
-          href: buildPatientDocumentsHref(typeKey),
-          primary: patientName || identifier || `Untitled ${typeLabel.toLowerCase()}`,
-          secondary: typeLabel,
-          icon: PATIENT_DOCUMENT_TYPE_ICONS[typeKey],
-          bandClassName: accent?.band,
-          labelClassName: accent?.label,
+      compactItemCount: 7,
+      items: [
+        {
+          key: 'all',
+          href: '/admin/docs',
+          primary: 'All',
+          icon: LayoutGrid,
           badge: null,
-        }
-      }),
+        },
+        ...['quotes', 'cases', 'agreements', 'forms', 'analyses', 'summaries'].map((typeKey) => {
+          const type = PATIENT_DOCUMENT_TYPE_BY_KEY[typeKey]
+          const accent = PATIENT_DOCUMENT_TYPE_ACCENTS[typeKey]
+
+          return {
+            key: typeKey,
+            href: buildPatientDocumentsHref(typeKey),
+            primary: typeKey === 'agreements' ? 'Agreements' : type.label,
+            secondary: typeKey === 'agreements' ? 'Service agreements' : type.singular,
+            icon: PATIENT_DOCUMENT_TYPE_ICONS[typeKey],
+            bandClassName: accent?.band,
+            labelClassName: accent?.label,
+            badge: null,
+          }
+        }),
+      ],
     },
     {
       key: 'analysis',
@@ -3713,22 +3618,41 @@ export default function AdminDashboard() {
         )}
 
         {!isMiniCard && card.isDocsCard && (
-          // Docs card: two recent documents as portrait pages (see `DocumentTypeTile`),
-          // side by side so the card reads like a small stack of documents.
           <div className={`${isCompactCard ? 'mt-3' : 'mt-4'} flex flex-1 flex-col ${layoutEditing ? 'pointer-events-none select-none' : ''}`}>
             <p className="text-xs font-semibold uppercase tracking-wide text-gray-500">{recentLabel}</p>
-            {cardItems.length === 0 && !recentActivityLoading && (
-              <p className="mt-2 rounded-md border border-dashed border-gray-200 px-3 py-2 text-xs text-gray-500">
-                {card.emptyLabel}
-              </p>
-            )}
-            {cardItems.length > 0 && (
-              <div className="mt-2 grid grid-cols-2 content-start gap-2">
-                {cardItems.map((item) => (
-                  <DocumentTypeTile key={item.key} item={item} detailed={!isCompactCard} />
-                ))}
-              </div>
-            )}
+            {(() => {
+              const allItem = cardItems.find((item) => item.key === 'all')
+              const typeItems = cardItems.filter((item) => item.key !== 'all')
+              const renderShortcut = (item) => {
+                const ItemIcon = item.icon
+                const accent = PATIENT_DOCUMENT_TYPE_ACCENTS[item.key]
+                const accentClass = accent?.band || (item.key === 'all' ? 'bg-slate-600' : 'bg-slate-500')
+                return (
+                  <a
+                    key={item.key}
+                    href={item.href}
+                    title={`Go to ${item.primary}`}
+                    className={`flex min-w-0 items-center gap-2 rounded-md border border-gray-200 bg-gradient-to-r px-2 py-1 text-xs font-medium text-gray-900 hover:border-gray-300 ${accent?.band ? 'from-white' : 'from-slate-50'} to-white`}
+                  >
+                    {ItemIcon && (
+                      <span className={`inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-md text-white ${accentClass}`}>
+                        <ItemIcon className="h-3 w-3" strokeWidth={2} aria-hidden="true" />
+                      </span>
+                    )}
+                    <span className="truncate">{item.primary}</span>
+                  </a>
+                )
+              }
+
+              return (
+                <div className="mt-1.5 space-y-1">
+                  {allItem && renderShortcut(allItem)}
+                  <div className="grid grid-cols-2 content-start gap-1">
+                    {typeItems.map(renderShortcut)}
+                  </div>
+                </div>
+              )
+            })()}
           </div>
         )}
 

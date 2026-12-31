@@ -627,7 +627,7 @@ export default function AdminDocsPage() {
                             <div className="flex flex-wrap items-start justify-between gap-3">
                                 <p className="max-w-2xl text-sm text-gray-600">
                                     {isAllTypes
-                                        ? 'Every document type in one place. Each module lists the newest records; expand one to see the rest.'
+                                        ? 'All patient documents in one place.'
                                         : activeType.blurb}
                                 </p>
                                 <input
