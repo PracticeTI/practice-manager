@@ -65,5 +65,5 @@ in CI rather than only in the hosting dashboard.
 
 The extension layer is a branding and configuration boundary. It is not how the free and
 paid offerings differ: the paid difference is who operates the software, not which
-clinical functions are present. See [LICENSE](../../LICENSE) for the licence terms and
+clinical functions are present. See LICENSE for the licence terms and
 the project notice on commercial licensing.

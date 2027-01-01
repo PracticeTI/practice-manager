@@ -387,7 +387,10 @@ change to `apps/core` or `packages/jobs` rebuilds it.
 `npm run db:init --workspace @practice-manager/core` is also the migration path for a
 non-container install (desktop). It needs `DATABASE_URL` (or `.env.local`), records applied
 versions so a second run is a no-op, adopts the baseline on a database that already has the
-schema but no history, and exits non-zero if a migration fails. CI also runs
+schema but no history, and exits non-zero if a migration fails. A superadmin can also apply
+pending migrations from **Dev Tools → Migrations** on `/admin/settings` after confirming the warning;
+configure `DATABASE_MIGRATION_URL` (or `SUPABASE_OWNER_URL`) with an owner credential when the
+runtime database connection is constrained. CI also runs
 `npm run db:check-drift`, which verifies the migration set is current and rejects schema
 DDL in normal runtime modules. Database tables must be provisioned before the application
 starts; runtime request paths do not create or alter them. `db:init --bootstrap` and the

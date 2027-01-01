@@ -36,3 +36,10 @@ test('tolerates missing and malformed orders', () => {
     assert.equal(isSameVisibleCardOrder(null, null, isVisible), true)
     assert.equal(isSameVisibleCardOrder(undefined, ['equipment'], isVisible), false)
 })
+
+test('defaults Docs to the top featured row beside Tasks and Patients', () => {
+    assert.equal(DEFAULT_ADMIN_DASHBOARD_CARD_ORDER[0], 'tasks')
+    assert.equal(DEFAULT_ADMIN_DASHBOARD_CARD_ORDER[1], 'patients')
+    assert.equal(DEFAULT_ADMIN_DASHBOARD_CARD_ORDER[2], 'docs')
+    assert.equal(DEFAULT_ADMIN_DASHBOARD_CARD_ORDER[3], 'reports')
+})

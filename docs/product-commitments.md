@@ -5,7 +5,7 @@ Status: **draft for review** · Last updated: 2026-12-17
 These are promises about the product, not licence terms. The licence grants rights in the code and
 cannot bind a future maintainer's pricing, so the commitments below are policy — they bind the
 maintainers. The grant itself, and what the licence does and does not reach, is in
-[licensing.md](licensing.md).
+licensing.md.
 
 The rule: **we charge for who operates the software, never for what the software does.**
 

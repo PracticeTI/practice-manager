@@ -4,12 +4,12 @@ import { useEffect, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import Link from 'next/link'
 import Image from 'next/image'
-import { ExternalLink, LogOut, User } from 'lucide-react'
+import { BookOpen, ExternalLink, LogOut, User } from 'lucide-react'
 import AdminBanner from '@/admin-ui/components/AdminBanner'
 import AdminNotificationBell from '@/admin-ui/components/AdminNotificationBell'
 import AssistantLauncher from '@/admin-ui/components/AssistantLauncher'
 import PracticeSearchBox from '@/admin-ui/components/PracticeSearchBox'
-import { clearAdminSession, getCurrentUser, resolveAdminAuthToken } from '@/lib/clientAdminAuth'
+import { clearAdminSession, getAdminSetupStatus, getCurrentUser, persistAdminSession, resolveAdminAuthToken } from '@/lib/clientAdminAuth'
 import { getAdminDomainMode } from '@/lib/adminActiveDomain'
 import { normalizePracticeType } from '@/lib/practiceTypes'
 import { getPracticeTypeBrandImage, shouldUsePracticeTypeBranding } from '@/lib/practiceTypeBranding'
@@ -62,6 +62,7 @@ export default function AdminHeader({ title, brandingDomainKey }) {
   const [brandLogoPath, setBrandLogoPath] = useState(null)
   const [practiceBrandImage, setPracticeBrandImage] = useState(null)
   const [currentUser, setCurrentUser] = useState(null)
+  const [isSoloEdition, setIsSoloEdition] = useState(false)
   const [showAccountMenu, setShowAccountMenu] = useState(false)
   const accountMenuRef = useRef(null)
   const isCompactBrand = hasPrivateDomainTrait(
@@ -78,6 +79,12 @@ export default function AdminHeader({ title, brandingDomainKey }) {
       }
       setCurrentUser(getCurrentUser())
     }, 0)
+
+    getAdminSetupStatus({ forceRefresh: true }).then((status) => {
+      setIsSoloEdition(status?.soloEdition === true)
+    }).catch(() => {
+      setIsSoloEdition(false)
+    })
 
     return () => window.clearTimeout(timeoutId)
   }, [])
@@ -161,8 +168,16 @@ export default function AdminHeader({ title, brandingDomainKey }) {
     router.push('/admin')
   }
 
-  const handleLogout = () => {
+  const handleLogout = async () => {
     clearAdminSession()
+    if (typeof window !== 'undefined' && window.practiceManager?.reloginAdmin) {
+      const result = await window.practiceManager.reloginAdmin()
+      if (result?.ok && result.token) {
+        persistAdminSession(result.token, result.username)
+        router.push('/admin')
+        return
+      }
+    }
     router.push('/login')
   }
 
@@ -272,24 +287,39 @@ export default function AdminHeader({ title, brandingDomainKey }) {
                       Your profile
                     </Link>
                   )}
-                  <Link
-                    href="/"
+                  <a
+                    href="https://practice-manager.app"
                     role="menuitem"
+                    target="_blank"
+                    rel="noopener noreferrer"
                     onClick={() => setShowAccountMenu(false)}
                     className="flex w-full items-center gap-2 px-3 py-2 text-sm text-gray-700 transition-colors hover:bg-gray-50"
                   >
-                    <ExternalLink className="h-4 w-4 text-gray-400" aria-hidden="true" />
-                    View website
-                  </Link>
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={handleLogout}
-                    className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-gray-700 transition-colors hover:bg-gray-50"
-                  >
-                    <LogOut className="h-4 w-4 text-gray-400" aria-hidden="true" />
-                    Logout
-                  </button>
+                    <BookOpen className="h-4 w-4 text-gray-400" aria-hidden="true" />
+                    User guide
+                  </a>
+                  {!isSoloEdition && (
+                    <Link
+                      href="/"
+                      role="menuitem"
+                      onClick={() => setShowAccountMenu(false)}
+                      className="flex w-full items-center gap-2 px-3 py-2 text-sm text-gray-700 transition-colors hover:bg-gray-50"
+                    >
+                      <ExternalLink className="h-4 w-4 text-gray-400" aria-hidden="true" />
+                      View website
+                    </Link>
+                  )}
+                  {!isSoloEdition && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={handleLogout}
+                      className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-gray-700 transition-colors hover:bg-gray-50"
+                    >
+                      <LogOut className="h-4 w-4 text-gray-400" aria-hidden="true" />
+                      Logout
+                    </button>
+                  )}
                 </div>
               )}
             </div>

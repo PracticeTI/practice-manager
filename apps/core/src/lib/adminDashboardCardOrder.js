@@ -25,8 +25,8 @@
 export const DEFAULT_ADMIN_DASHBOARD_CARD_ORDER = [
     'tasks',
     'patients',
-    'reports',
     'docs',
+    'reports',
     // Files is the practice's own upload library, which sits beside the Docs card
     // because both are places a stored document can be opened from.
     'files',

@@ -274,6 +274,14 @@ export default function BackendPage() {
   const [funderLinkCheckApply, setFunderLinkCheckApply] = useState(false)
   const [funderLinkCheckResult, setFunderLinkCheckResult] = useState(null)
   const [funderLinkCheckError, setFunderLinkCheckError] = useState('')
+  const [showMigrateModal, setShowMigrateModal] = useState(false)
+  const [migrationStatus, setMigrationStatus] = useState(null)
+  const [migrationStatusLoading, setMigrationStatusLoading] = useState(false)
+  const [migrationStatusError, setMigrationStatusError] = useState('')
+  const [migrationRunning, setMigrationRunning] = useState(false)
+  const [migrationResult, setMigrationResult] = useState(null)
+  const [migrationError, setMigrationError] = useState('')
+  const [migrationRefreshKey, setMigrationRefreshKey] = useState(0)
   const [showOverlayMenu, setShowOverlayMenu] = useState(false)
   const [overlayStatus, setOverlayStatus] = useState(null)
   const [overlayActionRunning, setOverlayActionRunning] = useState(false)
@@ -466,6 +474,74 @@ export default function BackendPage() {
       setFunderLinkCheckError(error?.message || 'Failed to check funder links')
     } finally {
       setFunderLinkCheckRunning(false)
+    }
+  }
+
+  useEffect(() => {
+    if (!showMigrateModal) return undefined
+
+    let cancelled = false
+
+    async function loadMigrationStatus() {
+      setMigrationStatusLoading(true)
+      setMigrationStatusError('')
+      try {
+        const response = await fetch('/api/database/migrations', {
+          headers: await getAdminAuthHeaders(),
+          cache: 'no-store',
+        })
+        const data = await response.json().catch(() => ({}))
+        if (cancelled) return
+        if (!response.ok || !data?.success) {
+          throw new Error(data?.error || 'Failed to read migration status')
+        }
+        setMigrationStatus(data)
+      } catch (error) {
+        if (!cancelled) setMigrationStatusError(error?.message || 'Failed to read migration status')
+      } finally {
+        if (!cancelled) setMigrationStatusLoading(false)
+      }
+    }
+
+    loadMigrationStatus()
+    return () => {
+      cancelled = true
+    }
+  }, [showMigrateModal])
+
+  const openMigrateModal = () => {
+    setShowMigrateModal(true)
+    setMigrationStatus(null)
+    setMigrationStatusError('')
+    setMigrationStatusLoading(true)
+    setMigrationResult(null)
+    setMigrationError('')
+  }
+
+  const runDatabaseMigrations = async () => {
+    if (migrationRunning) return
+
+    setMigrationRunning(true)
+    setMigrationError('')
+    setMigrationResult(null)
+
+    try {
+      const response = await fetch('/api/database/migrations', {
+        method: 'POST',
+        headers: await getAdminAuthHeaders(),
+      })
+      const data = await response.json().catch(() => ({}))
+      if (!response.ok || !data?.success) {
+        throw new Error(data?.error || 'Failed to apply database migrations')
+      }
+
+      setMigrationResult(data)
+      setMigrationStatus((previous) => (previous ? { ...previous, pending: [] } : previous))
+      setMigrationRefreshKey((value) => value + 1)
+    } catch (error) {
+      setMigrationError(error?.message || 'Failed to apply database migrations')
+    } finally {
+      setMigrationRunning(false)
     }
   }
 
@@ -1505,6 +1581,104 @@ export default function BackendPage() {
         </div>
       )}
 
+      {showMigrateModal && (
+        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
+          <div className="bg-white rounded-lg shadow-xl w-full max-w-lg border border-gray-200">
+            <div className="px-6 py-4 border-b border-gray-200 flex items-center justify-between">
+              <h2 className="text-lg font-semibold text-gray-900">Migrate database</h2>
+              <button
+                onClick={() => setShowMigrateModal(false)}
+                disabled={migrationRunning}
+                className="h-8 w-8 inline-flex items-center justify-center admin-btn disabled:opacity-50 disabled:cursor-not-allowed"
+                aria-label="Close database migration"
+              >
+                ×
+              </button>
+            </div>
+
+            <div className="px-6 py-5 space-y-4">
+              <div className="rounded border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+                <p className="font-semibold">Warning: this changes the database schema.</p>
+                <p className="mt-1">
+                  Every pending SQL migration will be applied immediately. Migrations can alter or drop
+                  tables and columns, may take time, and are not automatically undone. Do not run while
+                  another migration is in progress.
+                </p>
+              </div>
+
+              {migrationStatus?.target && (
+                <p className="text-xs text-gray-600">
+                  Target:{' '}
+                  <span className="font-mono text-gray-900 break-all">{migrationStatus.target}</span>
+                </p>
+              )}
+
+              {migrationStatusLoading ? (
+                <p className="text-xs text-gray-500">Checking pending migrations…</p>
+              ) : migrationStatusError ? (
+                <p className="rounded border border-red-200 bg-red-50 px-2 py-1 text-xs text-red-700">
+                  Could not check pending migrations: {migrationStatusError}
+                </p>
+              ) : migrationStatus?.unsupported ? (
+                <p className="text-xs text-gray-500">{migrationStatus.unsupported}</p>
+              ) : migrationStatus?.pending?.length ? (
+                <div>
+                  <p className="text-xs font-medium text-gray-700">
+                    {migrationStatus.pending.length} pending migration{migrationStatus.pending.length === 1 ? '' : 's'}:
+                  </p>
+                  <ul className="mt-1 max-h-40 space-y-1 overflow-y-auto">
+                    {migrationStatus.pending.map((migration) => (
+                      <li key={migration.version} className="font-mono text-xs text-gray-600 break-all">
+                        {migration.name}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ) : migrationStatus ? (
+                <p className="text-xs text-green-700">No pending migrations. The database is up to date.</p>
+              ) : null}
+
+              {migrationError && (
+                <p className="rounded border border-red-200 bg-red-50 px-2 py-1 text-xs text-red-700" role="alert">
+                  {migrationError}
+                </p>
+              )}
+
+              {migrationResult && (
+                <div className={`rounded border px-3 py-2 text-xs ${migrationResult.applied?.length || migrationResult.adopted?.length ? 'border-green-200 bg-green-50 text-green-900' : 'border-gray-200 bg-gray-50 text-gray-700'}`}>
+                  <p className="font-semibold">{migrationResult.message || 'Migrations complete'}</p>
+                  {migrationResult.applied?.length > 0 && (
+                    <p className="mt-1 break-all">Applied: {migrationResult.applied.join(', ')}</p>
+                  )}
+                  {migrationResult.adopted?.length > 0 && (
+                    <p className="mt-1 break-all">Adopted: {migrationResult.adopted.join(', ')}</p>
+                  )}
+                </div>
+              )}
+            </div>
+
+            <div className="px-6 py-4 border-t border-gray-200 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setShowMigrateModal(false)}
+                disabled={migrationRunning}
+                className="px-4 py-2 text-sm font-medium admin-btn disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                Close
+              </button>
+              <button
+                type="button"
+                onClick={runDatabaseMigrations}
+                disabled={migrationRunning || migrationStatusLoading || Boolean(migrationStatus?.unsupported) || (Array.isArray(migrationStatus?.pending) && migrationStatus.pending.length === 0)}
+                className="px-4 py-2 text-sm font-medium admin-btn disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                {migrationRunning ? 'Migrating…' : 'Run migrations'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {showDefaultDomainModal && (
         <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
           <div className="bg-white rounded-lg shadow-xl w-full max-w-md border border-gray-200">
@@ -1680,7 +1854,7 @@ export default function BackendPage() {
                     setShowDbSetup(true)
                   }}
                 />
-                <InfoSummary activeDatabaseString={activeDatabaseString} />
+                <InfoSummary key={migrationRefreshKey} activeDatabaseString={activeDatabaseString} />
               </div>
 
               {/* Account + Dev Tools (stacked, each half of the column height) */}
@@ -1721,6 +1895,13 @@ export default function BackendPage() {
                         title="Open the ingestion app"
                       >
                         Ingestion
+                      </button>
+                      <button
+                        onClick={openMigrateModal}
+                        className="text-xs px-2 py-1 admin-btn"
+                        title="Apply pending database schema migrations to the connected database (superadmin)"
+                      >
+                        Migrations
                       </button>
                       {isDevToolingEnabled() && (
                         <button

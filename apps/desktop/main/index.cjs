@@ -890,6 +890,43 @@ function registerSetupIpc() {
     return { ok: true }
   })
 
+  ipcMain.handle('pm:relogin-admin', async (event) => {
+    const senderUrl = event.senderFrame?.url || ''
+    if (!launched.baseUrl || !senderUrl.startsWith(launched.baseUrl)) {
+      return { ok: false, error: 'Blocked origin' }
+    }
+
+    try {
+      const { readConfig } = await import('../src/config.js')
+      const config = await readConfig({ configDir: configDir() })
+      if (!config?.admin?.email || !config.admin.password) {
+        return { ok: false, error: 'No desktop administrator credentials' }
+      }
+
+      const signedIn = await signInForDesktop(launched.baseUrl, config.admin)
+      launched.adminToken = signedIn.token
+      launched.adminUsername = signedIn.username
+
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        await mainWindow.webContents.session.cookies.set({
+          url: launched.baseUrl,
+          name: 'admin_presence_v1',
+          value: '1',
+          path: '/',
+          sameSite: 'lax',
+        })
+      }
+
+      return {
+        ok: true,
+        token: signedIn.token,
+        username: signedIn.username,
+      }
+    } catch (error) {
+      return { ok: false, error: error?.message || 'Automatic sign-in failed' }
+    }
+  })
+
   ipcMain.handle('pm:admin-credentials', async (event, updates) => {
     const senderUrl = event.senderFrame?.url || ''
     if (!launched.baseUrl || !senderUrl.startsWith(launched.baseUrl)) {

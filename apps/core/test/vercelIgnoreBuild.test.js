@@ -62,6 +62,18 @@ test('builds when the commit also changes the app', () => {
     assert.match(result.stdout, /apps\/core\/package\.json/)
 })
 
+test('builds when the user guide or its images change, because the site serves them', () => {
+    for (const changed of ['docs/user-guide/patients.md', 'docs/images/guide/add-patient.png']) {
+        const project = createProject()
+        project.commit({ 'package.json': '{}\n' })
+        project.commit({ [changed]: 'content\n' })
+
+        const result = runScript(project.root)
+
+        assert.equal(result.status, 1, result.stdout + result.stderr)
+    }
+})
+
 test('builds on a workspace package change even from the app directory', () => {
     const project = createProject()
     project.commit({ 'package.json': '{}\n' })

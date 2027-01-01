@@ -65,8 +65,16 @@ export async function ensureDesktopSuperadmin({ connectionString, admin, connect
       )
       if (existing.rows?.length) {
         const row = existing.rows[0]
-        await client.query('ROLLBACK')
         if (String(row.role || '').toLowerCase() === 'superadmin') {
+          const passwordHash = await hashAdminPassword(password)
+          await client.query(
+            `INSERT INTO user_credentials (user_id, password_hash, updated_at)
+             VALUES ($1, $2, NOW())
+             ON CONFLICT (user_id) DO UPDATE
+                SET password_hash = EXCLUDED.password_hash, updated_at = NOW()`,
+            [row.id, passwordHash]
+          )
+          await client.query('COMMIT')
           return {
             created: false,
             adminId: row.legacy_admin_user_id,

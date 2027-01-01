@@ -118,7 +118,9 @@ interval must stay below the check's two-hour window.
 [`ignoreCommand`](../vercel.json) runs
 [`scripts/check-docs-only-change.mjs`](../scripts/check-docs-only-change.mjs) before Vercel
 installs anything. The script exits 0 — Vercel skips the build — only when every changed path is
-documentation: markdown anywhere, or the repository-level `docs/` tree. It diffs from the
+documentation: markdown anywhere, or the repository-level `docs/` tree. The exceptions are
+`docs/user-guide/` and `docs/images/`: the documentation site serves them from the build, so a
+change there has to deploy. It diffs from the
 repository root rather than from `apps/core`, because the app bundles `packages/` at build time
 and a change there has to rebuild. Every failure path (no checkout, a shallow clone without the
 parent commit, a git error) exits 1, so the rule can waste a build but never hide one.
@@ -150,10 +152,20 @@ shared by the route and the UI so the two cannot drift.
 
 ### Maintenance routes
 
-Everything under `/api/database/migrate/*`, plus `create-tables`, `seed`, `sync` and
-`migrate-to-attributes`, runs DDL or bulk writes against whichever database `DATABASE_URL`
-points at. They are gated by [`requireOperatorAuth()`](../src/lib/operatorRouteAuth.js), which
-accepts a superadmin bearer token or the shared service secret.
+Everything under `/api/database/migrate/*`, plus `migrations`, `create-tables`, `seed`, `sync` and
+`migrate-to-attributes`, runs DDL or bulk writes against the configured database. They are gated
+by [`requireOperatorAuth()`](../src/lib/operatorRouteAuth.js), which accepts a superadmin bearer
+token or the shared service secret.
+
+`POST /api/database/migrations` is the operator migration action behind **Dev Tools → Migrations** on
+`/admin/settings`. The button is visible to superadmins in every environment, but only opens a
+confirmation warning; the route applies pending SQL files from
+`packages/db/supabase/migrations` with [`applyMigrations()`](../src/lib/migrations.js). It uses
+`DATABASE_MIGRATION_URL` (or `SUPABASE_OWNER_URL` when that is how the deployment stores its owner
+credential), falling back to `POSTGRES_URL` / `DATABASE_URL`. `GET /api/database/migrations` reads
+the same status/pending history, and `create-tables` uses the same connection resolver so an empty
+database gets the same owner path. The resolver still refuses preview→production connections through
+[`databaseEnvironmentGuard.js`](../src/lib/databaseEnvironmentGuard.js).
 
 An unauthenticated route under this prefix is a table drop for any anonymous caller —
 `POST /api/database/migrate/drop-old-tables` is the plainest example — so new operator routes use

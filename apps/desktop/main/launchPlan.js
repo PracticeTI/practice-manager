@@ -54,7 +54,7 @@ export function resolveStandaloneDir({ repoRoot = REPO_ROOT, resourcesPath } = {
 export function buildServerEnv(baseEnv = process.env, { port } = {}) {
   const env = { ...baseEnv, INLINE_WORKERS: 'true' }
   if (port) env.PORT = String(port)
-  if (env.PRACTICE_MANAGER_EDITION === undefined) env.PRACTICE_MANAGER_EDITION = 'solo'
+  if (env.PRACTICE_MANAGER_EDITION === undefined) env.PRACTICE_MANAGER_EDITION = 'solo-desktop'
 
   for (const flag of WORKER_FLAGS) {
     if (env[flag] === undefined) env[flag] = 'true'

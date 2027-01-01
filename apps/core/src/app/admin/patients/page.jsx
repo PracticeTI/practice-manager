@@ -69,6 +69,7 @@ function PatientModal({
     isOpen,
     isPopOutView,
     mode,
+    openCreateTab,
     activeDomain,
     domainDisplayName,
     domainSourcingReplyTo,
@@ -504,6 +505,12 @@ function PatientModal({
         const requestedTabEnabled = resolvedTab !== 'appointments' || appointmentsEnabled
         setActiveTab(requestedTabEnabled ? resolvedTab : 'overview')
     }, [isOpen, initialTab, appointmentsEnabled, formsEnabled])
+
+    useEffect(() => {
+        if (!isOpen || mode !== 'edit' || !openCreateTab) return
+        setPendingCreateTab(openCreateTab)
+        setActiveTab(openCreateTab)
+    }, [isOpen, mode, openCreateTab])
 
     useEffect(() => {
         const normalizedId = String(focusedTranscriptionId || '').trim()
@@ -3326,6 +3333,7 @@ function PatientsPageContent() {
     useEffect(() => {
         if (!isAuthenticated || !patientsEnabled) return
         if (searchParams.get('create') !== '1') return
+        if (String(searchParams.get('patientId') || '').trim()) return
         if (showModal) return
 
         const nextDraft = toPatientDraft({ domain: activeDomain }, schemaFields)
@@ -6414,6 +6422,9 @@ function PatientsPageContent() {
                 isOpen={showModal}
                 isPopOutView={isPopOutView}
                 mode={modalMode}
+                openCreateTab={searchParams.get('create') === '1'
+                    ? String(searchParams.get('tab') || '').trim().toLowerCase()
+                    : ''}
                 activeDomain={activeDomain}
                 domainDisplayName={domainDisplayName}
                 domainSourcingReplyTo={domainSourcingReplyTo}

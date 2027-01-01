@@ -45,6 +45,15 @@ export default function LoginPage() {
         let cancelled = false
 
         async function bootstrapAuth() {
+            if (typeof window !== 'undefined' && window.practiceManager?.reloginAdmin) {
+                const desktopSession = await window.practiceManager.reloginAdmin()
+                if (desktopSession?.ok && desktopSession.token) {
+                    persistAdminSession(desktopSession.token, desktopSession.username)
+                    router.replace('/admin')
+                    return
+                }
+            }
+
             const token = await getOrCreateAdminTokenForLocalhost()
             if (cancelled) {
                 return

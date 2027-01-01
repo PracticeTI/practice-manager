@@ -3,7 +3,7 @@
 Last updated: 2026-12-23
 
 Federated sign-in will add Google and Microsoft authentication to the current
-[authentication specification](../security/authentication.md). Native email and password
+authentication specification. Native email and password
 authentication remains the baseline.
 
 ## Planned work
