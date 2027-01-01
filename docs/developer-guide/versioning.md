@@ -27,7 +27,7 @@ back-merge are harmless.
 
 | Branch | Role |
 | --- | --- |
-| `preview` | Integration and sign-off. Feature pull requests land here; the Preview deployment is the pre-production gate. A push to it runs the `Lint` and private-overlay gates but publishes nothing. A repository ruleset requires `Supabase Preview`, `Lint`, `Schema`, `Private overlay` and `Secrets` before a pull request can merge; direct pushes are still possible, so the push-time gates remain the backstop. |
+| `preview` | Integration and sign-off. Feature pull requests land here; the Preview deployment is the pre-production gate. A push to it runs the `Lint` and private-overlay gates but publishes nothing. A repository ruleset requires `Supabase Preview`, `Lint`, `Schema`, `Private overlay` and `Secrets` for updates. |
 | `main` | Production. Promotions from `preview` land here, and so does the release pull request that turns what landed into a version. Classic branch protection requires `Lint` and `Private overlay` and refuses direct pushes; no release step bypasses it. |
 | `release/next` | The next release — the version bump and CHANGELOG entry — rebuilt from `main` on every push to it and merged back through a pull request. Bot-owned: never commit to it. |
 
@@ -75,15 +75,13 @@ need to bypass `main`'s protection, because nothing is pushed to `main` any more
 
 ## What happens on a release
 
-A release-worthy commit reaching `main` runs
-.github/workflows/release.yml, which has four jobs:
+A release-worthy commit reaching `main` runs .github/workflows/release.yml:
 
 **`Lint`** runs `npm run lint` (`eslint .`). It exits non-zero on any lint *error*, and both release
 jobs are gated on it with `needs: lint`, so a lint regression fails the workflow instead of shipping
 inside a published release. Lint warnings do not fail the build. The same check also runs on pull
-requests via .github/workflows/ci.yml, and on every push to
-`preview` — together with the private-overlay guard, because the `preview` ruleset gates merges, not
-direct pushes, so a push there would otherwise never be scanned.
+requests via .github/workflows/ci.yml, and on every push to `preview` together with the
+private-overlay guard.
 
 **`Release PR`** runs release-pr.mjs on every push
 to `main`. semantic-release runs in dry-run mode, so this half computes the release without tagging
@@ -107,11 +105,14 @@ merge commit `v<version>` and creates the GitHub Release with the notes it gener
 that is already on `main`; it analyses the commits, checks the version, and tags. It uses the
 workflow's own `GITHUB_TOKEN`, which is enough for a tag.
 
-**`Merge main into preview`** back-merges `main` into `preview` after a successful publish. The
-release pull request only merges into `main`, so this is what keeps `preview` carrying the version
-and CHANGELOG it wrote. Without it the next promotion conflicts on `package.json` and the Preview
-deployment keeps reporting the previous version. A conflicting back-merge fails the job with nothing
-pushed; resolve it locally with a normal `main` → `preview` merge.
+**`Open preview sync PR`** opens a `main` → `preview` pull request after a successful publish, or
+reuses an existing one. Merge it after the required checks pass. The release pull request only
+merges into `main`, so this sync keeps `preview` carrying the version and CHANGELOG it wrote.
+Resolve any conflicts in the pull request before merging it.
+
+The source archive and Windows and macOS installers are built from the release tag. The macOS
+installers use `macos-15-intel` for Intel and `macos-26` for Apple Silicon; the combined update
+manifest is published only after both builds succeed.
 
 Nothing is published to the public npm registry — `package.json` is `"private": true`, so the npm
 plugin is not part of the release at all.
@@ -172,6 +173,18 @@ It prints the version semantic-release would publish and the release notes it wo
 without writing anything, opening a pull request, or creating a tag.
 
 ## Troubleshooting
+
+**The macOS installers did not publish.** After the workflow fixes are on `main`, run `Release`
+on `main` with **rebuild_macos** enabled and **dry_run** disabled. This rebuilds both architectures
+from the latest published release tag and republishes their installers and update manifest; it does
+not create another release or rebuild Windows. It refuses to run if `main` has an unpublished
+version or its version is not the latest published release. A queued old release run may need to be
+cancelled first because release runs on `main` are serialized.
+
+**The release did not sync to preview.** Open a pull request from `main` into `preview`, wait for
+all required checks, and merge it. Direct pushes of a newly created merge commit are rejected by
+the preview ruleset because its required checks have not run. Future releases open this pull request
+automatically once the updated workflow is on `main`.
 
 **The workflow fails with `RELEASE_TOKEN is not set`.** The release pull request has to be opened by
 an actor, not by the workflow's `GITHUB_TOKEN`: GitHub starts no workflow for a pull request created
