@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.6.0 (2027-01-01)
+
+### Features
+
+* add create patient document shortcut and update dashboard card order 7c41b21
+* add import/export shortcut to Tools card and update related tests 4729186
+* add shortest unique prefix function for checksum handling and implement related tests 2a0e0a6
+* add solo edition detection to AdminHeader and setup status API 55b540e
+* add support for Desktop Solo edition and update related functionality b21f1d1
+* enhance Tools card interaction and shortcut menu accessibility 06f8b67
+* implement database migration functionality with UI support for superadmins 17f50d4
+* implement one-shot create functionality for patient document types and update related components 8a95b7c
+* implement relogin functionality for admin users 5e02709
+* update Docs card to display patient documents shortcuts and improve layout 17c177c
+* update versioning across manifests to 1.5.0 and add verification tests for package versions 9cdb5b1
+
 ## 1.5.0 (2026-12-30)
 
 ### Features
