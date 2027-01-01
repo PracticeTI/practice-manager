@@ -12,9 +12,8 @@ name: Release
 #    writes nothing back to `main`, so no bypass actor is involved.
 #
 # `preview` no longer releases: promoting it into `main` is what starts a release, so a release
-# always describes what production runs. A push to `preview` still runs the `Lint` job below —
-# `preview` is unprotected, so a direct push there needs the same lint and private-overlay gates a
-# pull request gets. The manual dispatch previews the next release without opening a pull request.
+# always describes what production runs. A push to `preview` still runs the `Lint` job below.
+# Manual dispatch can preview the next release or rebuild the latest macOS installers.
 on:
   push:
     branches: [main, preview]
@@ -22,6 +21,10 @@ on:
     inputs:
       dry_run:
         description: Compute the next version and release notes without opening a pull request
+        type: boolean
+        default: false
+      rebuild_macos:
+        description: Rebuild macOS installers for the latest published release
         type: boolean
         default: false
 
@@ -39,6 +42,17 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
+      - name: Validate manual release inputs
+        if: inputs.rebuild_macos == true
+        env:
+          REF: ${{ github.ref }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          if [ "$REF" != "refs/heads/main" ] || [ "$DRY_RUN" = "true" ]; then
+            echo "::error::Select main and disable dry_run when rebuilding macOS installers."
+            exit 1
+          fi
+
       - name: Checkout
         uses: actions/checkout@v4
 
@@ -57,9 +71,7 @@ jobs:
       - name: Lint
         run: npm run lint
 
-      # A push straight to `preview` or `main` skips the pull-request workflow, so the private
-      # overlay guard runs here too: a customer asset committed by mistake fails the run, so it is
-      # never promoted into a release.
+      # A push to `preview` or `main` skips the pull-request workflow, so run the guard here too.
       - name: No private overlay files
         run: node apps/core/scripts/check-private-files.mjs
 
@@ -68,7 +80,7 @@ jobs:
     needs: lint
     # A push to `preview` only runs the gates above: promoting `preview` into `main` is what starts
     # a release, so the version is prepared once the promoted commit is what production runs.
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && inputs.rebuild_macos != true
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -137,6 +149,7 @@ jobs:
       pull-requests: read
     outputs:
       published: ${{ steps.release.outputs.published }}
+      rebuild_macos: ${{ steps.rebuild.outputs.rebuild_macos }}
       version: ${{ steps.state.outputs.version }}
     steps:
       - name: Checkout
@@ -162,13 +175,38 @@ jobs:
         id: state
         run: node scripts/semantic-release/release-state.mjs
 
+      - name: Validate macOS rebuild
+        id: rebuild
+        if: inputs.rebuild_macos == true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ steps.state.outputs.version }}
+          PENDING: ${{ steps.state.outputs.pending }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          set -e
+          if [ "$DRY_RUN" = "true" ] || [ "$PENDING" != "false" ]; then
+            echo "::error::A macOS rebuild requires a published version on main and cannot be combined with dry_run."
+            exit 1
+          fi
+          TAG="v${VERSION}"
+          if [ "$(gh release view --json tagName --jq .tagName)" != "$TAG" ]; then
+            echo "::error::${TAG} is not the latest published release."
+            exit 1
+          fi
+          if ! git merge-base --is-ancestor "$TAG" HEAD; then
+            echo "::error::${TAG} is not an ancestor of main."
+            exit 1
+          fi
+          echo "rebuild_macos=true" >> "$GITHUB_OUTPUT"
+
       # Tags and the GitHub Release for them only: the manifests and CHANGELOG are already on
       # `main`, so semantic-release pushes no commit, and the workflow's own token is enough — no
       # actor with a bypass is involved. `verify-release-version` fails the run before the tag if
       # the commits analyse to a version other than the one the release pull request merged.
       - name: Publish
         id: release
-        if: steps.state.outputs.pending == 'true'
+        if: steps.state.outputs.pending == 'true' && inputs.rebuild_macos != true && inputs.dry_run != true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -191,7 +229,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
         with:
-          ref: main
+          ref: v${{ needs.publish.outputs.version }}
           fetch-depth: 0
 
       - name: Authenticate to Google Cloud
@@ -215,16 +253,16 @@ jobs:
   release-macos:
     name: Publish macOS installer
     needs: publish
-    if: needs.publish.outputs.published == 'true'
+    if: needs.publish.outputs.published == 'true' || needs.publish.outputs.rebuild_macos == 'true'
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
         include:
           - arch: x64
-            runner: macos-13
+            runner: macos-15-intel
           - arch: arm64
-            runner: macos-14
+            runner: macos-26
     runs-on: ${{ matrix.runner }}
     permissions:
       contents: read
@@ -236,7 +274,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
         with:
-          ref: main
+          ref: v${{ needs.publish.outputs.version }}
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
@@ -282,7 +320,7 @@ jobs:
   release-macos-manifest:
     name: Publish combined macOS update manifest
     needs: [publish, release-macos]
-    if: needs.publish.outputs.published == 'true'
+    if: needs.publish.outputs.published == 'true' || needs.publish.outputs.rebuild_macos == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -304,8 +342,8 @@ jobs:
       - name: Download architecture manifests
         run: |
           mkdir -p /tmp/mac-manifests
-          gcloud storage cp "gs://${GCS_BUCKET}/latest/latest-mac-arm64.yml" /tmp/mac-manifests/arm64.yml
-          gcloud storage cp "gs://${GCS_BUCKET}/latest/latest-mac-x64.yml" /tmp/mac-manifests/x64.yml
+          gcloud storage cp "gs://${GCS_BUCKET}/releases/${RELEASE_VERSION}/latest-mac-arm64.yml" /tmp/mac-manifests/arm64.yml
+          gcloud storage cp "gs://${GCS_BUCKET}/releases/${RELEASE_VERSION}/latest-mac-x64.yml" /tmp/mac-manifests/x64.yml
 
       - name: Combine and publish latest-mac.yml
         run: |
@@ -337,7 +375,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
         with:
-          ref: main
+          ref: v${{ needs.publish.outputs.version }}
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
@@ -378,49 +416,39 @@ jobs:
           gcloud storage cp "$MANIFEST" "gs://${GCS_BUCKET}/latest/latest.yml"
           gcloud storage cp "$MANIFEST" "gs://${GCS_BUCKET}/releases/${RELEASE_VERSION}/latest.yml"
 
-  # The release pull request merges into `main` only, so merging `main` back is what keeps `preview`
-  # carrying the version and CHANGELOG it wrote — otherwise the next promotion conflicts on
-  # `package.json` and the footer keeps reporting the old version.
+  # A pull request lets preview's required checks run before the release is merged back.
   sync-preview:
-    name: Merge main into preview
+    name: Open preview sync PR
     needs: publish
     if: needs.publish.outputs.published == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
-      contents: write
+      contents: read
+      pull-requests: write
     steps:
       - name: Checkout
         uses: actions/checkout@v4
         with:
-          ref: preview
+          ref: main
           fetch-depth: 0
-          # `preview` is not protected today, but pushing with the same token keeps the back-merge
-          # working if it ever is.
-          token: ${{ secrets.RELEASE_TOKEN || secrets.GITHUB_TOKEN }}
+          token: ${{ secrets.RELEASE_TOKEN }}
 
-      - name: Merge
+      - name: Open preview sync pull request
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_TOKEN }}
         run: |
-          git config user.name 'github-actions[bot]'
-          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          # `preview` also takes pushes by hand, so the push below can lose a race with a commit
-          # that landed after this checkout. Re-fetch and reconcile with the new tip instead of
-          # failing: a red run here leaves `preview` without the version commit, and the next
-          # promotion conflicts on `package.json` — the situation this job exists to prevent.
-          for attempt in 1 2 3; do
-            git fetch origin main preview
-            if git merge-base --is-ancestor origin/main HEAD; then
-              echo 'preview already contains main'
-              exit 0
-            fi
-            # A conflict is not retryable: it fails here with nothing pushed, so `preview` is
-            # never left half-merged.
-            git merge --no-ff -m 'chore: merge main into preview' origin/main
-            if git push origin HEAD:preview; then
-              exit 0
-            fi
-            echo "::warning::push to preview was rejected on attempt ${attempt}, retrying from its tip"
-            git reset --hard origin/preview
-          done
-          echo '::error::could not back-merge main into preview after 3 attempts'
-          exit 1
+          set -e
+          git fetch origin main preview
+          if git merge-base --is-ancestor origin/main origin/preview; then
+            echo 'preview already contains main'
+            exit 0
+          fi
+          PR="$(gh pr list --head main --base preview --state open --json number --jq '.[0].number // empty')"
+          if [ -n "$PR" ]; then
+            echo "Preview sync pull request #${PR} already exists."
+          else
+            gh pr create --head main --base preview \
+              --title 'chore: merge main into preview' \
+              --body 'Sync the published release back into preview. Merge after the required checks pass.'
+          fi
