@@ -7,6 +7,7 @@ import {
 } from '@/lib/adminLogin.js'
 import { getAdminIdentityByUsername, issueAdminToken } from '@/lib/adminSessions.js'
 import { clientIp } from '@/lib/rateLimits.js'
+import { isDesktopSoloEdition } from '@/lib/edition.js'
 
 function setCookieOnResponse(response) {
   const isSecure = process.env.NODE_ENV === 'production'
@@ -30,7 +31,9 @@ export async function POST(request) {
       return NextResponse.json({ error: 'Email and password are required' }, { status: 400 })
     }
 
-    const limited = await checkLoginRateLimits({ identifier, ip: clientIp(request) })
+    const limited = isDesktopSoloEdition()
+      ? { allowed: true }
+      : await checkLoginRateLimits({ identifier, ip: clientIp(request) })
     if (!limited.allowed) {
       const response = NextResponse.json(
         { error: 'Too many login attempts. Please try again later.' },

@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
+    PATIENT_DOCUMENT_CREATE_TARGET_BY_KEY,
     PATIENT_DOCUMENT_TYPE_BY_KEY,
     buildPatientDocumentsHref,
     selectRecentDocuments,
@@ -75,4 +76,14 @@ test('dates forms by when the patient submitted them', () => {
 
     assert.deepEqual(picked.map(({ type, row }) => `${type.key}:${row.id}`), ['forms:2', 'cases:3'])
     assert.equal(PATIENT_DOCUMENT_TYPE_BY_KEY.forms.label, 'Forms')
+})
+
+test('only manual record types expose a one-shot create target', () => {
+    assert.deepEqual(
+        Object.keys(PATIENT_DOCUMENT_CREATE_TARGET_BY_KEY).sort(),
+        ['agreements', 'cases', 'quotes']
+    )
+    assert.equal(PATIENT_DOCUMENT_CREATE_TARGET_BY_KEY.quotes.tab, 'quotes')
+    assert.equal(PATIENT_DOCUMENT_CREATE_TARGET_BY_KEY.cases.create, true)
+    assert.equal(PATIENT_DOCUMENT_CREATE_TARGET_BY_KEY.agreements.tab, 'agreements')
 })

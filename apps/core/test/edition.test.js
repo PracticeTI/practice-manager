@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 
-import { isSoloEdition, resolveEdition } from '../src/lib/edition.js'
+import { isDesktopSoloEdition, isSoloEdition, resolveEdition } from '../src/lib/edition.js'
 
 test('treats an unset or unknown edition as hosted', () => {
     // Hosted is the default so an existing deployment never changes behaviour by accident.
@@ -20,4 +20,11 @@ test('recognises every solo spelling', () => {
 
 test('isSoloEdition is false for hosted', () => {
     assert.equal(isSoloEdition({}), false)
+})
+
+test('identifies the Desktop Solo edition separately from Docker Solo', () => {
+    assert.equal(isDesktopSoloEdition({ PRACTICE_MANAGER_EDITION: 'solo-desktop' }), true)
+    assert.equal(isDesktopSoloEdition({ PRACTICE_MANAGER_EDITION: 'SOLO-DESKTOP' }), true)
+    assert.equal(isDesktopSoloEdition({ PRACTICE_MANAGER_EDITION: 'solo-docker' }), false)
+    assert.equal(isDesktopSoloEdition({ PRACTICE_MANAGER_EDITION: 'solo' }), false)
 })

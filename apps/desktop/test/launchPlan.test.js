@@ -19,7 +19,7 @@ test('the spawned server always runs inline workers', () => {
     for (const flag of WORKER_FLAGS) assert.equal(env[flag], 'true', `${flag} defaults on`)
     assert.equal(env.PATH, '/usr/bin', 'inherits the operator environment')
     // The desktop app is the solo edition, so its root route opens the admin portal.
-    assert.equal(env.PRACTICE_MANAGER_EDITION, 'solo')
+    assert.equal(env.PRACTICE_MANAGER_EDITION, 'solo-desktop')
 })
 
 test('runs the server on Electron\'s embedded Node runtime', () => {

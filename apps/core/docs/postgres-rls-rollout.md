@@ -320,7 +320,7 @@ npm run test:rls
 
 ## Migrating a deployment
 
-**A deployment never migrates the database.** The Vercel build runs `prebuild`
+**A deployment does not migrate the database automatically.** The Vercel build runs `prebuild`
 (`check-node-version`, `sync-private-overlay`) and `next build`; neither connects to Postgres, and
 `.github/workflows` only lints and releases. So:
 
@@ -328,7 +328,7 @@ npm run test:rls
 - preview has **one** database shared by every preview deployment (`DATABASE_ENVIRONMENT=preview`,
   guarded by [lib/databaseEnvironmentGuard.js](../src/lib/databaseEnvironmentGuard.js)), so a schema
   change is applied once per database, not once per deploy;
-- a new or restored database has no settings tables and no policies until someone runs the command.
+- a new or restored database has no settings tables and no policies until someone runs migrations.
 
 Schema work is manual and idempotent, run by an operator holding the **owner** credential:
 
@@ -339,6 +339,15 @@ POSTGRES_URL="$PREVIEW_OWNER_URL" npm run db:prepare
 # production
 POSTGRES_URL="$PRODUCTION_OWNER_URL" npm run db:prepare
 ```
+
+A superadmin can also run the SQL migrations from **Dev Tools → Migrations** on `/admin/settings`.
+The button opens a warning modal listing pending migrations, then calls
+`POST /api/database/migrations` with the same runner. It reads `DATABASE_MIGRATION_URL` (or
+`SUPABASE_OWNER_URL`) first, then `POSTGRES_URL` / `DATABASE_URL`. Keep the owner credential
+server-side; on a deployment that has already moved its runtime login to the constrained role, set
+`DATABASE_MIGRATION_URL` only if the button is wanted, or run `db:prepare` from an operator
+workstation. The button applies the versioned migrations; `db:prepare` additionally runs
+`rls:policies` to install explicit policy grants for older databases.
 
 `db:prepare` is `rls:policies`: it first applies migrations, then installs every explicit policy and
 grant the runtime role needs. It is re-runnable. Do not run two at once against the same database —
@@ -408,7 +417,7 @@ Normal application and worker traffic does not issue `CREATE`, `ALTER`, index cr
 
 1. Create a dedicated login role with `NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS`.
 2. Apply schema, grants, and policies using a separate owner/migration credential (`npm run rls:policies`).
-3. Set `DATABASE_URL` to the constrained login role. Do not expose the owner credential to the application runtime.
+3. Set `DATABASE_URL` to the constrained login role. Do not use the owner credential for normal runtime traffic; if the superadmin Dev Tools → Migrations button is needed on this deployment, configure `DATABASE_MIGRATION_URL` (or `SUPABASE_OWNER_URL`) as a server-only secret read only by `/api/database/migrations`.
 4. Leave `POSTGRES_RLS_RUNTIME_ROLE` unset when `DATABASE_URL` already connects as the constrained role.
 5. Run the integration test against a non-production database before enabling traffic.
 

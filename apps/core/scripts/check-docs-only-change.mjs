@@ -4,7 +4,8 @@
  *
  * Vercel runs this before it installs anything and skips the build when it exits 0, so a
  * documentation-only commit costs no build minutes. Exit 0 means every changed path is
- * documentation: markdown anywhere, or the repository-level `docs/` tree. Anything else builds.
+ * documentation: markdown anywhere, or the repository-level `docs/` tree. Anything else builds,
+ * including the user guide and its images, which the documentation site serves from the build.
  *
  * The diff is taken from the repository root rather than from this workspace: the app bundles
  * `packages/` at build time, so a change there has to rebuild even though no file under
@@ -21,10 +22,15 @@
 import { execFileSync } from 'node:child_process'
 
 const DOCUMENTATION = [/\.md$/i, /^docs\//]
+/** Documentation the site renders from the build, so a change to it has to be deployed. */
+const SITE_CONTENT = [/^docs\/user-guide\//, /^docs\/images\//]
 
 /** True when no path outside documentation changed. An empty diff has no code to ship either. */
 export function isDocumentationOnly(changedPaths) {
-  return changedPaths.every((changedPath) => DOCUMENTATION.some((pattern) => pattern.test(changedPath)))
+  return changedPaths.every((changedPath) => (
+    DOCUMENTATION.some((pattern) => pattern.test(changedPath))
+    && !SITE_CONTENT.some((pattern) => pattern.test(changedPath))
+  ))
 }
 
 function git(args, options = {}) {

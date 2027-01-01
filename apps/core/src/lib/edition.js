@@ -24,3 +24,7 @@ export function resolveEdition(env = process.env) {
 export function isSoloEdition(env = process.env) {
   return resolveEdition(env) === 'solo'
 }
+
+export function isDesktopSoloEdition(env = process.env) {
+  return String(env.PRACTICE_MANAGER_EDITION ?? '').trim().toLowerCase() === 'solo-desktop'
+}

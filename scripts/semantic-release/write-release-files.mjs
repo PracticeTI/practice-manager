@@ -7,7 +7,8 @@
  * through a pull request, and the publish run only tags it.
  *
  * The repository has a single version across all workspaces, so the release touches the root
- * manifests plus the app manifest that `next.config.js` reads `NEXT_PUBLIC_APP_VERSION` from.
+ * manifests plus the app manifests that `next.config.js` reads `NEXT_PUBLIC_APP_VERSION` from and
+ * that electron-builder uses for the desktop installer and updater versions.
  */
 
 import { execFileSync } from 'node:child_process'
@@ -18,7 +19,11 @@ import path from 'node:path'
 // exact format: release notes already carry the `## version (date)` heading and compare link.
 import changelog from '@semantic-release/changelog'
 
-export const RELEASE_MANIFESTS = ['package.json', path.join('apps', 'core', 'package.json')]
+export const RELEASE_MANIFESTS = [
+  'package.json',
+  path.join('apps', 'core', 'package.json'),
+  path.join('apps', 'desktop', 'package.json'),
+]
 
 const CHANGELOG_CONFIG = { changelogFile: 'CHANGELOG.md', changelogTitle: '# Changelog' }
 

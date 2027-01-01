@@ -74,6 +74,18 @@ export const PATIENT_DOCUMENT_TYPE_BY_KEY = Object.fromEntries(
     PATIENT_DOCUMENT_TYPES.map((type) => [type.key, type])
 )
 
+/**
+ * Patient panel and one-shot create behaviour for each document type.
+ *
+ * Record types backed by a panel use `create=1`; the remaining types land on
+ * their corresponding patient panel and focus the existing document action.
+ */
+export const PATIENT_DOCUMENT_CREATE_TARGET_BY_KEY = {
+    quotes: { tab: 'quotes', create: true, actionLabel: 'New quote' },
+    cases: { tab: 'cases', create: true, actionLabel: 'New case' },
+    agreements: { tab: 'agreements', create: true, actionLabel: 'New service agreement' },
+}
+
 /** Milliseconds for a document's timestamp, or 0 when it carries none. */
 function documentTime(type, row) {
     const time = new Date(type.timestamp(row) || 0).getTime()

@@ -13,19 +13,24 @@ export function readPackageVersion(filePath) {
 export function verifyPackageVersions(cwd = repoRoot) {
   const rootManifest = path.join(cwd, 'package.json')
   const coreManifest = path.join(cwd, 'apps', 'core', 'package.json')
+  const desktopManifest = path.join(cwd, 'apps', 'desktop', 'package.json')
   const lockfile = path.join(cwd, 'package-lock.json')
 
   const rootVersion = readPackageVersion(rootManifest)
   const coreVersion = readPackageVersion(coreManifest)
+  const desktopVersion = readPackageVersion(desktopManifest)
   const lock = JSON.parse(fs.readFileSync(lockfile, 'utf8'))
   const lockRootVersion = lock.packages?.['']?.version
   const lockCoreVersion = lock.packages?.['apps/core']?.version
+  const lockDesktopVersion = lock.packages?.['apps/desktop']?.version
 
   const versions = {
     'package.json': rootVersion,
     'apps/core/package.json': coreVersion,
+    'apps/desktop/package.json': desktopVersion,
     'package-lock.json#root': lockRootVersion,
     'package-lock.json#apps/core': lockCoreVersion,
+    'package-lock.json#apps/desktop': lockDesktopVersion,
   }
   const mismatches = Object.entries(versions).filter(([, version]) => version !== rootVersion)
 

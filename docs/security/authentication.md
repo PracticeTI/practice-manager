@@ -23,9 +23,9 @@ auth_identities  (id uuid pk, user_id fk, provider, provider_account_id,
 
 Implementation:
 
-- [Identity schema](../../apps/core/src/lib/identitySchema.js)
-- [Identity backfill](../../apps/core/scripts/backfill-admin-users-identity.mjs)
-- [Migrations](../../packages/db/supabase/migrations)
+- Identity schema
+- Identity backfill
+- Migrations
 
 ## Email and verification
 
@@ -42,7 +42,7 @@ An address change creates a pending claim:
 Pending addresses cannot authenticate, receive notifications or receive password-reset links.
 Retaining retired addresses prevents reassigned mailboxes from claiming an account.
 
-Implementation: [Email changes](../../apps/core/src/lib/identityEmails.js).
+Implementation: Email changes.
 
 ## Login
 
@@ -53,7 +53,7 @@ account.
 The login page accepts an email address. Internal usernames remain for routing and row-level
 security compatibility; they are not login identifiers.
 
-Implementation: [Admin login](../../apps/core/src/lib/adminLogin.js).
+Implementation: Admin login.
 
 ## Password setup and reset
 
@@ -68,7 +68,7 @@ Password setup and reset use purpose-specific `password_reset` or `invite` entri
 Password setup and reset bump `users.session_version`, revoking existing sessions. A password
 change from the profile page mints a replacement session for the current browser.
 
-Implementation: [Password reset](../../apps/core/src/lib/adminPasswords.js).
+Implementation: Password reset.
 
 ## Sessions
 
@@ -84,7 +84,7 @@ Admin sessions are HS256 JWTs with a 24-hour lifetime. The token contains:
 
 Consumers prefer `sub`. Session validation checks `sv` when the account row exists.
 
-Implementation: [Admin sessions](../../apps/core/src/lib/adminSessions.js).
+Implementation: Admin sessions.
 
 ## Per-admin state
 
@@ -93,16 +93,16 @@ Implementation: [Admin sessions](../../apps/core/src/lib/adminSessions.js).
 
 Implementation:
 
-- [RLS context](../../apps/core/src/lib/postgresRlsContext.js)
-- [RLS policies](../../apps/core/src/lib/rlsPolicies.js)
-- [Per-admin settings](../../apps/core/src/lib/appSettings.js)
+- RLS context
+- RLS policies
+- Per-admin settings
 
 ## Superadmin setup
 
 Superadmins are real identity accounts. Initial setup uses a one-time invite/setup token rather
 than a password in environment variables.
 
-Implementation: [Superadmin seeding](../../apps/core/scripts/seed-superadmin.mjs).
+Implementation: Superadmin seeding.
 
 ## Database protection
 

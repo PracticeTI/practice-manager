@@ -110,12 +110,19 @@ test('isToolsPageFeatureEnabled reads the flag off the stored record', () => {
 })
 
 test('the dashboard Tools card shortcuts to the destination pages, not the Tools dashboard', () => {
-    assert.deepEqual(TOOLS_DASHBOARD_SHORTCUTS.map((item) => item.key), ['content', 'funders', 'recycling', 'activities'])
+    assert.deepEqual(TOOLS_DASHBOARD_SHORTCUTS.map((item) => item.key), [
+        'content',
+        'funders',
+        'recycling',
+        'activities',
+        'import-export',
+    ])
     assert.deepEqual(TOOLS_DASHBOARD_SHORTCUTS.map((item) => item.href), [
         '/admin/content',
         '/admin/funders',
         '/admin/recycling',
         '/admin/activities',
+        '/admin/tools/import-export',
     ])
 
     // The whole point of the list is that a shortcut skips the Tools dashboard, so

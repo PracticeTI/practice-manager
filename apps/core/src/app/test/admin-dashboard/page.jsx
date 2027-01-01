@@ -13,6 +13,7 @@ import {
     CreditCard,
     FileText,
     ListTodo,
+    LayoutGrid,
     Mail,
     PackageSearch,
     Search,
@@ -70,9 +71,14 @@ const SAMPLE_PATIENTS = [
     { name: 'Test Patient Charlie', updated: 'Updated yesterday', funder: 'NDIS' },
 ]
 
-const SAMPLE_DOCUMENTS = [
-    { key: 'quotes:1', type: 'quotes', label: 'Quote', patient: 'Test Patient Alpha' },
-    { key: 'agreements:1', type: 'agreements', label: 'Service agreement', patient: 'Test Patient Bravo' },
+const DOCS_SHORTCUTS = [
+    { key: 'all', label: 'All' },
+    { key: 'quotes', label: 'Quotes' },
+    { key: 'cases', label: 'Cases' },
+    { key: 'agreements', label: 'Agreements' },
+    { key: 'forms', label: 'Forms' },
+    { key: 'analyses', label: 'Analyses' },
+    { key: 'summaries', label: 'Summaries' },
 ]
 
 const SAMPLE_MESSAGES = [
@@ -221,28 +227,6 @@ function DenseRow({ primary, secondary, icon: Icon, iconClassName, dismissible =
                     <Check className="h-3.5 w-3.5" aria-hidden="true" />
                 </span>
             )}
-        </div>
-    )
-}
-
-function DocumentTile({ typeKey, label, patient }) {
-    const type = PATIENT_DOCUMENT_TYPE_ACCENTS[typeKey]
-    const DocIcon = PATIENT_DOCUMENT_TYPE_ICONS[typeKey]
-
-    return (
-        <div
-            title={`${patient} — ${label}`}
-            className="flex aspect-[5/7] flex-col overflow-hidden rounded-lg border border-slate-200 bg-white shadow-[0_8px_16px_-12px_rgba(15,23,42,0.6)]"
-        >
-            <span className={`flex h-8 shrink-0 items-center justify-center ${type?.band || 'bg-slate-600'}`}>
-                {DocIcon && <DocIcon className="h-4 w-4 text-white" strokeWidth={2} aria-hidden="true" />}
-            </span>
-            <span className="flex min-w-0 flex-1 flex-col gap-1 p-2">
-                <span className="line-clamp-2 text-xs font-semibold leading-tight text-gray-900">{patient}</span>
-                <span className={`mt-auto line-clamp-2 break-words text-[10px] font-semibold uppercase leading-tight tracking-wide ${type?.label || 'text-gray-500'}`}>
-                    {label}
-                </span>
-            </span>
         </div>
     )
 }
@@ -441,16 +425,33 @@ export default function AdminDashboardSamplePage() {
                     </div>
 
                     <div className="grid grid-cols-1 gap-6 md:grid-cols-2 lg:grid-cols-5">
-                        <CompactCard icon={BookOpen} title="Docs" label="RECENT DOCUMENTS">
-                            <div className="grid grid-cols-2 content-start gap-2">
-                                {SAMPLE_DOCUMENTS.map((document) => (
-                                    <DocumentTile
-                                        key={document.key}
-                                        typeKey={document.type}
-                                        label={document.label}
-                                        patient={document.patient}
-                                    />
-                                ))}
+                        <CompactCard icon={BookOpen} title="Docs" label="GO TO">
+                            {DOCS_SHORTCUTS.filter((shortcut) => shortcut.key === 'all').map((shortcut) => {
+                                const Icon = LayoutGrid
+                                return (
+                                    <div key={shortcut.key} className="flex min-w-0 items-center gap-2 rounded-md border border-gray-200 bg-white px-2 py-1 text-xs font-medium text-gray-900">
+                                        <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-slate-600 text-white">
+                                            <Icon className="h-3 w-3" strokeWidth={2} aria-hidden="true" />
+                                        </span>
+                                        <span className="truncate">{shortcut.label}</span>
+                                    </div>
+                                )
+                            })}
+                            <div className="grid grid-cols-2 content-start gap-1">
+                                {DOCS_SHORTCUTS.filter((shortcut) => shortcut.key !== 'all').map((shortcut) => {
+                                    const Icon = PATIENT_DOCUMENT_TYPE_ICONS[shortcut.key]
+                                    const accent = PATIENT_DOCUMENT_TYPE_ACCENTS[shortcut.key]
+                                    return (
+                                        <div key={shortcut.key} className="flex min-w-0 items-center gap-1.5 rounded-md border border-gray-200 bg-white px-1.5 py-1 text-xs font-medium text-gray-900">
+                                            {Icon && (
+                                                <span className={`inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-md text-white ${accent?.band || 'bg-slate-600'}`}>
+                                                    <Icon className="h-3 w-3" strokeWidth={2} aria-hidden="true" />
+                                                </span>
+                                            )}
+                                            <span className="truncate">{shortcut.label}</span>
+                                        </div>
+                                    )
+                                })}
                             </div>
                         </CompactCard>
 
