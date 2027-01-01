@@ -1,6 +1,6 @@
 {
   "name": "@practice-manager/desktop",
-  "version": "1.5.0",
+  "version": "1.6.0",
   "private": true,
   "type": "module",
   "description": "Desktop shell: prerequisite checks and first-run setup for a single-install deployment.",
