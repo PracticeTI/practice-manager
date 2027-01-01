@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.7.0 (2027-01-01)
+
+### Features
+
+* enhance release workflow with macOS rebuild validation and sync PR automation b97557b
+
 ## 1.6.0 (2027-01-01)
 
 ### Features
